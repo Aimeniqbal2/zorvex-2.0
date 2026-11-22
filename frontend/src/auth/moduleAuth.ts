@@ -16,6 +16,12 @@ export function isModuleAuthorized(
 
     const engineToCheck = module.engine || module.code;
 
+    // 0. Executive Command Suite - restricted exclusively to CEO, Owner, Company Admin & Super Admin
+    if (module.code === 'executive_command' || engineToCheck === 'executive_command') {
+        const executiveRoles = ['owner', 'ceo', 'company_admin', 'super_admin', 'admin'];
+        return Boolean(user.is_superuser || executiveRoles.includes(userRole.toLowerCase()) || userLevel >= 4);
+    }
+
     // 1. Core platform/settings apps rely strictly on explicit role boundaries
     if (['platform', 'settings'].includes(engineToCheck)) {
         return userLevel >= minLevel;

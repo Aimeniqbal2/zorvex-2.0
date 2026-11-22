@@ -67,6 +67,25 @@ class ServiceContract(BaseModel):
         if self.crm_entity_id and str(self.crm_entity.company_id) != str(self.company_id):
             raise ValidationError({'crm_entity': 'CRM Entity must belong to the same company.'})
         
+        if isinstance(self.start_date, str):
+            try:
+                from datetime import date
+                self.start_date = date.fromisoformat(self.start_date)
+            except Exception:
+                pass
+        if isinstance(self.end_date, str):
+            try:
+                from datetime import date
+                self.end_date = date.fromisoformat(self.end_date)
+            except Exception:
+                pass
+        if isinstance(self.relieved_date, str):
+            try:
+                from datetime import date
+                self.relieved_date = date.fromisoformat(self.relieved_date)
+            except Exception:
+                pass
+
         if self.start_date and self.end_date and self.start_date > self.end_date:
             raise ValidationError({'end_date': 'End date cannot be before start date.'})
 
@@ -398,6 +417,25 @@ class Deployment(BaseModel):
                 raise ValidationError({'post': 'Security Post must belong to the selected operational site.'})
             if not self.designation_id and self.post.required_designation_id:
                 self.designation_id = self.post.required_designation_id
+
+        if isinstance(self.start_date, str):
+            try:
+                from datetime import date
+                self.start_date = date.fromisoformat(self.start_date)
+            except Exception:
+                pass
+        if isinstance(self.end_date, str):
+            try:
+                from datetime import date
+                self.end_date = date.fromisoformat(self.end_date)
+            except Exception:
+                pass
+        if isinstance(self.relieved_date, str):
+            try:
+                from datetime import date
+                self.relieved_date = date.fromisoformat(self.relieved_date)
+            except Exception:
+                pass
 
         if self.start_date and self.end_date and self.start_date > self.end_date:
             raise ValidationError({'end_date': 'End date cannot be before start date.'})

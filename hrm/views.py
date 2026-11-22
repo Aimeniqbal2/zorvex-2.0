@@ -254,9 +254,72 @@ class EmployeeViewSet(TenantModelViewSet):
             from companies.models import Company
             comp = Company.objects.get(pk=company_id)
             new_code = DocumentSequence.get_next_number(comp, "EMPLOYEE", "EMP")
-            serializer.save(company_id=company_id, employee_code=new_code)
+            employee = serializer.save(company_id=company_id, employee_code=new_code)
         else:
-            serializer.save(company_id=company_id)
+            employee = serializer.save(company_id=company_id)
+
+        # Restricted guard initial deployment upon hire
+        site_id = self.request.data.get('restricted_site_id')
+        if employee.is_restricted and site_id:
+            try:
+                from datetime import date
+                from decimal import Decimal
+                from operations.models import OperationalSite, SecurityPost, Deployment, DeploymentStatus, ServiceContract
+                site = OperationalSite.objects.filter(id=site_id, company_id=company_id, is_deleted=False).first()
+                if site:
+                    post_id = self.request.data.get('restricted_post_id')
+                    post = SecurityPost.objects.filter(id=post_id, site=site, is_deleted=False).first() if post_id else SecurityPost.objects.filter(site=site, is_active=True, is_deleted=False).first()
+                    contract = post.service_contract if post and post.service_contract else ServiceContract.objects.filter(crm_entity=site.crm_entity, company_id=company_id, is_deleted=False).first()
+                    if contract and not contract.sites.filter(id=site.id).exists():
+                        contract.sites.add(site)
+                    salary = self.request.data.get('restricted_pay_rate')
+                    monthly_sal = Decimal(str(salary)) if salary else (post.monthly_pay_rate if post and post.monthly_pay_rate else None)
+                    hire_start = employee.hire_date or timezone.now().date()
+                    if isinstance(hire_start, str):
+                        try:
+                            hire_start = date.fromisoformat(hire_start)
+                        except Exception:
+                            hire_start = timezone.now().date()
+                    Deployment.objects.create(
+                        company_id=company_id,
+                        employee=employee,
+                        site=site,
+                        post=post,
+                        crm_entity=site.crm_entity,
+                        service_contract=contract,
+                        designation=post.required_designation if post and post.required_designation else employee.designation,
+                        assignment_type='PERMANENT',
+                        start_date=hire_start,
+                        status=DeploymentStatus.ACTIVE,
+                        location_monthly_salary=monthly_sal,
+                        assigned_by=self.request.user if self.request.user.is_authenticated else None
+                    )
+                    try:
+                        from notifications.services import notify_module
+                        full_name = f"{employee.first_name} {employee.last_name}".strip()
+                        comp_obj = getattr(employee, 'company', None) or site.company
+                        notify_module(
+                            company=comp_obj,
+                            module='HR',
+                            title=f"Restricted Guard Deployed: {full_name}",
+                            message=f"{full_name} ({employee.employee_code}) deployed to {site.name} under exclusive HR control.",
+                            severity='WARNING',
+                            action_url='/team',
+                            metadata={'employee_id': str(employee.id), 'site_name': site.name}
+                        )
+                        notify_module(
+                            company=comp_obj,
+                            module='OPERATIONS',
+                            title=f"New Restricted Guard at Site: {site.name}",
+                            message=f"{full_name} deployed to {site.name}. Post operations locked to exclusive HR management.",
+                            severity='INFO',
+                            action_url='/monthly-muster',
+                            metadata={'employee_id': str(employee.id), 'site_name': site.name}
+                        )
+                    except Exception:
+                        pass
+            except Exception as ex:
+                logger.warning(f"Failed to auto-deploy restricted employee on create: {ex}")
 
     @action(detail=False, methods=['get'], url_path='check-duplicate')
     def check_duplicate(self, request):
@@ -430,6 +493,47 @@ class EmployeeViewSet(TenantModelViewSet):
             employee.save(update_fields=['photograph'])
         return Response({'status': 'Photo removed successfully', 'photograph': None})
 
+    @action(detail=False, methods=['get'], url_path='operational-sites')
+    def operational_sites(self, request):
+        """
+        Returns active operational sites with their security posts & requirements
+        for HR deployment assignment (Restricted Guard assignment modal).
+        """
+        from erp_core.middleware import get_current_company
+        company_id = get_current_company() or getattr(request.user, 'company_id', None)
+        if not company_id and request.user.is_superuser:
+            from platform_core.views import _get_company_for_user
+            comp, _ = _get_company_for_user(request)
+            if comp:
+                company_id = comp.id
+        from operations.models import OperationalSite
+        sites = OperationalSite.objects.filter(
+            company_id=company_id, is_active=True, is_deleted=False
+        ).select_related('crm_entity').prefetch_related('security_posts').order_by('name')
+
+        data = []
+        for s in sites:
+            posts = s.security_posts.filter(is_active=True, is_deleted=False).select_related('required_designation')
+            post_list = []
+            for p in posts:
+                post_list.append({
+                    'id': str(p.id),
+                    'post_name': p.post_name,
+                    'designation_id': str(p.required_designation_id) if p.required_designation_id else None,
+                    'designation_name': p.required_designation.name if p.required_designation else 'Security Guard',
+                    'required_headcount': p.required_headcount,
+                    'monthly_pay_rate': float(p.monthly_pay_rate or 0),
+                    'daily_pay_rate': float(p.daily_pay_rate or 0)
+                })
+            data.append({
+                'id': str(s.id),
+                'name': s.name,
+                'client_name': s.crm_entity.name if s.crm_entity else 'Direct Client',
+                'address': s.address or '',
+                'posts': post_list
+            })
+        return Response(data)
+
     @action(detail=True, methods=['get'], url_path='deployments')
     def deployments(self, request, pk=None):
         employee = self.get_object()
@@ -442,10 +546,187 @@ class EmployeeViewSet(TenantModelViewSet):
             is_deleted=False
         ).select_related('site', 'post', 'service_contract', 'designation', 'crm_entity').order_by('-start_date')
         
-        current = deps.filter(status=DeploymentStatus.ACTIVE).first()
+        active_deps = deps.filter(status=DeploymentStatus.ACTIVE)
+        current = active_deps.first()
         return Response({
             'current': DeploymentListSerializer(current).data if current else None,
+            'active_deployments': DeploymentListSerializer(active_deps, many=True).data,
             'history': DeploymentListSerializer(deps, many=True).data
+        })
+
+    @action(detail=True, methods=['post'], url_path='assign-deployment')
+    def assign_deployment(self, request, pk=None):
+        """
+        HR action to deploy/assign an employee (restricted or regular) to an operational site and position.
+        """
+        from decimal import Decimal
+        employee = self.get_object()
+        company = employee.company
+        site_id = request.data.get('site_id')
+        post_id = request.data.get('post_id')
+        desig_id = request.data.get('designation_id')
+        salary = request.data.get('monthly_pay_rate')
+        from datetime import date
+        start_date_val = request.data.get('start_date') or timezone.now().date()
+        if isinstance(start_date_val, str):
+            try:
+                start_date_val = date.fromisoformat(start_date_val)
+            except Exception:
+                start_date_val = timezone.now().date()
+        assignment_type = request.data.get('assignment_type', 'PERMANENT')
+
+        if not site_id:
+            return Response({'error': 'site_id is required.'}, status=400)
+
+        from operations.models import OperationalSite, SecurityPost, Deployment, DeploymentStatus, ServiceContract
+        from operations.serializers import DeploymentListSerializer
+        from hrm.models import Designation, EmploymentHistory
+
+        site = get_object_or_404(OperationalSite, id=site_id, company=company, is_deleted=False)
+        post = None
+        if post_id:
+            post = SecurityPost.objects.filter(id=post_id, site=site, is_deleted=False).first()
+        if not post:
+            post = SecurityPost.objects.filter(site=site, is_active=True, is_deleted=False).first()
+
+        desig = None
+        if desig_id:
+            desig = Designation.objects.filter(id=desig_id, company=company, is_deleted=False).first()
+        if not desig and post and post.required_designation:
+            desig = post.required_designation
+        if not desig:
+            desig = employee.designation or Designation.objects.filter(company=company, is_deleted=False).first()
+
+        contract = post.service_contract if post and post.service_contract else ServiceContract.objects.filter(crm_entity=site.crm_entity, company=company, is_deleted=False).first()
+        if contract and not contract.sites.filter(id=site.id).exists():
+            contract.sites.add(site)
+
+        monthly_sal = Decimal(str(salary)) if salary else (
+            post.monthly_pay_rate if (post and post.monthly_pay_rate) else None
+        )
+
+        dep, created = Deployment.objects.get_or_create(
+            company=company,
+            employee=employee,
+            site=site,
+            post=post,
+            defaults={
+                'crm_entity': site.crm_entity,
+                'service_contract': contract,
+                'designation': desig,
+                'assignment_type': assignment_type,
+                'start_date': start_date_val,
+                'status': DeploymentStatus.ACTIVE,
+                'location_monthly_salary': monthly_sal,
+                'assigned_by': request.user if request.user.is_authenticated else None
+            }
+        )
+        if not created:
+            dep.status = DeploymentStatus.ACTIVE
+            dep.end_date = None
+            dep.relieved_date = None
+            dep.start_date = start_date_val
+            dep.location_monthly_salary = monthly_sal
+            dep.designation = desig
+            dep.assigned_by = request.user if request.user.is_authenticated else None
+            dep.save()
+
+        try:
+            EmploymentHistory.objects.create(
+                company=company,
+                employee=employee,
+                event_type='TRANSFER',
+                effective_date=start_date_val,
+                changed_by=request.user if request.user.is_authenticated else None,
+                notes=f"HR Deployment Assignment: Assigned to Site '{site.name}', Post '{post.post_name if post else 'General'}'"
+            )
+        except Exception:
+            pass
+
+        active_deps = Deployment.objects.filter(company=company, employee=employee, status=DeploymentStatus.ACTIVE, is_deleted=False).select_related('site', 'post', 'service_contract', 'designation', 'crm_entity').order_by('-start_date')
+        return Response({
+            'status': 'success',
+            'message': f"Assigned {employee.first_name} to {site.name} ({post.post_name if post else 'General'}).",
+            'deployment': DeploymentListSerializer(dep).data,
+            'active_deployments': DeploymentListSerializer(active_deps, many=True).data
+        })
+
+    @action(detail=True, methods=['post'], url_path='relieve-deployment')
+    def relieve_deployment(self, request, pk=None):
+        """
+        HR action to relieve an employee from a specific location assignment.
+        """
+        employee = self.get_object()
+        company = employee.company
+        dep_id = request.data.get('deployment_id')
+        relief_reason = request.data.get('relief_reason', 'Relieved by HR')
+        from datetime import date
+        relieved_date = request.data.get('relieved_date') or timezone.now().date()
+        if isinstance(relieved_date, str):
+            try:
+                relieved_date = date.fromisoformat(relieved_date)
+            except Exception:
+                relieved_date = timezone.now().date()
+
+        if not dep_id:
+            return Response({'error': 'deployment_id is required.'}, status=400)
+
+        from operations.models import Deployment, DeploymentStatus
+        from operations.serializers import DeploymentListSerializer
+        from hrm.models import EmploymentHistory
+
+        dep = get_object_or_404(Deployment, id=dep_id, company=company, employee=employee, is_deleted=False)
+        if dep.start_date and relieved_date < dep.start_date:
+            relieved_date = dep.start_date
+
+        dep.status = DeploymentStatus.RELIEVED
+        dep.end_date = relieved_date
+        dep.relieved_date = relieved_date
+        dep.relief_reason = relief_reason
+        dep.relieved_by = request.user if request.user.is_authenticated else None
+        dep.save()
+
+        try:
+            EmploymentHistory.objects.create(
+                company=company,
+                employee=employee,
+                event_type='TRANSFER',
+                effective_date=relieved_date,
+                changed_by=request.user if request.user.is_authenticated else None,
+                notes=f"HR Deployment Relief: Relieved from Site '{dep.site.name}'. Reason: {relief_reason}"
+            )
+        except Exception:
+            pass
+
+        try:
+            from notifications.services import notify_module
+            full_name = f"{employee.first_name} {employee.last_name}".strip()
+            notify_module(
+                company=company,
+                module='HR',
+                title=f"Workforce Relieved: {full_name}",
+                message=f"Guard {full_name} ({employee.employee_code}) was relieved from {dep.site.name}. Reason: {relief_reason or 'HR Action'}.",
+                severity='INFO',
+                action_url='/team',
+                metadata={'employee_id': str(employee.id), 'site_name': dep.site.name}
+            )
+            notify_module(
+                company=company,
+                module='OPERATIONS',
+                title=f"Guard Relieved from Post: {dep.site.name}",
+                message=f"{full_name} was relieved from {dep.site.name}. Duty replacement required.",
+                severity='WARNING',
+                action_url='/monthly-muster',
+                metadata={'employee_id': str(employee.id), 'site_name': dep.site.name}
+            )
+        except Exception:
+            pass
+
+        active_deps = Deployment.objects.filter(company=company, employee=employee, status=DeploymentStatus.ACTIVE, is_deleted=False).select_related('site', 'post', 'service_contract', 'designation', 'crm_entity').order_by('-start_date')
+        return Response({
+            'status': 'success',
+            'message': f"Relieved from {dep.site.name}.",
+            'active_deployments': DeploymentListSerializer(active_deps, many=True).data
         })
 
     @action(detail=True, methods=['post'], url_path='promote')
@@ -1398,28 +1679,32 @@ class PayslipViewSet(TenantModelViewSet):
             or get_current_company()
             or getattr(request.user, 'company_id', None)
         )
-        from hrm.services.payslip_report_service import PayslipReportService
-        data = PayslipReportService.get_payslip_report(
-            company_id=company_id,
-            month=request.query_params.get('month'),
-            date_from=request.query_params.get('date_from'),
-            date_to=request.query_params.get('date_to'),
-            month_from=request.query_params.get('month_from'),
-            month_to=request.query_params.get('month_to'),
-            date_range_preset=request.query_params.get('date_range_preset'),
-            employee_from=request.query_params.get('employee_from'),
-            employee_to=request.query_params.get('employee_to'),
-            employee_id=request.query_params.get('employee_id'),
-            site_id=request.query_params.get('site_id') or request.query_params.get('location_id'),
-            client_id=request.query_params.get('client_id'),
-            region=request.query_params.get('region'),
-            is_paid=request.query_params.get('is_paid', 'BOTH'),
-            is_stop_payment=request.query_params.get('is_stop_payment', 'BOTH'),
-            account_type=request.query_params.get('account_type', 'ALL'),
-            mode_of_payment=request.query_params.get('mode_of_payment'),
-            in_main_payroll=request.query_params.get('in_main_payroll', 'true').lower() in ('true', '1')
-        )
-        return Response(data, status=status.HTTP_200_OK)
+        try:
+            from hrm.services.payslip_report_service import PayslipReportService
+            data = PayslipReportService.get_payslip_report(
+                company_id=company_id,
+                month=request.query_params.get('month'),
+                date_from=request.query_params.get('date_from'),
+                date_to=request.query_params.get('date_to'),
+                month_from=request.query_params.get('month_from'),
+                month_to=request.query_params.get('month_to'),
+                date_range_preset=request.query_params.get('date_range_preset'),
+                employee_from=request.query_params.get('employee_from'),
+                employee_to=request.query_params.get('employee_to'),
+                employee_id=request.query_params.get('employee_id'),
+                site_id=request.query_params.get('site_id') or request.query_params.get('location_id'),
+                client_id=request.query_params.get('client_id'),
+                region=request.query_params.get('region'),
+                is_paid=request.query_params.get('is_paid', 'BOTH'),
+                is_stop_payment=request.query_params.get('is_stop_payment', 'BOTH'),
+                account_type=request.query_params.get('account_type', 'ALL'),
+                mode_of_payment=request.query_params.get('mode_of_payment'),
+                in_main_payroll=request.query_params.get('in_main_payroll', 'true').lower() in ('true', '1')
+            )
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            logger.exception("[PAYSLIP_REPORT] Error generating report: %s", e)
+            return Response({'detail': f"Failed to generate payslips report: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(detail=False, methods=['get'], url_path='export-report')
     def export_report(self, request):
@@ -1428,30 +1713,36 @@ class PayslipViewSet(TenantModelViewSet):
             or get_current_company()
             or getattr(request.user, 'company_id', None)
         )
-        from hrm.services.payslip_report_service import PayslipReportService
-        data = PayslipReportService.get_payslip_report(
-            company_id=company_id,
-            month=request.query_params.get('month'),
-            date_from=request.query_params.get('date_from'),
-            date_to=request.query_params.get('date_to'),
-            month_from=request.query_params.get('month_from'),
-            month_to=request.query_params.get('month_to'),
-            date_range_preset=request.query_params.get('date_range_preset'),
-            employee_from=request.query_params.get('employee_from'),
-            employee_to=request.query_params.get('employee_to'),
-            employee_id=request.query_params.get('employee_id'),
-            site_id=request.query_params.get('site_id') or request.query_params.get('location_id'),
-            client_id=request.query_params.get('client_id'),
-            region=request.query_params.get('region'),
-            is_paid=request.query_params.get('is_paid', 'BOTH'),
-            is_stop_payment=request.query_params.get('is_stop_payment', 'BOTH'),
-            account_type=request.query_params.get('account_type', 'ALL'),
-            mode_of_payment=request.query_params.get('mode_of_payment'),
-            in_main_payroll=request.query_params.get('in_main_payroll', 'true').lower() in ('true', '1')
-        )
-        csv_content = PayslipReportService.export_payslip_report_csv(data)
-        from django.http import HttpResponse
-        response = HttpResponse(csv_content, content_type='text/csv')
+        try:
+            from hrm.services.payslip_report_service import PayslipReportService
+            data = PayslipReportService.get_payslip_report(
+                company_id=company_id,
+                month=request.query_params.get('month'),
+                date_from=request.query_params.get('date_from'),
+                date_to=request.query_params.get('date_to'),
+                month_from=request.query_params.get('month_from'),
+                month_to=request.query_params.get('month_to'),
+                date_range_preset=request.query_params.get('date_range_preset'),
+                employee_from=request.query_params.get('employee_from'),
+                employee_to=request.query_params.get('employee_to'),
+                employee_id=request.query_params.get('employee_id'),
+                site_id=request.query_params.get('site_id') or request.query_params.get('location_id'),
+                client_id=request.query_params.get('client_id'),
+                region=request.query_params.get('region'),
+                is_paid=request.query_params.get('is_paid', 'BOTH'),
+                is_stop_payment=request.query_params.get('is_stop_payment', 'BOTH'),
+                account_type=request.query_params.get('account_type', 'ALL'),
+                mode_of_payment=request.query_params.get('mode_of_payment'),
+                in_main_payroll=request.query_params.get('in_main_payroll', 'true').lower() in ('true', '1')
+            )
+            csv_content = PayslipReportService.export_payslip_report_csv(data)
+            from django.http import HttpResponse
+            response = HttpResponse(csv_content, content_type='text/csv')
+            response['Content-Disposition'] = f'attachment; filename="payslips_report_{request.query_params.get("month", "all")}.csv"'
+            return response
+        except Exception as e:
+            logger.exception("[PAYSLIP_REPORT] Error exporting CSV: %s", e)
+            return Response({'detail': f"Failed to export CSV: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
         response['Content-Disposition'] = 'attachment; filename="payslip_report.csv"'
         return response
 

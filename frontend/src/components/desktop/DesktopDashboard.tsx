@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../auth/authStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useAppStore } from '../../stores/appStore';
-import { MODULE_REGISTRY } from '../../config/modules';
+import { MODULE_REGISTRY, ROLE_LEVELS } from '../../config/modules';
 import { SECURITY_NAVIGATION } from '../../industries/security/navigation';
 import { MOBILE_NAVIGATION } from '../../industries/mobile/navigation';
 import { AppLauncher } from './AppLauncher';
@@ -106,6 +107,7 @@ interface DashboardStats {
 }
 
 export const DesktopDashboard: React.FC = () => {
+    const navigate = useNavigate();
     const { openTab } = useWorkspaceStore();
     const { user } = useAuthStore();
     const { industry, company } = useAppStore();
@@ -120,6 +122,15 @@ export const DesktopDashboard: React.FC = () => {
     const isMobileIndustry = company?.business_type 
         ? company.business_type.toLowerCase() === 'mobile'
         : (industry?.code === 'mobile' || user?.business_type === 'mobile');
+
+    const userRole = (user?.role || '').toLowerCase();
+    const isExecutive = Boolean(
+        user && (
+            ['owner', 'ceo', 'company_admin', 'super_admin', 'admin'].includes(userRole) ||
+            (ROLE_LEVELS[user.role || ''] || 0) >= 4 ||
+            user.is_superuser
+        )
+    );
 
     useEffect(() => {
         let isMounted = true;
@@ -150,6 +161,7 @@ export const DesktopDashboard: React.FC = () => {
             ? MOBILE_NAVIGATION 
             : MODULE_REGISTRY;
         const codeMap: Record<string, string> = {
+            'executive_command': 'executive_command',
             'hr': isSecurityIndustry ? 'guards_staff' : isMobileIndustry ? 'technicians_staff' : 'hr',
             'guards_staff': 'guards_staff',
             'technicians_staff': 'technicians_staff',
@@ -171,15 +183,161 @@ export const DesktopDashboard: React.FC = () => {
         };
         const targetCode = codeMap[code] || code;
         const mod = registryToUse.find(m => m.code === targetCode) || MODULE_REGISTRY.find(m => m.code === targetCode);
-        if (mod) openTab(mod);
+        if (mod) {
+            openTab(mod);
+            navigate(mod.route);
+        }
     };
 
     return (
         <div className="dd-container">
             {/* Top Greeting Banner */}
-            <div style={{ marginBottom: '80px' }}>
+            <div style={{ marginBottom: isExecutive ? '32px' : '80px' }}>
                 <GreetingBanner />
             </div>
+
+            {/* Executive Command & Strategic Intelligence (Visible exclusively to CEO / Company Admin) */}
+            {isExecutive && (
+                <div className="dd-section dd-executive-command-section" style={{ marginBottom: '40px' }}>
+                    <div className="dd-section-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <i className="bx bxs-crown" style={{ color: '#f59e0b', fontSize: '1.25rem' }}></i>
+                            <span style={{ fontWeight: 700, fontSize: '0.98rem' }}>Executive Command & Strategic Intelligence</span>
+                            <span style={{
+                                fontSize: '0.65rem',
+                                fontWeight: 800,
+                                background: 'linear-gradient(135deg, #fef3c7, #fde68a)',
+                                color: '#92400e',
+                                padding: '2px 8px',
+                                borderRadius: '4px',
+                                border: '1px solid #fcd34d',
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.4px'
+                            }}>
+                                CEO & Admin Only
+                            </span>
+                        </div>
+                        <span style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>
+                            C-Suite Strategic Control Center
+                        </span>
+                    </div>
+
+                    <div style={{
+                        background: 'linear-gradient(135deg, #092453 0%, #0d1e3d 60%, #152e5a 100%)',
+                        borderRadius: '16px',
+                        border: '1px solid rgba(245, 158, 11, 0.35)',
+                        boxShadow: '0 10px 25px -5px rgba(9, 36, 83, 0.35)',
+                        padding: '20px 24px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: '20px',
+                        color: '#ffffff'
+                    }}>
+                        {/* App Icon Tile & Title */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
+                            <div
+                                onClick={() => openModule('executive_command')}
+                                title="Click to open Executive Command & BI"
+                                style={{
+                                    width: '74px',
+                                    height: '74px',
+                                    borderRadius: '16px',
+                                    background: 'linear-gradient(135deg, #1e3a8a 0%, #0f172a 100%)',
+                                    border: '2px solid #f59e0b',
+                                    boxShadow: '0 6px 18px rgba(245, 158, 11, 0.35)',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    cursor: 'pointer',
+                                    transition: 'all 0.2s ease',
+                                    flexShrink: 0
+                                }}
+                                onMouseEnter={(e) => {
+                                    e.currentTarget.style.transform = 'translateY(-3px) scale(1.04)';
+                                    e.currentTarget.style.boxShadow = '0 10px 24px rgba(245, 158, 11, 0.5)';
+                                }}
+                                onMouseLeave={(e) => {
+                                    e.currentTarget.style.transform = 'none';
+                                    e.currentTarget.style.boxShadow = '0 6px 18px rgba(245, 158, 11, 0.35)';
+                                }}
+                            >
+                                <i className="bx bxs-crown" style={{ fontSize: '2rem', color: '#facc15' }}></i>
+                                <span style={{ fontSize: '0.58rem', fontWeight: 800, color: '#fef3c7', marginTop: '2px', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+                                    Executive
+                                </span>
+                            </div>
+
+                            <div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                    <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800, color: '#ffffff' }}>
+                                        Executive Command & BI
+                                    </h3>
+                                    <span style={{
+                                        background: 'rgba(245, 158, 11, 0.2)',
+                                        color: '#fbbf24',
+                                        border: '1px solid rgba(245, 158, 11, 0.4)',
+                                        padding: '1px 8px',
+                                        borderRadius: '10px',
+                                        fontSize: '0.68rem',
+                                        fontWeight: 800
+                                    }}>
+                                        Core Suite
+                                    </span>
+                                </div>
+                                <p style={{ margin: '4px 0 0 0', fontSize: '0.84rem', color: 'rgba(255, 255, 255, 0.8)', maxWidth: '520px', lineHeight: '1.4' }}>
+                                    Live profit margins, uncollected debt tracking, workforce deployment telemetry, CEO approvals hub, and AI growth diagnostic engine.
+                                </p>
+                            </div>
+                        </div>
+
+                        {/* Executive Highlights & Launch CTAs */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                            <div style={{
+                                background: 'rgba(255, 255, 255, 0.08)',
+                                borderRadius: '10px',
+                                padding: '10px 14px',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '3px'
+                            }}>
+                                <span style={{ fontSize: '0.68rem', opacity: 0.7, textTransform: 'uppercase', fontWeight: 700 }}>Strategic Focus</span>
+                                <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#38bdf8', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                    <i className="bx bx-check-shield"></i> Margins & Governance
+                                </span>
+                            </div>
+
+                            <button
+                                type="button"
+                                onClick={() => openModule('executive_command')}
+                                style={{
+                                    background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
+                                    color: '#0f172a',
+                                    border: 'none',
+                                    borderRadius: '10px',
+                                    padding: '12px 20px',
+                                    fontWeight: 800,
+                                    fontSize: '0.86rem',
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '8px',
+                                    boxShadow: '0 4px 12px rgba(245, 158, 11, 0.35)',
+                                    transition: 'all 0.2s ease'
+                                }}
+                                onMouseEnter={(e) => e.currentTarget.style.transform = 'translateY(-2px)'}
+                                onMouseLeave={(e) => e.currentTarget.style.transform = 'none'}
+                            >
+                                <i className="bx bx-tachometer" style={{ fontSize: '1.1rem' }}></i>
+                                <span>Launch Executive Cockpit</span>
+                                <i className="bx bx-right-arrow-alt" style={{ fontSize: '1.2rem' }}></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* Applications Grid */}
             <div className="dd-section" style={{ marginBottom: '130px' }}>

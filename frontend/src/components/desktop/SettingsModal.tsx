@@ -9,16 +9,17 @@ import {
     deleteSignature, type UserEmailSignature 
 } from '../../api/communications';
 import { UserProfilePanel } from './UserProfilePanel';
+import { SenderIdentitiesPanel } from './SenderIdentitiesPanel';
 
 interface SettingsModalProps {
     isOpen: boolean;
     onClose: () => void;
-    initialTab?: 'profile' | 'signatures' | 'company' | 'settings';
+    initialTab?: 'profile' | 'signatures' | 'senders' | 'company' | 'settings';
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, initialTab = 'profile' }) => {
     const { user } = useAuthStore();
-    const [activeTab, setActiveTab] = useState(initialTab);
+    const [activeTab, setActiveTab] = useState<'profile' | 'signatures' | 'senders' | 'company' | 'settings'>(initialTab);
 
     // Signatures State
     const [signatures, setSignatures] = useState<UserEmailSignature[]>([]);
@@ -188,6 +189,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                         onClick={() => { setActiveTab('signatures'); resetSigForm(); }}
                     >
                         <i className='bx bx-edit-alt' style={{ fontSize: '16px' }}></i> Email Signatures
+                    </button>
+
+                    <button 
+                        style={{ 
+                            padding: '9px 12px', textAlign: 'left', 
+                            background: activeTab === 'senders' ? 'var(--color-surface-secondary)' : 'transparent', 
+                            border: '1px solid',
+                            borderColor: activeTab === 'senders' ? 'var(--color-border)' : 'transparent', 
+                            borderRadius: '8px', cursor: 'pointer', 
+                            fontWeight: activeTab === 'senders' ? 700 : 500, 
+                            color: activeTab === 'senders' ? 'var(--color-primary)' : 'var(--color-text)',
+                            display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px'
+                        }}
+                        onClick={() => { setActiveTab('senders'); resetSigForm(); }}
+                    >
+                        <i className='bx bx-send' style={{ fontSize: '16px' }}></i> Sender Identities & SMTP
                     </button>
 
                     <button 
@@ -501,6 +518,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                     ))}
                                 </div>
                             )}
+                        </div>
+                    )}
+
+                    {/* Tab: Sender Identities & SMTP */}
+                    {activeTab === 'senders' && (
+                        <div style={{ paddingBottom: '16px' }}>
+                            <SenderIdentitiesPanel />
                         </div>
                     )}
                     

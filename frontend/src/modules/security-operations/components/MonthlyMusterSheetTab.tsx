@@ -21,6 +21,7 @@ interface GuardRow {
     employee_id: string;
     employee_code: string;
     name: string;
+    is_restricted?: boolean;
     designation: string;
     designation_full: string;
     post_id?: string | null;
@@ -247,6 +248,41 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
 
     // Add Guard Modal state
     const [activeAddSiteId, setActiveAddSiteId] = useState<string | null>(null);
+    const mainContainerRef = useRef<HTMLDivElement>(null);
+
+    // Scroll preservation helpers to prevent page jumping after save/reload
+    const getScrollPos = () => {
+        if (mainContainerRef.current && mainContainerRef.current.scrollTop > 0) {
+            return mainContainerRef.current.scrollTop;
+        }
+        const parentTab = mainContainerRef.current?.closest('.workspace-content > div') as HTMLElement | null;
+        if (parentTab && parentTab.scrollTop > 0) {
+            return parentTab.scrollTop;
+        }
+        return window.scrollY || document.documentElement.scrollTop || 0;
+    };
+
+    const restoreScrollPos = (top: number, targetSiteId?: string) => {
+        const applyScroll = () => {
+            if (targetSiteId) {
+                const el = document.getElementById(`site-card-${targetSiteId}`);
+                if (el) {
+                    el.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+                    return;
+                }
+            }
+            if (top > 0) {
+                if (mainContainerRef.current) mainContainerRef.current.scrollTop = top;
+                const parentTab = mainContainerRef.current?.closest('.workspace-content > div') as HTMLElement | null;
+                if (parentTab) parentTab.scrollTop = top;
+                window.scrollTo({ top, behavior: 'instant' });
+            }
+        };
+        applyScroll();
+        requestAnimationFrame(applyScroll);
+        setTimeout(applyScroll, 60);
+        setTimeout(applyScroll, 180);
+    };
     const [selectedRequirementIndex, setSelectedRequirementIndex] = useState<number>(0);
     const [allEmployees, setAllEmployees] = useState<any[]>([]);
     const [loadingEmployees, setLoadingEmployees] = useState<boolean>(false);
@@ -276,8 +312,6 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
     const [modalIsEnabled, setModalIsEnabled] = useState<boolean>(true);
     const [modalDelayDays, setModalDelayDays] = useState<number>(2);
     const [modalTargetDate, setModalTargetDate] = useState<string>('');
-    const [modalFillMonth, setModalFillMonth] = useState<boolean>(false);
-    const [modalOverwrite, setModalOverwrite] = useState<boolean>(false);
 
     // Can freeze if not already frozen and month is ended (past month or at month-end day)
     const canFreeze = useMemo(() => {
@@ -371,9 +405,11 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
         });
     };
 
-    const loadMusterData = async () => {
+    const loadMusterData = async (isSilent: boolean = false) => {
         try {
-            setLoading(true);
+            if (!isSilent && sitesData.length === 0) {
+                setLoading(true);
+            }
             const res = await getMonthlyMusterGrid(year, month);
             setSitesData(res.sites || []);
             setDaysInMonth(res.days_in_month || 31);
@@ -430,10 +466,7 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
         }
         try {
             setRunningAuto(true);
-            const payload: any = {
-                fill_month_up_to_target: modalFillMonth,
-                overwrite_existing: modalOverwrite,
-            };
+            const payload: any = {};
             if (modalTargetDate.trim()) {
                 payload.target_date = modalTargetDate.trim();
             }
@@ -538,9 +571,21 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
         };
     }, [activeAddSiteId, guardSearch, loadingEmployees, filteredModalEmployeesResult.totalMatches]);
 
+    // Base list of operational sites strictly excluding temporary services
+    const regularSitesList = useMemo(() => {
+        return sitesData.filter(s => {
+            const sName = (s.site_name || '').toLowerCase();
+            const cName = (s.customer_name || '').toLowerCase();
+            const isTemp = sName.includes('temporary service') || sName.includes('temp service') || sName.includes('-- temporary') || sName.includes('(temporary venue)') ||
+                           cName.includes('temporary service') || cName.includes('temp service') || cName.includes('-- temporary') || cName.includes('(temporary venue)') ||
+                           Boolean((s as any).is_temporary);
+            return !isTemp;
+        });
+    }, [sitesData]);
+
     // Filtered sites: first filter by site dropdown, then by search query
     const filteredSites = useMemo(() => {
-        let baseList = sitesData;
+        let baseList = regularSitesList;
         if (selectedSiteFilter !== 'ALL') {
             baseList = baseList.filter(s => s.site_id === selectedSiteFilter);
         }
@@ -558,7 +603,7 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
             if (matchingGuards.length > 0) return { ...site, guards: matchingGuards };
             return null;
         }).filter(Boolean) as SiteBlock[];
-    }, [sitesData, selectedSiteFilter, searchQuery]);
+    }, [regularSitesList, selectedSiteFilter, searchQuery]);
 
     // Live consolidated aggregate summary across all active operational locations
     const grandDailySummary = useMemo(() => {
@@ -779,7 +824,8 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
     };
 
     // Save changes to backend
-    const handleSaveChanges = async () => {
+    const handleSaveChanges = async (target?: string | React.MouseEvent) => {
+        const targetSiteId = typeof target === 'string' ? target : undefined;
         if (isFrozen) {
             addToast('warning', 'This month is frozen and locked. Changes cannot be saved.');
             return;
@@ -791,6 +837,7 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
             return;
         }
 
+        const savedTop = getScrollPos();
         const snapshot = JSON.parse(JSON.stringify(sitesData));
 
         try {
@@ -801,7 +848,8 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
             setDirtyUpdates(new Map());
             setAddedGuards([]);
             setRemovedGuards([]);
-            await loadMusterData();
+            await loadMusterData(true); // background silent reload, keeps DOM mounted!
+            restoreScrollPos(savedTop, targetSiteId);
         } catch (err: any) {
             console.error('Failed to save muster updates:', err);
             setSitesData(snapshot);
@@ -843,6 +891,11 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
 
         if (!activeAddSiteId) return;
 
+        if (emp.is_restricted) {
+            addToast('warning', `Employee ${emp.first_name || 'Guard'} is a Restricted Guard locked by HR. Operations cannot deploy this guard to other locations.`);
+            return;
+        }
+
         // Check if already in this site block
         const targetSite = sitesData.find(s => s.site_id === activeAddSiteId);
         if (targetSite && targetSite.guards.some(g => g.employee_id === String(emp.id))) {
@@ -862,6 +915,7 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
             employee_id: String(emp.id),
             employee_code: emp.previous_employee_code || emp.display_code || emp.employee_code || '',
             name: `${emp.first_name} ${emp.last_name || ''}`.trim(),
+            is_restricted: Boolean(emp.is_restricted),
             designation: desigCode,
             designation_full: desigTitle,
             post_id: req.post_id || null,
@@ -906,7 +960,14 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
             return;
         }
 
-        if (!window.confirm(`Are you sure you want to remove ${guardName} from this location block? Clicking Save will wipe this guard's duty pay and attendance records for this month.`)) return;
+        const targetSite = sitesData.find(s => s.site_id === siteId);
+        const targetGuard = targetSite?.guards.find(g => g.employee_id === employeeId);
+        if (targetGuard?.is_restricted) {
+            addToast('error', `Cannot remove ${guardName}. This employee is a Restricted Guard locked by HR. Operations cannot remove this employee.`);
+            return;
+        }
+
+        if (!window.confirm(`Are you sure you want to remove ${guardName} from this location? Past days worked by this guard will be preserved in historical records, and this deployment will be relieved.`)) return;
 
         setSitesData(prev => prev.map(s => {
             if (s.site_id !== siteId) return s;
@@ -990,16 +1051,19 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
     };
 
     return (
-        <div style={{ 
-            minHeight: '100%', 
-            height: '100%',
-            overflowY: 'auto',
-            background: 'var(--color-bg, #f8fafc)', 
-            color: 'var(--color-text, #0f172a)',
-            padding: '24px 32px',
-            fontFamily: 'inherit',
-            boxSizing: 'border-box'
-        }}>
+        <div 
+            ref={mainContainerRef}
+            style={{ 
+                minHeight: '100%', 
+                height: '100%',
+                overflowY: 'auto',
+                background: 'var(--color-bg, #f8fafc)', 
+                color: 'var(--color-text, #0f172a)',
+                padding: '24px 32px',
+                fontFamily: 'inherit',
+                boxSizing: 'border-box'
+            }}
+        >
             
             {musterMode === 'TEMPORARY' ? (
                 <TemporaryServicesMusterSection 
@@ -1173,8 +1237,8 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                             maxWidth: '220px'
                         }}
                     >
-                        <option value="ALL">🏢 All Operational Sites ({sitesData.length})</option>
-                        {sitesData.map(s => (
+                        <option value="ALL">🏢 All Operational Sites ({regularSitesList.length})</option>
+                        {regularSitesList.map(s => (
                             <option key={s.site_id} value={s.site_id}>{s.site_name}</option>
                         ))}
                     </select>
@@ -1388,7 +1452,7 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                     {/* Save Changes Button */}
                     {!isFrozen && (
                         <button
-                            onClick={handleSaveChanges}
+                            onClick={() => handleSaveChanges()}
                             disabled={saving || (dirtyUpdates.size === 0 && addedGuards.length === 0 && removedGuards.length === 0)}
                             style={{
                                 display: 'flex',
@@ -1515,8 +1579,8 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                 </div>
             </div>
 
-            {/* Loading state */}
-            {loading && (
+            {/* Loading state (Only on initial empty mount) */}
+            {loading && sitesData.length === 0 && (
                 <div style={{ textAlign: 'center', padding: '80px 20px', background: 'var(--color-surface, #ffffff)', borderRadius: '12px', border: '1px solid var(--color-border, #e2e8f0)' }}>
                     <i className='bx bx-loader-alt bx-spin' style={{ fontSize: '2.8rem', color: '#10b981', marginBottom: '14px' }}></i>
                     <h3 style={{ margin: 0, fontWeight: 700, color: 'var(--color-text, #0f172a)' }}>Loading Monthly Muster Matrix...</h3>
@@ -1534,7 +1598,7 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
             )}
 
             {/* Day-by-Day Total Consolidated Summary Matrix (Top of All Attendance Sheets) */}
-            {!loading && filteredSites.length > 0 && (
+            {(sitesData.length > 0 && filteredSites.length > 0) && (
                 <div style={{
                     marginBottom: '28px',
                     background: 'var(--color-surface, #ffffff)',
@@ -1861,11 +1925,12 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
             )}
 
             {/* Sites Muster Blocks */}
-            {!loading && filteredSites.map((site) => {
+            {(sitesData.length > 0) && filteredSites.map((site) => {
                 const isCollapsed = collapsedSites.has(site.site_id);
                 return (
                 <div 
                     key={site.site_id} 
+                    id={`site-card-${site.site_id}`}
                     style={{ 
                         marginBottom: '32px', 
                         background: 'var(--color-surface, #ffffff)', 
@@ -2009,7 +2074,7 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                 {/* Location Header Direct Save Button */}
                                 {!isFrozen && (
                                     <button
-                                        onClick={handleSaveChanges}
+                                        onClick={() => handleSaveChanges(site.site_id)}
                                         disabled={saving || (dirtyUpdates.size === 0 && addedGuards.length === 0 && removedGuards.length === 0)}
                                         style={{ 
                                             display: 'flex', 
@@ -2301,7 +2366,33 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                 borderBottom: '1px solid #e2e8f0',
                                 boxSizing: 'border-box'
                             }} title={guard.name}>
-                                {guard.name}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', overflow: 'hidden' }}>
+                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                        {guard.name}
+                                    </span>
+                                    {guard.is_restricted && (
+                                        <span
+                                            style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: '2px',
+                                                fontSize: '0.62rem',
+                                                fontWeight: 800,
+                                                padding: '1px 5px',
+                                                borderRadius: '4px',
+                                                background: '#fff1f2',
+                                                color: '#e11d48',
+                                                border: '1px solid #fecdd3',
+                                                textTransform: 'uppercase',
+                                                flexShrink: 0,
+                                                letterSpacing: '0.3px'
+                                            }}
+                                            title="Restricted Guard: Locked to this location exclusively by HR"
+                                        >
+                                            <i className='bx bx-lock-alt' style={{ fontSize: '0.7rem' }}></i> Restricted
+                                        </span>
+                                    )}
+                                </div>
                             </td>
                         </tr>
                     );
@@ -2483,13 +2574,23 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                             <td style={{ padding: '6px 4px', width: '55px', minWidth: '55px', maxWidth: '55px', height: '44px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0', fontWeight: 800, color: '#059669', background: '#ecfdf5', boxSizing: 'border-box' }}>{guard.payable_days}</td>
                             <td style={{ padding: '6px 4px', width: '36px', minWidth: '36px', maxWidth: '36px', height: '44px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0', boxSizing: 'border-box' }}>
                                 {!isFrozen ? (
-                                    <button
-                                        onClick={() => handleRemoveGuard(site.site_id, guard.employee_id, guard.name)}
-                                        style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', padding: '2px', fontSize: '1.1rem' }}
-                                        title="Remove Guard from site roster"
-                                    >
-                                        <i className='bx bx-trash'></i>
-                                    </button>
+                                    guard.is_restricted ? (
+                                        <button
+                                            disabled
+                                            style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'not-allowed', padding: '2px', fontSize: '1.1rem' }}
+                                            title="Restricted Guard: Operations cannot remove this employee. Only HR has authority to relieve or reassign."
+                                        >
+                                            <i className='bx bx-lock-alt' style={{ color: '#e11d48' }}></i>
+                                        </button>
+                                    ) : (
+                                        <button
+                                            onClick={() => handleRemoveGuard(site.site_id, guard.employee_id, guard.name)}
+                                            style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', padding: '2px', fontSize: '1.1rem' }}
+                                            title="Remove Guard from site roster"
+                                        >
+                                            <i className='bx bx-trash'></i>
+                                        </button>
+                                    )
                                 ) : (
                                     <i className='bx bx-lock-alt' style={{ color: '#94a3b8', fontSize: '0.95rem' }} title="Month is frozen (Locked)"></i>
                                 )}
@@ -2718,20 +2819,60 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                 {filteredModalEmployeesResult.items.map(emp => (
                                         <div
                                             key={emp.id}
-                                            onClick={() => handleAddGuardToSite(emp, activeReq)}
-                                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', borderRadius: '8px', background: 'var(--color-bg, #f8fafc)', border: '1px solid var(--color-border, #e2e8f0)', cursor: 'pointer', transition: 'all 0.15s' }}
-                                            onMouseEnter={(e) => { e.currentTarget.style.borderColor = '#059669'; e.currentTarget.style.background = '#f0fdf4'; }}
-                                            onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--color-border, #e2e8f0)'; e.currentTarget.style.background = 'var(--color-bg, #f8fafc)'; }}
+                                            onClick={() => {
+                                                if (emp.is_restricted) {
+                                                    addToast('warning', `Employee ${emp.first_name} is a Restricted Guard locked by HR. Operations cannot deploy this guard to other locations.`);
+                                                    return;
+                                                }
+                                                handleAddGuardToSite(emp, activeReq);
+                                            }}
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'space-between',
+                                                padding: '10px 14px',
+                                                borderRadius: '8px',
+                                                background: emp.is_restricted ? '#fff1f2' : 'var(--color-bg, #f8fafc)',
+                                                border: emp.is_restricted ? '1px solid #fecdd3' : '1px solid var(--color-border, #e2e8f0)',
+                                                cursor: emp.is_restricted ? 'not-allowed' : 'pointer',
+                                                opacity: emp.is_restricted ? 0.8 : 1,
+                                                transition: 'all 0.15s'
+                                            }}
+                                            onMouseEnter={(e) => {
+                                                if (!emp.is_restricted) {
+                                                    e.currentTarget.style.borderColor = '#059669';
+                                                    e.currentTarget.style.background = '#f0fdf4';
+                                                }
+                                            }}
+                                            onMouseLeave={(e) => {
+                                                if (!emp.is_restricted) {
+                                                    e.currentTarget.style.borderColor = 'var(--color-border, #e2e8f0)';
+                                                    e.currentTarget.style.background = 'var(--color-bg, #f8fafc)';
+                                                }
+                                            }}
                                         >
                                             <div>
-                                                <strong style={{ color: 'var(--color-text, #0f172a)', fontSize: '0.92rem' }}>{emp.first_name} {emp.last_name}</strong>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                    <strong style={{ color: 'var(--color-text, #0f172a)', fontSize: '0.92rem' }}>{emp.first_name} {emp.last_name}</strong>
+                                                    {emp.is_restricted && (
+                                                        <span style={{ fontSize: '0.62rem', fontWeight: 800, padding: '1px 5px', borderRadius: '3px', background: '#ffe4e6', color: '#e11d48', border: '1px solid #fecdd3', textTransform: 'uppercase' }}>
+                                                            <i className='bx bx-lock-alt'></i> Restricted (HR Only)
+                                                        </span>
+                                                    )}
+                                                </div>
                                                 <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted, #64748b)', marginTop: '2px' }}>
                                                     Code: <span style={{ color: '#0284c7', fontWeight: 800 }}>{emp.previous_employee_code || emp.display_code || emp.employee_code}</span> | Base: {emp.designation_name || emp.designation?.name || 'Guard'} | {emp.city || 'KHI'}
                                                 </div>
                                             </div>
-                                            <button style={{ background: '#059669', color: '#ffffff', border: 'none', padding: '6px 14px', borderRadius: '6px', fontSize: '0.82rem', fontWeight: 800, pointerEvents: 'none', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                                + Deploy as {activeReq?.designation_code || 'GD'}
-                                            </button>
+                                            {emp.is_restricted ? (
+                                                <button disabled style={{ background: '#cbd5e1', color: '#64748b', border: 'none', padding: '6px 14px', borderRadius: '6px', fontSize: '0.82rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px', cursor: 'not-allowed' }}>
+                                                    <i className='bx bx-lock-alt'></i> Locked by HR
+                                                </button>
+                                            ) : (
+                                                <button style={{ background: '#059669', color: '#ffffff', border: 'none', padding: '6px 14px', borderRadius: '6px', fontSize: '0.82rem', fontWeight: 800, pointerEvents: 'none', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                                    + Deploy as {activeReq?.designation_code || 'GD'}
+                                                </button>
+                                            )}
                                         </div>
                                     ))}
                                 {filteredModalEmployeesResult.items.length === 0 && (
@@ -2967,24 +3108,14 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                     <span style={{ fontSize: '0.72rem', color: 'var(--color-text-muted, #64748b)' }}>Leave blank for lag buffer ({calculatedTargetDate})</span>
                                 </div>
 
-                                <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '6px' }}>
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', color: 'var(--color-text, #0f172a)', cursor: 'pointer' }}>
-                                        <input
-                                            type="checkbox"
-                                            checked={modalFillMonth}
-                                            onChange={(e) => setModalFillMonth(e.target.checked)}
-                                        />
-                                        <span>Fill missing days chronologically</span>
-                                    </label>
-
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', color: '#b91c1c', cursor: 'pointer' }}>
-                                        <input
-                                            type="checkbox"
-                                            checked={modalOverwrite}
-                                            onChange={(e) => setModalOverwrite(e.target.checked)}
-                                        />
-                                        <span>Overwrite existing records</span>
-                                    </label>
+                                <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '4px', background: 'rgba(59, 130, 246, 0.06)', padding: '8px 12px', borderRadius: '6px', border: '1px solid rgba(59, 130, 246, 0.15)' }}>
+                                    <div style={{ fontSize: '0.78rem', color: '#1e40af', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                        <i className="bx bx-shield-quarter"></i>
+                                        Strict Insert-Only Engine
+                                    </div>
+                                    <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted, #64748b)', lineHeight: '1.2' }}>
+                                        Creates missing attendance strictly for the target date based on previous day. Never overwrites or modifies existing days. Each day is 100% independent.
+                                    </div>
                                 </div>
                             </div>
 

@@ -1038,14 +1038,42 @@ class InvoiceGeneratorService:
             )
 
         if not sender_identity:
-            sender_identity = SenderIdentity.objects.filter(
+            sender_identity = (
+                SenderIdentity.objects.filter(company=invoice.company, is_active=True, is_default=True).first()
+                or SenderIdentity.objects.filter(company=invoice.company, is_active=True).first()
+            )
+
+        if not sender_identity and invoice.company:
+            # Auto-provision system default sender identity for tenant if none exists
+            from django.conf import settings
+            comp_name = invoice.company.name or "Company Communications"
+            comp_email = (
+                getattr(invoice.company, 'email', None)
+                or getattr(invoice.company, 'contact_email', None)
+                or getattr(settings, 'DEFAULT_FROM_EMAIL', 'billing@zorvex.com')
+            )
+            if not comp_email or '@' not in str(comp_email):
+                comp_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'billing@zorvex.com')
+            sender_identity, _ = SenderIdentity.objects.get_or_create(
                 company=invoice.company,
-                is_active=True,
-            ).first()
+                email_address=comp_email,
+                defaults={
+                    'name': f"{comp_name} Accounts",
+                    'provider_type': 'SYSTEM_DEFAULT',
+                    'verification_status': 'USABLE',
+                    'is_active': True,
+                    'is_default': True,
+                }
+            )
+            if not sender_identity.is_active or sender_identity.verification_status == 'DISABLED':
+                sender_identity.is_active = True
+                sender_identity.verification_status = 'USABLE'
+                sender_identity.save(update_fields=['is_active', 'verification_status'])
 
         if not sender_identity:
             raise ValidationError(
-                "Cannot send invoice email: No active SenderIdentity configured for this tenant."
+                "Cannot send invoice email: No active SenderIdentity configured for this tenant. "
+                "Please configure an email sender under Settings > Sender Identities & SMTP."
             )
 
         mail_subject = subject or f"Security Services Invoice {invoice.invoice_number} - {invoice.company.name}"
@@ -1064,7 +1092,9 @@ class InvoiceGeneratorService:
             context_id=str(invoice.id),
             created_by=user,
         )
-        EmailDeliveryService.send_outbound_email(outbound)
+        success, send_err = EmailDeliveryService.send_outbound_email(outbound)
+        if not success:
+            logger.warning("Email delivery warning for invoice %s: %s", invoice.invoice_number, send_err)
 
         invoice.status = ClientInvoiceStatus.SENT
         invoice.sent_at = timezone.now()

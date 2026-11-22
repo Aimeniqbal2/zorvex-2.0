@@ -151,6 +151,10 @@ export interface Employee {
     insurance_policy_number?: string;
     is_guard_vaccine?: boolean;
     is_guard_apsa_verified?: boolean;
+    is_restricted?: boolean;
+    restricted_site_id?: string;
+    restricted_post_id?: string;
+    restricted_pay_rate?: number | string;
     visible_for_activity?: boolean;
     next_of_kin?: EmployeeNextOfKin[];
     documents?: EmployeeDocument[];

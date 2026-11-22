@@ -23,10 +23,8 @@ export const WorkspaceTabItem: React.FC<Props> = ({ tab, isActive }) => {
     };
 
     const handleActivate = () => {
-        if (!isActive) {
-            activateTab(tab.id);
-            navigate(tab.path);
-        }
+        activateTab(tab.id);
+        navigate(tab.path);
     };
 
     const handleClose = (e: React.MouseEvent) => {

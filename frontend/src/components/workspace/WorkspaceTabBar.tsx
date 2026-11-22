@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useEffect } from 'react';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useNavigate } from 'react-router-dom';
 import { WorkspaceTabItem } from './WorkspaceTabItem';
@@ -7,6 +7,15 @@ export const WorkspaceTabBar: React.FC = () => {
     const { tabs, activeTabId } = useWorkspaceStore();
     const navigate = useNavigate();
     const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (activeTabId && scrollContainerRef.current) {
+            const activeElem = scrollContainerRef.current.querySelector('.workspace-tab.active');
+            if (activeElem) {
+                activeElem.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+            }
+        }
+    }, [activeTabId]);
 
     if (tabs.length === 0) return null;
 

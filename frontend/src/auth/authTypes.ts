@@ -12,6 +12,7 @@ export interface AuthUser {
     iat?: number;
     permissions?: string[];
     capabilities?: string[];
+    is_superuser?: boolean;
 }
 
 export interface AuthState {

@@ -138,6 +138,7 @@ export interface Deployment {
     employee_name?: string;
     employee_code?: string;
     employee_classification?: string;
+    employee_is_restricted?: boolean;
     site: string;
     site_name?: string;
     post?: string | null;
@@ -178,6 +179,7 @@ export interface UndeployedGuard {
     gender: string;
     phone_number?: string;
     hire_date?: string | null;
+    is_restricted?: boolean;
     status: string;
 }
 
@@ -197,6 +199,7 @@ export interface ActiveDeployedGuard {
     background_type: string;
     background_type_display?: string;
     gender?: string;
+    is_restricted?: boolean;
 }
 
 // Staffing summary from /deployments/staffing-summary/
@@ -691,6 +694,7 @@ export interface TemporaryMusterGuard {
     attended_days: number;
     total_guard_pay: number;
     total_client_bill: number;
+    is_restricted?: boolean;
 }
 
 export interface TemporaryMusterEquipmentLine {

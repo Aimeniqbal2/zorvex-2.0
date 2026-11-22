@@ -27,14 +27,14 @@ class Command(BaseCommand):
         parser.add_argument(
             '--fill-month',
             action='store_true',
-            default=True,
-            help='Fill chronological missing dates up to target date (default True)'
+            default=False,
+            help='Fill chronological missing dates up to target date (default False, single target date is enforced)'
         )
         parser.add_argument(
             '--overwrite',
             action='store_true',
             default=False,
-            help='Overwrite existing attendance records'
+            help='Overwrite existing attendance records (default False, insert-only is enforced)'
         )
         parser.add_argument(
             '--force',

@@ -32,6 +32,7 @@ const OperationsAttendanceLedgerView = React.lazy(() => import('../../modules/se
 const MasterAttendanceRegistryView = React.lazy(() => import('../../modules/hr/components/AttendanceRegisterView').then(m => ({ default: m.AttendanceRegisterView })));
 const FastCostingGridTab = React.lazy(() => import('../../industries/security/crm/components/FastCostingGridTab').then(m => ({ default: m.FastCostingGridTab })));
 const SettingsWorkspace = React.lazy(() => import('../desktop/SettingsWorkspace').then(m => ({ default: m.SettingsWorkspace })));
+const ExecutiveCommandModule = React.lazy(() => import('../../modules/executive-command/ExecutiveCommandModule').then(m => ({ default: m.ExecutiveCommandModule })));
 
 const TabLoadingFallback = (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', padding: '32px', color: '#64748b', fontSize: '0.9rem', fontWeight: 500 }}>
@@ -119,7 +120,7 @@ export const WorkspaceManager: React.FC = () => {
                 {/* Tab Layers */}
                 {tabs.map(tab => {
                     const isMusterTab = tab.moduleCode === 'monthly_muster';
-                    const hasInternalFixedLayout = tab.moduleCode === 'attendance_registry' || tab.moduleCode === 'fast_costing';
+                    const hasInternalFixedLayout = tab.moduleCode === 'attendance_registry' || tab.moduleCode === 'fast_costing' || isMusterTab;
                     return (
                         <div 
                             key={tab.id} 
@@ -177,6 +178,8 @@ export const WorkspaceManager: React.FC = () => {
                             isSecurityIndustry ? <SecurityFinanceModule /> : <FinanceModule />
                         ) : tab.moduleCode === 'purchasing' || tab.moduleCode === 'vendors_purchasing' ? (
                             isSecurityIndustry ? <SecurityPurchasingModule /> : <PurchasingModule />
+                        ) : tab.moduleCode === 'executive_command' ? (
+                            <ExecutiveCommandModule />
                         ) : tab.moduleCode === 'reports' ? (
                             isSecurityIndustry ? <SecurityReportsWorkspace /> : <ModulePlaceholder title={tab.title} />
                         ) : tab.moduleCode === 'settings' ? (

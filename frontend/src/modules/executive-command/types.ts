@@ -1,0 +1,103 @@
+export interface CompanyProfile {
+    id: string;
+    name: string;
+    business_type: string;
+    currency: string;
+    active_period: {
+        year: number;
+        month: number;
+        month_name: string;
+        days_in_month: number;
+        view_mode: 'monthly' | 'yearly';
+    };
+}
+
+export interface StrategicHealth {
+    overall_score: number;
+    status: 'EXCELLENT' | 'STRONG' | 'MODERATE' | 'VULNERABLE';
+    financial_health: number;
+    operational_health: number;
+    cash_flow_health: number;
+    retention_health: number;
+}
+
+export interface ExecutiveKPIs {
+    total_billed_revenue: number;
+    total_collected_revenue: number;
+    accounts_receivable: number;
+    total_guard_payroll: number;
+    gross_operating_profit: number;
+    gross_profit_margin_pct: number;
+    revenue_growth_pct: number;
+    active_workforce_count: number;
+    restricted_guards_count: number;
+    active_deployments_count: number;
+    active_sites_count: number;
+    fulfillment_rate_pct: number;
+    vacancies_count: number;
+    overtime_cost: number;
+    overtime_ratio_pct: number;
+    incident_count: number;
+    pending_approvals_count: number;
+    revenue_per_guard: number;
+}
+
+export interface GrowthAdvisorRecommendation {
+    id: string;
+    pillar: 'COST_EFFICIENCY' | 'REVENUE_OPTIMIZATION' | 'WORKING_CAPITAL' | 'PRODUCTIVITY' | 'RISK_MANAGEMENT';
+    priority: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+    title: string;
+    impact_headline: string;
+    estimated_impact_amount: number;
+    diagnostic: string;
+    recommended_action: string;
+    badge: string;
+}
+
+export interface ContractProfitabilityItem {
+    contract_id: string;
+    contract_code: string;
+    client_name: string;
+    status: string;
+    deployed_guards: number;
+    billed_amount: number;
+    payroll_cost: number;
+    gross_profit: number;
+    margin_pct: number;
+    health_badge: 'HIGH_MARGIN' | 'HEALTHY' | 'THIN_MARGIN' | 'LOSS_MAKING' | 'UNBILLED';
+}
+
+export interface Trajectory12mItem {
+    month_label: string;
+    year: number;
+    month: number;
+    billed: number;
+    payroll: number;
+    gross_margin: number;
+    margin_pct: number;
+}
+
+export interface ApprovalsQueueItem {
+    id: string;
+    category: 'PROCUREMENT' | 'TEMPORARY_SERVICE' | 'ADVANCE';
+    category_label: string;
+    icon: string;
+    reference_number: string;
+    title: string;
+    amount: number;
+    requested_by: string;
+    date: string;
+    status: string;
+    urgency: 'HIGH' | 'NORMAL';
+    description: string;
+}
+
+export interface ExecutiveCommandData {
+    company_profile: CompanyProfile;
+    strategic_health: StrategicHealth;
+    kpis: ExecutiveKPIs;
+    growth_advisor: GrowthAdvisorRecommendation[];
+    contracts_profitability: ContractProfitabilityItem[];
+    trajectory_12m: Trajectory12mItem[];
+    approvals_queue: ApprovalsQueueItem[];
+}

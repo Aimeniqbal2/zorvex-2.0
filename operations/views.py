@@ -733,6 +733,11 @@ class DeploymentViewSet(BaseSecurityOpsViewSet):
     def perform_create(self, serializer):
         company_id = self._resolve_company_id(self.request)
         user = self.request.user if self.request.user.is_authenticated else None
+        emp = serializer.validated_data.get('employee')
+        is_hr_or_admin = bool(user and (user.is_superuser or getattr(user, 'role', '') in ('super_admin', 'admin', 'hr') or getattr(user, 'department', '') == 'HR'))
+        if emp and getattr(emp, 'is_restricted', False) and not is_hr_or_admin:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied(f"Employee '{emp.first_name} {emp.last_name}' ({emp.display_code}) is a Restricted Guard locked by HR. Operations cannot assign this employee to other locations.")
         post = serializer.validated_data.get('post')
         salary = serializer.validated_data.get('location_monthly_salary')
         if not salary and post and post.monthly_pay_rate:
@@ -819,8 +824,10 @@ class DeploymentViewSet(BaseSecurityOpsViewSet):
                 'background_type': emp.background_type,
                 'background_type_display': emp.get_background_type_display() if hasattr(emp, 'get_background_type_display') else emp.background_type,
                 'gender': emp.gender,
+                'is_restricted': bool(getattr(emp, 'is_restricted', False)),
                 'phone_number': getattr(emp, 'mobile_number', '') or getattr(emp, 'phone_number', '') or getattr(emp, 'phone', '') or '',
                 'hire_date': str(emp.hire_date) if emp.hire_date else None,
+                'is_restricted': bool(getattr(emp, 'is_restricted', False)),
                 'status': emp.employment_status,
             }
             for emp in qs[:200]
@@ -895,6 +902,7 @@ class DeploymentViewSet(BaseSecurityOpsViewSet):
                 'background_type': emp.background_type,
                 'background_type_display': emp.get_background_type_display() if hasattr(emp, 'get_background_type_display') else emp.background_type,
                 'gender': emp.gender,
+                'is_restricted': bool(getattr(emp, 'is_restricted', False)),
             })
         return Response({'count': len(data), 'results': data})
 
@@ -940,6 +948,10 @@ class DeploymentViewSet(BaseSecurityOpsViewSet):
     @action(detail=True, methods=['post'], url_path='relieve')
     def relieve(self, request, pk=None):
         deployment = self.get_object()
+        user = request.user if request.user.is_authenticated else None
+        is_hr_or_admin = bool(user and (user.is_superuser or getattr(user, 'role', '') in ('super_admin', 'admin', 'hr') or getattr(user, 'department', '') == 'HR'))
+        if deployment.employee and getattr(deployment.employee, 'is_restricted', False) and not is_hr_or_admin:
+            return Response({'error': f"Employee '{deployment.employee.first_name} {deployment.employee.last_name}' ({deployment.employee.display_code}) is a Restricted Guard locked by HR. Operations cannot relieve this employee."}, status=status.HTTP_403_FORBIDDEN)
         if deployment.status != DeploymentStatus.ACTIVE:
             return Response({'error': 'Only ACTIVE deployments can be relieved.'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -973,6 +985,10 @@ class DeploymentViewSet(BaseSecurityOpsViewSet):
     @action(detail=True, methods=['post'], url_path='transfer')
     def transfer(self, request, pk=None):
         deployment = self.get_object()
+        user = request.user if request.user.is_authenticated else None
+        is_hr_or_admin = bool(user and (user.is_superuser or getattr(user, 'role', '') in ('super_admin', 'admin', 'hr') or getattr(user, 'department', '') == 'HR'))
+        if deployment.employee and getattr(deployment.employee, 'is_restricted', False) and not is_hr_or_admin:
+            return Response({'error': f"Employee '{deployment.employee.first_name} {deployment.employee.last_name}' ({deployment.employee.display_code}) is a Restricted Guard locked by HR. Operations cannot transfer this employee."}, status=status.HTTP_403_FORBIDDEN)
         if deployment.status != DeploymentStatus.ACTIVE:
             return Response({'error': 'Only ACTIVE deployments can be transferred.'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -2836,6 +2852,24 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
         ts = serializer.save(company_id=company_id, requested_by=request.user)
 
         self._save_lines_and_guards(ts, lines_data, guards_data)
+
+        # Dispatch notification to Operations users
+        try:
+            from notifications.services import notify_module
+            client_name = ts.crm_entity.name if ts.crm_entity else (ts.site_name or "Client")
+            notify_module(
+                company=ts.company,
+                module='OPERATIONS',
+                title=f"New Temporary Service: {client_name}",
+                message=f"TSR [{ts.reference_number}] created for {client_name} - {ts.site_name}. Requirements logged.",
+                severity='INFO',
+                action_url='/monthly-muster',
+                metadata={'tsr_id': str(ts.id)},
+                source_id=f"op_tsr_created_{ts.id}"
+            )
+        except Exception as e:
+            logger.debug("Failed sending TSR create notification: %s", e)
+
         return Response(self.get_serializer(ts).data, status=status.HTTP_201_CREATED)
 
     @transaction.atomic
@@ -2984,6 +3018,23 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
         ts.status = 'APPROVED'
         ts.approved_by = request.user
         ts.save()
+
+        try:
+            from notifications.services import notify_module
+            client_name = ts.crm_entity.name if ts.crm_entity else (ts.site_name or "Client")
+            notify_module(
+                company=ts.company,
+                module='OPERATIONS',
+                title=f"TSR Approved: {client_name}",
+                message=f"TSR [{ts.reference_number}] approved. Duty assignments & muster sheet active.",
+                severity='SUCCESS',
+                action_url='/monthly-muster',
+                metadata={'tsr_id': str(ts.id)},
+                source_id=f"op_tsr_approved_{ts.id}"
+            )
+        except Exception as e:
+            logger.debug("Failed sending TSR approved notification: %s", e)
+
         return Response({'status': 'Approved', 'id': str(ts.id)})
 
     @action(detail=True, methods=['post'])
@@ -3050,14 +3101,57 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
 
     @action(detail=True, methods=['post'], url_path='unassign-guard')
     def unassign_guard(self, request, pk=None):
+        from hrm.models import WorkforceAttendance
+        from operations.models import DailyDutyPay, TemporaryServiceAssignment
         ts = self.get_object()
         emp_id = request.data.get('employee_id')
         asgn_id = request.data.get('assignment_id')
-        if asgn_id:
-            TemporaryServiceAssignment.objects.filter(id=asgn_id, temporary_service=ts).delete()
-        elif emp_id:
-            TemporaryServiceAssignment.objects.filter(employee_id=emp_id, temporary_service=ts).delete()
-        return Response({'status': 'success', 'message': 'Guard unassigned.'}, status=status.HTTP_200_OK)
+        
+        target_emp_id = emp_id
+        with transaction.atomic():
+            if asgn_id:
+                asgn = TemporaryServiceAssignment.objects.filter(id=asgn_id, temporary_service=ts).first()
+                if asgn:
+                    target_emp_id = asgn.employee_id
+                    asgn.delete()
+            elif emp_id:
+                TemporaryServiceAssignment.objects.filter(employee_id=emp_id, temporary_service=ts).delete()
+
+            if target_emp_id:
+                ref_prefix = f"Temporary Service: {ts.reference_number}"
+                DailyDutyPay.objects.filter(
+                    company=ts.company,
+                    employee_id=target_emp_id,
+                    notes__startswith=ref_prefix,
+                ).delete()
+
+                WorkforceAttendance.objects.filter(
+                    company=ts.company,
+                    employee_id=target_emp_id,
+                    notes__startswith=ref_prefix,
+                ).delete()
+
+                if ts.operational_site_id:
+                    ts_start = ts.start_datetime.date()
+                    ts_end = ts.end_datetime.date() if ts.end_datetime else ts_start
+                    DailyDutyPay.objects.filter(
+                        company=ts.company,
+                        employee_id=target_emp_id,
+                        site_id=ts.operational_site_id,
+                        duty_date__gte=ts_start,
+                        duty_date__lte=ts_end,
+                        roster__isnull=True,
+                    ).delete()
+                    WorkforceAttendance.objects.filter(
+                        company=ts.company,
+                        employee_id=target_emp_id,
+                        site_id=ts.operational_site_id,
+                        date__gte=ts_start,
+                        date__lte=ts_end,
+                        duty_roster__isnull=True,
+                    ).delete()
+
+        return Response({'status': 'success', 'message': 'Guard unassigned and temporary service attendance removed.'}, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=['get'], url_path='muster-grid')
     def muster_grid(self, request):
@@ -3095,10 +3189,10 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
         
         attendances = list(WorkforceAttendance.objects.filter(
             company_id=company_id,
-            site_id__in=site_ids,
             date__gte=m_start,
             date__lte=m_end,
-            is_deleted=False
+            is_deleted=False,
+            notes__startswith='Temporary Service:'
         ).select_related('employee'))
 
         def _status_to_code(raw_status):
@@ -3120,7 +3214,10 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
 
         att_map = {}
         for a in attendances:
-            att_map[(str(a.site_id), str(a.employee_id), a.date.day)] = _status_to_code(a.status)
+            note_body = (a.notes or '').replace('Temporary Service:', '', 1).strip()
+            ref_token = note_body.split(' ', 1)[0].strip()
+            if ref_token:
+                att_map[(ref_token, str(a.employee_id), a.date.day)] = _status_to_code(a.status)
 
         from operations.models import DailyDutyPay
         grid_company_id = self._resolve_company(request)
@@ -3172,10 +3269,12 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
                     if d in active_days:
                         code = temp_pay_map.get((ts.reference_number, emp_id_str, d))
                         if code is None:
-                            code = att_map.get((site_id_str, emp_id_str, d), '')
+                            code = att_map.get((ts.reference_number, emp_id_str, d))
+                        if code is None:
+                            code = ''
                         days_dict[str(d)] = code
-                        if code in ['P', 'PO', 'POD', 'WP', '1']:
-                            p_count += 1
+                        if code in ['P', 'PO', 'POD', 'WP', '1', 'O', 'OD']:
+                            p_count += (2 if code == 'WP' else 1)
                         elif code in ['A', '0']:
                             a_count += 1
                         elif code in ['L', 'PL', 'SL']:
@@ -3183,7 +3282,7 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
                     else:
                         days_dict[str(d)] = 'OFF_RANGE'
 
-                attended_days = p_count if (p_count + a_count + l_count > 0) else len(active_days)
+                attended_days = p_count
                 guard_pay = Decimal(attended_days) * daily_pay
                 client_bill = Decimal(attended_days) * daily_bill
 
@@ -3205,6 +3304,7 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
                     'attended_days': attended_days,
                     'total_guard_pay': float(guard_pay),
                     'total_client_bill': float(client_bill),
+                    'is_restricted': bool(getattr(emp, 'is_restricted', False)),
                 })
 
             equipment_lines = []
@@ -3350,12 +3450,22 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
                             'error': f'Records for {month}/{year} are frozen. Please temporarily unfreeze the month in Monthly Duty Muster before editing temporary attendance.'
                         }, status=status.HTTP_400_BAD_REQUEST)
 
-                    if raw_code == '':
+                    if raw_code in ['', 'NONE', 'CLEAR', '-']:
+                        # Permanently delete attendance and duty pay strictly for THIS temporary service request on this date
                         WorkforceAttendance.objects.filter(
                             company_id=company_id,
                             employee=emp,
                             date=duty_date,
-                            notes__startswith=ref_prefix,
+                        ).filter(
+                            Q(notes__startswith=ref_prefix) | Q(notes__icontains=ts.reference_number)
+                        ).delete()
+                        DailyDutyPay.objects.filter(
+                            company_id=company_id,
+                            employee=emp,
+                            duty_date=duty_date,
+                            roster__isnull=True,
+                        ).filter(
+                            Q(notes__startswith=ref_prefix) | Q(notes__icontains=ts.reference_number)
                         ).delete()
                         existing_ts_pays.delete()
                         updated_count += 1
@@ -3404,7 +3514,7 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
                                 crm_entity=ts.crm_entity,
                                 name=fallback_name,
                                 address=fallback_name,
-                                is_active=False,
+                                is_active=True,
                             )
                         )
                         if not att_site_nullable:
@@ -3412,68 +3522,131 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
                         if not pay_site_nullable:
                             pay_site = fallback_site
 
-                    # Safely record WorkforceAttendance without violating unique (company, employee, date, status)
-                    existing_same_status = WorkforceAttendance.objects.filter(
+                    # 1. Authoritative Cross-Location Anti-Collision Validation
+                    other_duties = list(DailyDutyPay.objects.filter(
+                        company_id=company_id,
+                        employee=emp,
+                        duty_date=duty_date,
+                        is_deleted=False
+                    ).exclude(notes__startswith=ref_prefix).select_related('site'))
+
+                    other_atts = list(WorkforceAttendance.objects.filter(
                         company_id=company_id,
                         employee=emp,
                         date=duty_date,
-                        status=att_status,
-                        is_deleted=False,
-                    ).first()
+                        is_deleted=False
+                    ).exclude(notes__startswith=ref_prefix).select_related('site'))
+
+                    other_present_site = None
+                    for dp in other_duties:
+                        if dp.duty_type == DutyType.PRIMARY and dp.attendance_status in (AttendanceStatus.PRESENT, AttendanceStatus.WORKED_WEEKLY_OFF):
+                            other_present_site = dp.site.name if dp.site else 'another location'
+                            break
+                    if not other_present_site:
+                        for a in other_atts:
+                            if a.status in (AttendanceStatus.PRESENT, AttendanceStatus.WORKED_WEEKLY_OFF):
+                                other_present_site = a.site.name if a.site else 'another location'
+                                break
+
+                    other_ot_site = None
+                    for dp in other_duties:
+                        if dp.duty_type == DutyType.OVERTIME or dp.attendance_status in (AttendanceStatus.OVERTIME, AttendanceStatus.OVERTIME_DOZING):
+                            other_ot_site = dp.site.name if dp.site else 'another location'
+                            break
+                    if not other_ot_site:
+                        for a in other_atts:
+                            if a.status in (AttendanceStatus.OVERTIME, AttendanceStatus.OVERTIME_DOZING):
+                                other_ot_site = a.site.name if a.site else 'another location'
+                                break
+
+                    other_leave_site = next((dp.site.name if dp.site else 'another location' for dp in other_duties if dp.attendance_status in (AttendanceStatus.PAID_LEAVE, AttendanceStatus.UNPAID_LEAVE, AttendanceStatus.ON_LEAVE)), None)
+                    other_absent_site = next((dp.site.name if dp.site else 'another location' for dp in other_duties if dp.attendance_status == AttendanceStatus.ABSENT), None)
+
+                    emp_name = f"{emp.first_name} {emp.last_name or ''}".strip()
+                    emp_code = getattr(emp, 'previous_employee_code', None) or getattr(emp, 'display_code', None) or getattr(emp, 'employee_code', '')
+
+                    if raw_code in ['P', '1']:
+                        if other_present_site:
+                            return Response({
+                                'error': f"Cannot mark Present (P): Guard {emp_name} ({emp_code}) is already marked Present at '{other_present_site}' on Day {day} ({duty_date}). An employee cannot be Present at multiple locations on the same day. Only Overtime (O / OD) is permitted."
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                        if other_leave_site:
+                            return Response({
+                                'error': f"Cannot mark duty: Guard {emp_name} ({emp_code}) is on Leave at '{other_leave_site}' on Day {day} ({duty_date})."
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                        if other_absent_site:
+                            return Response({
+                                'error': f"Cannot mark duty: Guard {emp_name} ({emp_code}) is marked Absent at '{other_absent_site}' on Day {day} ({duty_date})."
+                            }, status=status.HTTP_400_BAD_REQUEST)
+
+                    elif raw_code in ['O', 'OD']:
+                        if other_ot_site:
+                            return Response({
+                                'error': f"Cannot mark Overtime ({raw_code}): Guard {emp_name} ({emp_code}) already has an Overtime shift logged at '{other_ot_site}' on Day {day} ({duty_date}). Maximum 1 Overtime shift allowed per day."
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                        if other_leave_site:
+                            return Response({
+                                'error': f"Cannot mark Overtime: Guard {emp_name} ({emp_code}) is on Leave at '{other_leave_site}' on Day {day} ({duty_date})."
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                        if other_absent_site:
+                            return Response({
+                                'error': f"Cannot mark Overtime: Guard {emp_name} ({emp_code}) is marked Absent at '{other_absent_site}' on Day {day} ({duty_date})."
+                            }, status=status.HTTP_400_BAD_REQUEST)
+
+                    elif raw_code in ['WP']:
+                        if other_present_site or other_ot_site:
+                            return Response({
+                                'error': f"Cannot mark Worked Week Off (WP): Guard {emp_name} ({emp_code}) already has active duty recorded at '{other_present_site or other_ot_site}' on Day {day} ({duty_date}). WP consumes full daily capacity."
+                            }, status=status.HTTP_400_BAD_REQUEST)
+
+                    elif raw_code in ['A', '0', 'L', 'PL', 'SL']:
+                        if other_present_site or other_ot_site:
+                            return Response({
+                                'error': f"Cannot mark {raw_code}: Guard {emp_name} ({emp_code}) already has active duty recorded at '{other_present_site or other_ot_site}' on Day {day} ({duty_date})."
+                            }, status=status.HTTP_400_BAD_REQUEST)
+
+                    # 2. Safely record WorkforceAttendance strictly for THIS temporary service
+                    WorkforceAttendance.objects.filter(
+                        company_id=company_id,
+                        employee=emp,
+                        date=duty_date,
+                        notes__startswith=ref_prefix,
+                    ).exclude(status=att_status).delete()
+
                     existing_ts_att = WorkforceAttendance.objects.filter(
                         company_id=company_id,
                         employee=emp,
                         date=duty_date,
-                        is_deleted=False,
                         notes__startswith=ref_prefix,
+                        status=att_status,
                     ).first()
 
-                    if existing_same_status:
-                        # Regular or matching temporary record already holds this exact (company, emp, date, status)
-                        if existing_ts_att and existing_ts_att.id != existing_same_status.id:
-                            existing_ts_att.delete()
-                    elif existing_ts_att:
-                        existing_ts_att.status = att_status
+                    if existing_ts_att:
                         existing_ts_att.site = att_site
-                        existing_ts_att.notes = ref_prefix
-                        existing_ts_att.save(update_fields=['status', 'site', 'notes', 'updated_at'])
+                        existing_ts_att.is_finalized = True
+                        existing_ts_att.save(update_fields=['site', 'is_finalized', 'updated_at'])
                     else:
-                        WorkforceAttendance.objects.create(
+                        existing_same = WorkforceAttendance.objects.filter(
                             company_id=company_id,
-                            site=att_site,
                             employee=emp,
                             date=duty_date,
                             status=att_status,
-                            notes=ref_prefix,
-                        )
-
-                    # Safely record DailyDutyPay without colliding with regular muster PRIMARY constraint
-                    preferred_duty_type = DutyType.OVERTIME if raw_code in ['O', 'OD'] else DutyType.PRIMARY
-                    existing_ts_pay = existing_ts_pays.first()
-
-                    other_active_types = set(
-                        DailyDutyPay.objects.filter(
-                            company_id=company_id,
-                            employee=emp,
-                            duty_date=duty_date,
-                            roster__isnull=True,
                             is_deleted=False,
-                        )
-                        .exclude(id=existing_ts_pay.id if existing_ts_pay else None)
-                        .values_list('duty_type', flat=True)
-                    )
+                        ).first()
+                        if not existing_same:
+                            WorkforceAttendance.objects.create(
+                                company_id=company_id,
+                                site=att_site,
+                                employee=emp,
+                                date=duty_date,
+                                status=att_status,
+                                notes=ref_prefix,
+                                is_finalized=True,
+                            )
 
-                    if preferred_duty_type not in other_active_types:
-                        chosen_duty_type = preferred_duty_type
-                    elif DutyType.OVERTIME not in other_active_types:
-                        chosen_duty_type = DutyType.OVERTIME
-                    elif DutyType.PRIMARY not in other_active_types:
-                        chosen_duty_type = DutyType.PRIMARY
-                    else:
-                        emp_name = f"{emp.first_name} {emp.last_name or ''}".strip()
-                        return Response({
-                            'error': f'{emp_name} already has both Primary and Overtime duty pay logged for {duty_date}.'
-                        }, status=status.HTTP_400_BAD_REQUEST)
+                    # 3. Safely record DailyDutyPay strictly for THIS temporary service
+                    chosen_duty_type = DutyType.OVERTIME if raw_code in ['O', 'OD'] else DutyType.PRIMARY
+                    existing_ts_pay = existing_ts_pays.first()
 
                     if existing_ts_pay:
                         existing_ts_pay.site = pay_site

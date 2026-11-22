@@ -38,7 +38,16 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
 
     const [activeModalTab, setActiveModalTab] = useState<ModalTabId>('GENERAL');
     const [currentDeployment, setCurrentDeployment] = useState<any | null>(null);
+    const [activeDeployments, setActiveDeployments] = useState<any[]>([]);
     const [deploymentHistory, setDeploymentHistory] = useState<any[]>([]);
+    const [operationalSites, setOperationalSites] = useState<any[]>([]);
+    const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
+    const [assignSiteId, setAssignSiteId] = useState('');
+    const [assignPostId, setAssignPostId] = useState('');
+    const [assignSalary, setAssignSalary] = useState<string>('');
+    const [assignStartDate, setAssignStartDate] = useState(new Date().toISOString().split('T')[0]);
+    const [assignNotes, setAssignNotes] = useState('');
+    const [isAssigning, setIsAssigning] = useState(false);
     
     // Photograph State
     const [photoFile, setPhotoFile] = useState<File | null>(null);
@@ -100,6 +109,10 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
         ntn_number: '',
         is_guard_vaccine: false,
         is_guard_apsa_verified: false,
+        is_restricted: false,
+        restricted_site_id: '',
+        restricted_post_id: '',
+        restricted_pay_rate: '',
         visible_for_activity: true,
         doc_charges_enabled: false,
         doc_charges_amount: '0',
@@ -176,7 +189,11 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                 account_number: prefPay?.account_number || '',
                 iban: prefPay?.iban || '',
                 wallet_provider: prefPay?.wallet_provider || '',
-                wallet_number: prefPay?.wallet_number || ''
+                wallet_number: prefPay?.wallet_number || '',
+                is_restricted: !!employee?.is_restricted,
+                restricted_site_id: '',
+                restricted_post_id: '',
+                restricted_pay_rate: ''
             });
             setPhotoRemoved(false);
             setPhotoFile(null);
@@ -222,6 +239,10 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                 ntn_number: '',
                 is_guard_vaccine: false,
                 is_guard_apsa_verified: false,
+                is_restricted: false,
+                restricted_site_id: '',
+                restricted_post_id: '',
+                restricted_pay_rate: '',
                 visible_for_activity: true,
                 doc_charges_enabled: false,
                 doc_charges_amount: '0',
@@ -243,6 +264,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             setReferencesList([]);
             setTrainingsList([]);
             setCurrentDeployment(null);
+            setActiveDeployments([]);
             setDeploymentHistory([]);
         }
         setError(null);
@@ -263,8 +285,11 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
         if (isOpen) {
             apiClient.get('/api/hrm/designations/').then(res => setDesignations(res.data.results || (Array.isArray(res.data) ? res.data : []))).catch(() => setDesignations([]));
             apiClient.get('/api/hrm/departments/').then(res => setDepartments(res.data.results || (Array.isArray(res.data) ? res.data : []))).catch(() => setDepartments([]));
+            if (isSecurity) {
+                apiClient.get('/api/hrm/employees/operational-sites/').then(res => setOperationalSites(res.data || [])).catch(() => setOperationalSites([]));
+            }
         }
-    }, [isOpen]);
+    }, [isOpen, isSecurity]);
 
     const fetchChildData = async (empId: string) => {
         try {
@@ -275,7 +300,8 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                 apiClient.get(`/api/hrm/employee-trainings/?employee=${empId}`),
             ];
             if (isSecurity) {
-                promises.push(apiClient.get(`/api/hrm/employees/${empId}/deployments/`).catch(() => ({ data: { current: null, history: [] } })));
+                promises.push(apiClient.get(`/api/hrm/employees/${empId}/deployments/`).catch(() => ({ data: { current: null, active_deployments: [], history: [] } })));
+                promises.push(apiClient.get('/api/hrm/employees/operational-sites/').catch(() => ({ data: [] })));
             }
             const results = await Promise.all(promises);
             setNextOfKinList(results[0].data.results || results[0].data || []);
@@ -284,13 +310,76 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             setTrainingsList(results[3].data.results || results[3].data || []);
             if (isSecurity && results[4]) {
                 setCurrentDeployment(results[4].data?.current || null);
+                setActiveDeployments(results[4].data?.active_deployments || (results[4].data?.current ? [results[4].data.current] : []));
                 setDeploymentHistory(results[4].data?.history || []);
             } else {
                 setCurrentDeployment(null);
+                setActiveDeployments([]);
                 setDeploymentHistory([]);
+            }
+            if (isSecurity && results[5]) {
+                setOperationalSites(results[5].data || []);
             }
         } catch (e) {
             console.error("Failed to load employee details", e);
+        }
+    };
+
+    const handleAssignDeployment = async () => {
+        if (!employee?.id) return;
+        if (!assignSiteId) {
+            useToastStore.getState().error('Please select an operational location.');
+            return;
+        }
+        setIsAssigning(true);
+        try {
+            await apiClient.post(`/api/hrm/employees/${employee.id}/assign-deployment/`, {
+                site_id: assignSiteId,
+                post_id: assignPostId || null,
+                monthly_pay_rate: assignSalary ? Number(assignSalary) : null,
+                start_date: assignStartDate,
+                notes: assignNotes
+            });
+            useToastStore.getState().success('Guard successfully assigned to location!');
+            setIsAssignModalOpen(false);
+            setAssignSiteId('');
+            setAssignPostId('');
+            setAssignSalary('');
+            setAssignNotes('');
+            // Refetch deployments
+            const depRes = await apiClient.get(`/api/hrm/employees/${employee.id}/deployments/`);
+            setCurrentDeployment(depRes.data?.current || null);
+            setActiveDeployments(depRes.data?.active_deployments || (depRes.data?.current ? [depRes.data.current] : []));
+            setDeploymentHistory(depRes.data?.history || []);
+            onSave();
+        } catch (err: any) {
+            console.error('Failed to assign deployment:', err);
+            useToastStore.getState().error(err.response?.data?.error || err.response?.data?.detail || 'Failed to assign guard to location.');
+        } finally {
+            setIsAssigning(false);
+        }
+    };
+
+    const handleRelieveDeployment = async (depId: string, siteName: string) => {
+        if (!employee?.id) return;
+        if (!window.confirm(`Are you sure you want to relieve ${formData.first_name || 'this guard'} from ${siteName}?`)) {
+            return;
+        }
+        try {
+            await apiClient.post(`/api/hrm/employees/${employee.id}/relieve-deployment/`, {
+                deployment_id: depId,
+                relieved_date: new Date().toISOString().split('T')[0],
+                relief_reason: 'Relieved by HR'
+            });
+            useToastStore.getState().success(`Guard relieved from ${siteName} successfully.`);
+            const depRes = await apiClient.get(`/api/hrm/employees/${employee.id}/deployments/`);
+            setCurrentDeployment(depRes.data?.current || null);
+            setActiveDeployments(depRes.data?.active_deployments || (depRes.data?.current ? [depRes.data.current] : []));
+            setDeploymentHistory(depRes.data?.history || []);
+            onSave();
+        } catch (err: any) {
+            console.error('Failed to relieve deployment:', err);
+            useToastStore.getState().error(err.response?.data?.error || err.response?.data?.detail || 'Failed to relieve guard.');
         }
     };
 
@@ -938,7 +1027,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
         { id: 'STATUTORY', label: 'Statutory & Insurance', icon: 'bx-building' },
         { id: 'COMPENSATION', label: 'Compensation', icon: 'bx-dollar-circle' },
         { id: 'PAYMENT', label: 'Payment Details', icon: 'bx-credit-card' },
-        ...(isSecurity ? [{ id: 'DEPLOYMENT' as ModalTabId, label: 'Deployment & Shift', icon: 'bx-map-pin', badge: currentDeployment ? 'Active' : 'Unassigned' }] : []),
+        ...(isSecurity ? [{ id: 'DEPLOYMENT' as ModalTabId, label: 'Deployment & Shift', icon: 'bx-map-pin', badge: activeDeployments.length > 0 ? `${activeDeployments.length} Active` : (currentDeployment ? 'Active' : 'Unassigned') }] : []),
         ...(employee ? [{ id: 'LIFECYCLE' as ModalTabId, label: 'Lifecycle & History', icon: 'bx-history' }] : [])
     ];
 
@@ -977,11 +1066,29 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                         <i className={isSecurity ? 'bx bx-shield-quarter' : 'bx bx-user'}></i>
                     </div>
                     <div>
-                        <div style={{ fontSize: '16.5px', fontWeight: 700, color: 'var(--color-text)', lineHeight: 1.2 }}>
-                            {isSecurity 
-                                ? (employee ? `One Security Workforce Master — ${employee.full_name || employee.first_name} (${employee.previous_employee_code || employee.employee_code})` : 'Register New Guard / Staff — Master Profile')
-                                : (employee ? `Employee Details — ${employee.full_name || employee.first_name} (${employee.employee_code})` : 'Add New Employee')
-                            }
+                        <div style={{ fontSize: '16.5px', fontWeight: 700, color: 'var(--color-text)', lineHeight: 1.2, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span>
+                                {isSecurity 
+                                    ? (employee ? `One Security Workforce Master — ${employee.full_name || employee.first_name} (${employee.previous_employee_code || employee.employee_code})` : 'Register New Guard / Staff — Master Profile')
+                                    : (employee ? `Employee Details — ${employee.full_name || employee.first_name} (${employee.employee_code})` : 'Add New Employee')
+                                }
+                            </span>
+                            {formData.is_restricted && (
+                                <span style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                    padding: '2px 8px',
+                                    borderRadius: '4px',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    background: '#fef2f2',
+                                    color: '#b91c1c',
+                                    border: '1px solid #fca5a5'
+                                }}>
+                                    🔒 Restricted Guard
+                                </span>
+                            )}
                         </div>
                         <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', fontWeight: 400, marginTop: '2px' }}>
                             {employee 
@@ -1728,7 +1835,132 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                                                 <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Eligible for shift & site deployments</div>
                                             </div>
                                         </label>
+                                        <label style={{ 
+                                            display: 'flex', 
+                                            alignItems: 'center', 
+                                            gap: '10px', 
+                                            padding: '12px 14px', 
+                                            background: formData.is_restricted ? '#fef2f2' : 'var(--color-surface)', 
+                                            border: formData.is_restricted ? '1.5px solid #ef4444' : '1px solid var(--color-border)', 
+                                            borderRadius: '6px', 
+                                            cursor: 'pointer',
+                                            transition: 'all 0.15s ease'
+                                        }}>
+                                            <input 
+                                                type="checkbox" 
+                                                name="is_restricted" 
+                                                checked={!!formData.is_restricted} 
+                                                onChange={handleChange} 
+                                                style={{ width: '16px', height: '16px', accentColor: '#dc2626' }} 
+                                            />
+                                            <div>
+                                                <div style={{ fontWeight: 700, fontSize: '13px', color: formData.is_restricted ? '#b91c1c' : 'inherit', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                    <span>Restricted Guard (HR Lock)</span>
+                                                    <span style={{ fontSize: '9.5px', background: '#fee2e2', color: '#991b1b', padding: '1px 6px', borderRadius: '4px' }}>🔒 HR ONLY</span>
+                                                </div>
+                                                <div style={{ fontSize: '11px', color: formData.is_restricted ? '#991b1b' : 'var(--color-text-muted)' }}>
+                                                    Operations & CRM cannot remove or reassign this guard from location.
+                                                </div>
+                                            </div>
+                                        </label>
                                     </div>
+
+                                    {/* Initial Site Assignment for Newly Registered Restricted Guard */}
+                                    {!employee && formData.is_restricted && (
+                                        <div style={{
+                                            marginTop: '16px',
+                                            padding: '16px',
+                                            borderRadius: '8px',
+                                            background: '#fef2f2',
+                                            border: '1.5px solid #fca5a5'
+                                        }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+                                                <i className="bx bx-lock-alt" style={{ fontSize: '20px', color: '#b91c1c' }}></i>
+                                                <div>
+                                                    <div style={{ fontWeight: 700, fontSize: '13.5px', color: '#991b1b' }}>
+                                                        Initial Location Deployment for Restricted Guard
+                                                    </div>
+                                                    <div style={{ fontSize: '11.5px', color: '#b91c1c' }}>
+                                                        This guard will be immediately deployed and restricted to this location upon registration.
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+                                                <div>
+                                                    <label className="form-label" style={{ fontSize: '12px', fontWeight: 600, color: '#7f1d1d' }}>
+                                                        Operational Site / Location <span style={{ color: '#dc2626' }}>*</span>
+                                                    </label>
+                                                    <select
+                                                        value={formData.restricted_site_id || ''}
+                                                        onChange={(e) => {
+                                                            const sId = e.target.value;
+                                                            const siteObj = operationalSites.find(s => s.id === sId);
+                                                            const firstPost = siteObj?.posts?.[0];
+                                                            setFormData(prev => ({
+                                                                ...prev,
+                                                                restricted_site_id: sId,
+                                                                restricted_post_id: firstPost ? firstPost.id : '',
+                                                                restricted_pay_rate: firstPost ? firstPost.monthly_pay_rate : ''
+                                                            }));
+                                                        }}
+                                                        className="input-base"
+                                                        style={{ background: '#fff' }}
+                                                    >
+                                                        <option value="">Select Operational Site</option>
+                                                        {operationalSites.map(s => (
+                                                            <option key={s.id} value={s.id}>
+                                                                {s.name} ({s.client_name})
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                </div>
+
+                                                <div>
+                                                    <label className="form-label" style={{ fontSize: '12px', fontWeight: 600, color: '#7f1d1d' }}>
+                                                        Position / Post Requirement
+                                                    </label>
+                                                    <select
+                                                        value={formData.restricted_post_id || ''}
+                                                        onChange={(e) => {
+                                                            const pId = e.target.value;
+                                                            const siteObj = operationalSites.find(s => s.id === formData.restricted_site_id);
+                                                            const pObj = siteObj?.posts?.find((p: any) => p.id === pId);
+                                                            setFormData(prev => ({
+                                                                ...prev,
+                                                                restricted_post_id: pId,
+                                                                restricted_pay_rate: pObj ? pObj.monthly_pay_rate : prev.restricted_pay_rate
+                                                            }));
+                                                        }}
+                                                        className="input-base"
+                                                        style={{ background: '#fff' }}
+                                                        disabled={!formData.restricted_site_id}
+                                                    >
+                                                        <option value="">Default Site Requirement</option>
+                                                        {(operationalSites.find(s => s.id === formData.restricted_site_id)?.posts || []).map((p: any) => (
+                                                            <option key={p.id} value={p.id}>
+                                                                {p.post_name} — {p.designation_name} (PKR {Number(p.monthly_pay_rate).toLocaleString()}/mo)
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                </div>
+
+                                                <div>
+                                                    <label className="form-label" style={{ fontSize: '12px', fontWeight: 600, color: '#7f1d1d' }}>
+                                                        Location Monthly Salary (PKR)
+                                                    </label>
+                                                    <input
+                                                        type="number"
+                                                        value={formData.restricted_pay_rate || ''}
+                                                        onChange={(e) => setFormData(prev => ({ ...prev, restricted_pay_rate: e.target.value }))}
+                                                        placeholder="e.g. 45000"
+                                                        className="input-base"
+                                                        style={{ background: '#fff' }}
+                                                    />
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
                             )}
                         </div>
@@ -2366,25 +2598,206 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
 
                     {/* TAB 8: DEPLOYMENT & SHIFT (Security Only) */}
                     {activeModalTab === 'DEPLOYMENT' && isSecurity && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0' }}>
-                            <div className="modal-form-card">
-                                <div className="modal-form-card-title">
-                                    <i className="bx bx-shield"></i> Current Active Deployment
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                            {/* Card 1: Authority & Restricted Policy Banner */}
+                            <div style={{
+                                padding: '14px 16px',
+                                borderRadius: '8px',
+                                background: formData.is_restricted ? '#fef2f2' : 'rgba(37, 99, 235, 0.04)',
+                                border: formData.is_restricted ? '1.5px solid #f87171' : '1px solid var(--color-border)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '14px'
+                            }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                                    <div style={{
+                                        width: '40px',
+                                        height: '40px',
+                                        borderRadius: '8px',
+                                        background: formData.is_restricted ? '#dc2626' : 'var(--color-primary)',
+                                        color: '#ffffff',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        fontSize: '20px'
+                                    }}>
+                                        <i className={formData.is_restricted ? 'bx bx-lock-alt' : 'bx bx-shield-alt'}></i>
+                                    </div>
+                                    <div>
+                                        <div style={{ fontWeight: 700, fontSize: '14px', color: formData.is_restricted ? '#991b1b' : 'var(--color-text)' }}>
+                                            {formData.is_restricted ? '🔒 RESTRICTED WORKFORCE — EXCLUSIVE HR CONTROL' : '🔓 OPEN WORKFORCE DEPLOYMENT'}
+                                        </div>
+                                        <div style={{ fontSize: '11.5px', color: formData.is_restricted ? '#b91c1c' : 'var(--color-text-muted)', marginTop: '2px' }}>
+                                            {formData.is_restricted
+                                                ? 'This guard is restricted exclusively by HR. Operations and CRM operators are blocked from removing or reassigning them from their post.'
+                                                : 'This guard is in the open pool. Operations and HR can both schedule and transfer them. Check "Restricted Guard" in General Details to lock.'
+                                            }
+                                        </div>
+                                    </div>
                                 </div>
-                                {currentDeployment ? (
-                                    <div style={{ background: 'var(--color-surface-secondary)', border: '1px solid var(--color-border)', borderRadius: '6px', padding: '16px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', fontSize: '13.5px' }}>
-                                        <div><span style={{ color: 'var(--color-text-muted)' }}>Site:</span> <strong>{currentDeployment.site_name}</strong></div>
-                                        <div><span style={{ color: 'var(--color-text-muted)' }}>Post:</span> <strong>{currentDeployment.post_name || 'General Post'}</strong></div>
-                                        <div><span style={{ color: 'var(--color-text-muted)' }}>Client:</span> <strong>{currentDeployment.client_name || '—'}</strong></div>
-                                        <div><span style={{ color: 'var(--color-text-muted)' }}>Effective:</span> <strong>{currentDeployment.start_date || '—'}</strong></div>
+
+                                {employee?.id && (
+                                    <Button
+                                        type="button"
+                                        variant="primary"
+                                        onClick={() => {
+                                            setAssignSiteId('');
+                                            setAssignPostId('');
+                                            setAssignSalary('');
+                                            setAssignStartDate(new Date().toISOString().split('T')[0]);
+                                            setAssignNotes('');
+                                            setIsAssignModalOpen(true);
+                                        }}
+                                        icon="bx-shield-plus"
+                                    >
+                                        Assign Guard to Location
+                                    </Button>
+                                )}
+                            </div>
+
+                            {/* Card 2: Active Deployments List */}
+                            <div className="modal-form-card">
+                                <div className="modal-form-card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                        <i className="bx bx-map-pin"></i>
+                                        <span>Current Active Site Deployments</span>
+                                        <span style={{
+                                            fontSize: '11px',
+                                            padding: '2px 8px',
+                                            borderRadius: '10px',
+                                            background: activeDeployments.length > 0 ? 'rgba(16, 185, 129, 0.15)' : 'var(--color-surface-secondary)',
+                                            color: activeDeployments.length > 0 ? '#10b981' : 'var(--color-text-muted)',
+                                            fontWeight: 600
+                                        }}>
+                                            {activeDeployments.length} Active
+                                        </span>
+                                    </div>
+                                    {employee?.id && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setAssignSiteId('');
+                                                setAssignPostId('');
+                                                setAssignSalary('');
+                                                setAssignStartDate(new Date().toISOString().split('T')[0]);
+                                                setAssignNotes('');
+                                                setIsAssignModalOpen(true);
+                                            }}
+                                            style={{
+                                                background: 'none',
+                                                border: 'none',
+                                                color: 'var(--color-primary)',
+                                                fontWeight: 600,
+                                                fontSize: '12px',
+                                                cursor: 'pointer',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: '4px'
+                                            }}
+                                        >
+                                            <i className="bx bx-plus"></i> Add Another Location
+                                        </button>
+                                    )}
+                                </div>
+
+                                {activeDeployments.length > 0 ? (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                        {activeDeployments.map((d: any) => (
+                                            <div
+                                                key={d.id}
+                                                style={{
+                                                    background: 'var(--color-surface)',
+                                                    border: '1px solid var(--color-border)',
+                                                    borderRadius: '8px',
+                                                    padding: '14px 16px',
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'space-between',
+                                                    gap: '16px',
+                                                    flexWrap: 'wrap'
+                                                }}
+                                            >
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                                                    <div style={{
+                                                        width: '38px',
+                                                        height: '38px',
+                                                        borderRadius: '6px',
+                                                        background: 'rgba(16, 185, 129, 0.15)',
+                                                        color: '#10b981',
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'center',
+                                                        fontSize: '18px'
+                                                    }}>
+                                                        <i className="bx bx-check-shield"></i>
+                                                    </div>
+                                                    <div>
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                                            <span style={{ fontWeight: 700, fontSize: '14px', color: 'var(--color-text)' }}>
+                                                                {d.site_name}
+                                                            </span>
+                                                            <span style={{
+                                                                fontSize: '10.5px',
+                                                                padding: '1px 6px',
+                                                                borderRadius: '4px',
+                                                                fontWeight: 600,
+                                                                background: 'rgba(16, 185, 129, 0.15)',
+                                                                color: '#10b981'
+                                                            }}>
+                                                                ACTIVE
+                                                            </span>
+                                                        </div>
+                                                        <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginTop: '2px' }}>
+                                                            Client: <strong style={{ color: 'var(--color-text)' }}>{d.client_name || '—'}</strong> • Post: <strong style={{ color: 'var(--color-primary)' }}>{d.post_name || 'General Post'}</strong> • Desig: {d.designation_name || 'Security Guard'}
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '18px' }}>
+                                                    <div style={{ textAlign: 'right' }}>
+                                                        <div style={{ fontWeight: 700, fontSize: '14px', color: 'var(--color-primary)' }}>
+                                                            {d.location_monthly_salary ? `PKR ${Number(d.location_monthly_salary).toLocaleString()}` : '—'}
+                                                            <span style={{ fontSize: '11px', fontWeight: 400, color: 'var(--color-text-muted)' }}>/mo</span>
+                                                        </div>
+                                                        <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
+                                                            Since: {d.start_date || '—'}
+                                                        </div>
+                                                    </div>
+
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleRelieveDeployment(d.id, d.site_name)}
+                                                        style={{
+                                                            padding: '6px 12px',
+                                                            borderRadius: '6px',
+                                                            border: '1px solid #fca5a5',
+                                                            background: '#fef2f2',
+                                                            color: '#b91c1c',
+                                                            fontSize: '12px',
+                                                            fontWeight: 600,
+                                                            cursor: 'pointer',
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            gap: '4px'
+                                                        }}
+                                                        title="Relieve guard from this location"
+                                                    >
+                                                        <i className="bx bx-log-out-circle"></i> Relieve from Site
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        ))}
                                     </div>
                                 ) : (
-                                    <div style={{ padding: '20px', background: 'var(--color-surface-secondary)', borderRadius: '6px', border: '1px dashed var(--color-border)', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '13px' }}>
-                                        No active deployment currently assigned. Use Security Operations roster or Transfer action.
+                                    <div style={{ padding: '24px', background: 'var(--color-surface-secondary)', borderRadius: '6px', border: '1px dashed var(--color-border)', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '13px' }}>
+                                        <i className="bx bx-info-circle" style={{ fontSize: '24px', color: 'var(--color-primary)', display: 'block', marginBottom: '8px' }}></i>
+                                        No active deployment currently assigned. Click <strong>"Assign Guard to Location"</strong> above to deploy this guard.
                                     </div>
                                 )}
                             </div>
 
+                            {/* Card 3: Deployment History */}
                             {deploymentHistory.length > 0 && (
                                 <div className="modal-form-card">
                                     <div className="modal-form-card-title">
@@ -2396,6 +2809,8 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                                                 <th style={{ padding: '8px 12px' }}>Period</th>
                                                 <th style={{ padding: '8px 12px' }}>Site</th>
                                                 <th style={{ padding: '8px 12px' }}>Post</th>
+                                                <th style={{ padding: '8px 12px' }}>Salary</th>
+                                                <th style={{ padding: '8px 12px' }}>Relief Reason</th>
                                                 <th style={{ padding: '8px 12px' }}>Status</th>
                                             </tr>
                                         </thead>
@@ -2405,12 +2820,231 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                                                     <td style={{ padding: '8px 12px' }}>{d.start_date} {d.end_date ? `to ${d.end_date}` : ''}</td>
                                                     <td style={{ padding: '8px 12px', fontWeight: 600 }}>{d.site_name}</td>
                                                     <td style={{ padding: '8px 12px' }}>{d.post_name || '—'}</td>
+                                                    <td style={{ padding: '8px 12px' }}>{d.location_monthly_salary ? `PKR ${Number(d.location_monthly_salary).toLocaleString()}` : '—'}</td>
+                                                    <td style={{ padding: '8px 12px', color: 'var(--color-text-muted)' }}>{d.relief_reason || '—'}</td>
                                                     <td style={{ padding: '8px 12px' }}><span className="badge badge-secondary">{d.status}</span></td>
                                                 </tr>
                                             ))}
                                         </tbody>
                                     </table>
                                 </div>
+                            )}
+
+                            {/* SUB-MODAL: HR ASSIGN GUARD TO LOCATION */}
+                            {isAssignModalOpen && (
+                                <Modal
+                                    isOpen={isAssignModalOpen}
+                                    onClose={() => setIsAssignModalOpen(false)}
+                                    title={
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                            <div style={{
+                                                width: '34px',
+                                                height: '34px',
+                                                borderRadius: '8px',
+                                                background: 'rgba(37, 99, 235, 0.1)',
+                                                color: 'var(--color-primary)',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                fontSize: '18px'
+                                            }}>
+                                                <i className="bx bx-shield-plus"></i>
+                                            </div>
+                                            <div>
+                                                <div style={{ fontSize: '15.5px', fontWeight: 700, color: 'var(--color-text)' }}>
+                                                    Assign Guard to Location & Position — HR Deployment
+                                                </div>
+                                                <div style={{ fontSize: '11.5px', color: 'var(--color-text-muted)' }}>
+                                                    Select operational location and specific post requirement for this guard
+                                                </div>
+                                            </div>
+                                        </div>
+                                    }
+                                    width="650px"
+                                >
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                                        {/* Guard Summary Banner */}
+                                        <div style={{
+                                            padding: '10px 14px',
+                                            borderRadius: '6px',
+                                            background: 'var(--color-surface-secondary)',
+                                            border: '1px solid var(--color-border)',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between'
+                                        }}>
+                                            <div>
+                                                <div style={{ fontWeight: 700, fontSize: '13.5px' }}>
+                                                    {formData.first_name || employee?.full_name || 'Guard'}
+                                                </div>
+                                                <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
+                                                    Code: {formData.employee_code || employee?.employee_code || '—'} • CNIC: {formData.cnic_number || '—'}
+                                                </div>
+                                            </div>
+                                            {formData.is_restricted && (
+                                                <span style={{
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    gap: '3px',
+                                                    padding: '2px 8px',
+                                                    borderRadius: '4px',
+                                                    fontSize: '11px',
+                                                    fontWeight: 700,
+                                                    background: '#fef2f2',
+                                                    color: '#b91c1c',
+                                                    border: '1px solid #fca5a5'
+                                                }}>
+                                                    🔒 Restricted Guard
+                                                </span>
+                                            )}
+                                        </div>
+
+                                        {/* Step 1: Select Operational Location */}
+                                        <div>
+                                            <label className="form-label" style={{ fontWeight: 600, fontSize: '12.5px' }}>
+                                                Operational Location / Site <span style={{ color: 'var(--color-danger)' }}>*</span>
+                                            </label>
+                                            <select
+                                                value={assignSiteId}
+                                                onChange={(e) => {
+                                                    const sId = e.target.value;
+                                                    setAssignSiteId(sId);
+                                                    const siteObj = operationalSites.find(s => s.id === sId);
+                                                    const firstPost = siteObj?.posts?.[0];
+                                                    if (firstPost) {
+                                                        setAssignPostId(firstPost.id);
+                                                        setAssignSalary(String(firstPost.monthly_pay_rate || ''));
+                                                    } else {
+                                                        setAssignPostId('');
+                                                        setAssignSalary('');
+                                                    }
+                                                }}
+                                                className="input-base"
+                                            >
+                                                <option value="">Select Operational Location</option>
+                                                {operationalSites.map(s => (
+                                                    <option key={s.id} value={s.id}>
+                                                        {s.name} — {s.client_name} ({s.posts?.length || 0} posts)
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+
+                                        {/* Step 2: Location Requirements & Posts List */}
+                                        {assignSiteId && (
+                                            <div>
+                                                <label className="form-label" style={{ fontWeight: 600, fontSize: '12.5px', marginBottom: '6px' }}>
+                                                    Select Post / Position Requirement
+                                                </label>
+                                                {(!operationalSites.find(s => s.id === assignSiteId)?.posts || operationalSites.find(s => s.id === assignSiteId)!.posts.length === 0) ? (
+                                                    <div style={{ padding: '12px', background: 'var(--color-surface-secondary)', borderRadius: '6px', fontSize: '12px', color: 'var(--color-text-muted)' }}>
+                                                        No explicit posts defined for this site. A general deployment will be created.
+                                                    </div>
+                                                ) : (
+                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '180px', overflowY: 'auto' }}>
+                                                        {operationalSites.find(s => s.id === assignSiteId)!.posts.map((p: any) => {
+                                                            const isSelected = assignPostId === p.id;
+                                                            return (
+                                                                <div
+                                                                    key={p.id}
+                                                                    onClick={() => {
+                                                                        setAssignPostId(p.id);
+                                                                        setAssignSalary(String(p.monthly_pay_rate || ''));
+                                                                    }}
+                                                                    style={{
+                                                                        display: 'flex',
+                                                                        justifyContent: 'space-between',
+                                                                        alignItems: 'center',
+                                                                        padding: '8px 12px',
+                                                                        borderRadius: '6px',
+                                                                        border: isSelected ? '1.5px solid var(--color-primary)' : '1px solid var(--color-border)',
+                                                                        background: isSelected ? 'rgba(59, 130, 246, 0.08)' : 'var(--color-surface)',
+                                                                        cursor: 'pointer'
+                                                                    }}
+                                                                >
+                                                                    <div>
+                                                                        <div style={{ fontWeight: isSelected ? 700 : 600, fontSize: '13px' }}>
+                                                                            {p.post_name}
+                                                                        </div>
+                                                                        <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
+                                                                            Required: <strong>{p.designation_name}</strong> • Headcount: {p.required_headcount}
+                                                                        </div>
+                                                                    </div>
+                                                                    <div style={{ textAlign: 'right' }}>
+                                                                        <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--color-primary)' }}>
+                                                                            PKR {Number(p.monthly_pay_rate).toLocaleString()}
+                                                                            <span style={{ fontSize: '10px', color: 'var(--color-text-muted)', fontWeight: 400 }}> /mo</span>
+                                                                        </div>
+                                                                        {isSelected && (
+                                                                            <span style={{ fontSize: '10px', color: '#10b981', fontWeight: 600 }}>✓ Selected</span>
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+
+                                        {/* Step 3: Dates & Financials */}
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                                            <div>
+                                                <label className="form-label" style={{ fontWeight: 600, fontSize: '12.5px' }}>
+                                                    Effective Start Date <span style={{ color: 'var(--color-danger)' }}>*</span>
+                                                </label>
+                                                <input
+                                                    type="date"
+                                                    value={assignStartDate}
+                                                    onChange={e => setAssignStartDate(e.target.value)}
+                                                    className="input-base"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="form-label" style={{ fontWeight: 600, fontSize: '12.5px' }}>
+                                                    Monthly Salary Rate (PKR)
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    value={assignSalary}
+                                                    onChange={e => setAssignSalary(e.target.value)}
+                                                    placeholder="e.g. 45000"
+                                                    className="input-base"
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div>
+                                            <label className="form-label" style={{ fontWeight: 600, fontSize: '12.5px' }}>
+                                                Notes / Remarks (Optional)
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={assignNotes}
+                                                onChange={e => setAssignNotes(e.target.value)}
+                                                placeholder="e.g. Direct HR assignment"
+                                                className="input-base"
+                                            />
+                                        </div>
+
+                                        {/* Actions */}
+                                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
+                                            <Button type="button" variant="secondary" onClick={() => setIsAssignModalOpen(false)}>
+                                                Cancel
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                variant="primary"
+                                                onClick={handleAssignDeployment}
+                                                loading={isAssigning}
+                                                disabled={isAssigning || !assignSiteId}
+                                                icon="bx-shield-plus"
+                                            >
+                                                Confirm & Deploy Guard
+                                            </Button>
+                                        </div>
+                                    </div>
+                                </Modal>
                             )}
                         </div>
                     )}

@@ -189,6 +189,11 @@ class Employee(BaseModel):
     is_guard_vaccine = models.BooleanField(default=False)
     is_guard_apsa_verified = models.BooleanField(default=False)
     visible_for_activity = models.BooleanField(default=True)
+    is_restricted = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="Designates this employee as a Restricted Guard locked to location(s) assigned exclusively by HR."
+    )
 
     # Documentation / Onboarding Charges Payroll Deduction (Configured in HR Employee Modal)
     doc_charges_enabled = models.BooleanField(default=False)

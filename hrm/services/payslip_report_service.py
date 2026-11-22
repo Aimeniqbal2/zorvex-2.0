@@ -112,12 +112,19 @@ class PayslipReportService:
         m_from = (month_from or '').strip()
         m_to = (month_to or '').strip()
 
-        available_months = list(
+        sheet_months = list(
             SalarySheet.objects.filter(company=company, is_deleted=False)
-            .order_by('-month')
             .values_list('month', flat=True)
             .distinct()
         )
+        payslip_months = [
+            d.strftime('%Y-%m')
+            for d in Payslip.objects.filter(company=company, is_deleted=False, period_end__isnull=False)
+            .values_list('period_end', flat=True)
+            .distinct()
+            if d
+        ]
+        available_months = sorted(list(set(sheet_months + payslip_months)), reverse=True)
         sites_list = [
             {
                 'id': str(s['id']),
@@ -295,7 +302,7 @@ class PayslipReportService:
                 is_deleted=False,
                 salary_sheet_lines__isnull=True,
             ).select_related(
-                'employee', 'employee__designation', 'employee__department', 'payroll_run'
+                'employee', 'employee__designation', 'employee__department', 'payroll_run', 'operational_calculation'
             ).order_by('-period_end', 'employee__employee_code')
 
             if m_filter and m_filter.upper() != 'ALL':
@@ -305,9 +312,9 @@ class PayslipReportService:
             if employee_id:
                 ps_qs = ps_qs.filter(employee_id=employee_id)
             if paid_flag in ('PAID', 'YES', 'TRUE', '1'):
-                ps_qs = ps_qs.filter(payment_status='PAID')
+                ps_qs = ps_qs.filter(Q(status='PAID') | Q(disbursement_records__status='COMPLETED')).distinct()
             elif paid_flag in ('UNPAID', 'NO', 'FALSE', '0'):
-                ps_qs = ps_qs.exclude(payment_status='PAID')
+                ps_qs = ps_qs.exclude(status='PAID').exclude(disbursement_records__status='COMPLETED').distinct()
             if hold_flag in ('YES', 'TRUE', '1', 'HOLD'):
                 ps_qs = ps_qs.filter(is_stop_payment=True)
             elif hold_flag in ('NO', 'FALSE', '0', 'ACTIVE'):
@@ -321,94 +328,121 @@ class PayslipReportService:
                     dep_site_map[str(d_eid)] = (d_sname or '', d_cname or '')
 
             for idx, ps in enumerate(ps_qs, start=1):
-                ps_month = ps.period_end.strftime('%Y-%m') if ps.period_end else ''
-                if ps_month in covered_sheet_months:
-                    continue
-                if m_from and ps_month and ps_month < m_from[:7]:
-                    continue
-                if m_to and ps_month and ps_month > m_to[:7]:
-                    continue
-                emp = ps.employee
-                code = (getattr(emp, 'display_code', '') or getattr(emp, 'employee_code', '') or '').strip() if emp else ''
-                code_int = _parse_code_int(code)
-                if emp_from_str:
-                    if emp_from_int is not None and code_int is not None:
-                        if code_int < emp_from_int:
-                            continue
-                    elif code.lower() < emp_from_str.lower():
+                try:
+                    ps_month = ps.period_end.strftime('%Y-%m') if ps.period_end else ''
+                    if ps_month in covered_sheet_months:
                         continue
-                if emp_to_str:
-                    if emp_to_int is not None and code_int is not None:
-                        if code_int > emp_to_int:
+                    if m_from and ps_month and ps_month < m_from[:7]:
+                        continue
+                    if m_to and ps_month and ps_month > m_to[:7]:
+                        continue
+                    emp = ps.employee
+                    code = (getattr(emp, 'display_code', '') or getattr(emp, 'employee_code', '') or '').strip() if emp else ''
+                    code_int = _parse_code_int(code)
+                    if emp_from_str:
+                        if emp_from_int is not None and code_int is not None:
+                            if code_int < emp_from_int:
+                                continue
+                        elif code.lower() < emp_from_str.lower():
                             continue
-                    elif code.lower() > emp_to_str.lower():
+                    if emp_to_str:
+                        if emp_to_int is not None and code_int is not None:
+                            if code_int > emp_to_int:
+                                continue
+                        elif code.lower() > emp_to_str.lower():
+                            continue
+
+                    s_name, c_name = dep_site_map.get(str(ps.employee_id), ('', ''))
+                    if site_filter_str and site_filter_str.lower() not in s_name.lower():
+                        continue
+                    if client_filter_str and client_filter_str.lower() not in c_name.lower():
                         continue
 
-                s_name, c_name = dep_site_map.get(str(ps.employee_id), ('', ''))
-                if site_filter_str and site_filter_str.lower() not in s_name.lower():
-                    continue
-                if client_filter_str and client_filter_str.lower() not in c_name.lower():
-                    continue
+                    calc = getattr(ps, 'operational_calculation', None)
+                    if calc and getattr(calc, 'duty_days_count', None) is not None:
+                        paid_shifts_val = float(calc.duty_days_count or 0)
+                    elif ps.lines_snapshot:
+                        paid_shifts_val = float(len([
+                            l for l in (ps.lines_snapshot or [])
+                            if l.get('line_type') == 'DUTY_EARNING' or l.get('category') == 'EARNING'
+                        ]))
+                    else:
+                        paid_shifts_val = 0.0
 
-                rows.append({
-                    'id': str(ps.id),
-                    'source_type': 'LEGACY_PAYSLIP',
-                    'line_id': None,
-                    'payslip_id': str(ps.id),
-                    'sheet_id': None,
-                    'sheet_number': ps.payroll_run.run_number if ps.payroll_run else '',
-                    'payslip_number': ps.payslip_number,
-                    'month': ps_month,
-                    'month_display': ps.period_end.strftime('%B %Y') if ps.period_end else '',
-                    'period_start': ps.period_start.isoformat() if ps.period_start else '',
-                    'period_end': ps.period_end.isoformat() if ps.period_end else '',
-                    'days_in_month': 30,
-                    'prepared_by_name': '',
-                    'serial_no': idx,
-                    'employee_id': str(ps.employee_id),
-                    'employee_code': code,
-                    'employee_name': f"{emp.first_name} {emp.last_name}".strip() if emp else '',
-                    'father_name': emp.father_name if emp else '',
-                    'designation_name': emp.designation.name if (emp and emp.designation) else 'Security Guard',
-                    'department_name': emp.department.name if (emp and emp.department) else '',
-                    'region': getattr(emp, 'city', '') if emp else '',
-                    'site_id': '',
-                    'site_name': s_name,
-                    'client_name': c_name,
-                    'locations_text': s_name,
-                    'locations_summary': [],
-                    'contact_number': (emp.phone or emp.telephone_number or '') if emp else '',
-                    'cnic_number': emp.cnic_number if emp else '',
-                    'cnic_issue_date': emp.cnic_issue_date.isoformat() if (emp and emp.cnic_issue_date) else None,
-                    'basic_salary': float(ps.duty_earnings),
-                    'four_hrs_ot_enabled': False,
-                    'four_hrs_ot_amount': 0.0,
-                    'site_allowance_enabled': False,
-                    'site_allowance_amount': float(ps.allowances_amount),
-                    'total_salary': float(ps.duty_earnings + ps.allowances_amount),
-                    'total_shifts': 30,
-                    'paid_shifts': float(ps.duty_days_count or 0),
-                    'overtime_shifts': 0.0,
-                    'prorated_salary': float(ps.duty_earnings),
-                    'overtime_payable': float(ps.overtime_amount),
-                    'gross_salary_payable': float(ps.gross_amount),
-                    'doc_charges': 0.0,
-                    'eobi_amount': float(ps.eobi_employee_amount),
-                    'admin_charges': 0.0,
-                    'fine_amount': 0.0,
-                    'insurance_amount': float(ps.insurance_deduction),
-                    'advance_amount': float(ps.advance_recovery_amount),
-                    'other_deductions': float(ps.other_deductions_amount),
-                    'total_deduction': float(ps.deduction_amount),
-                    'net_salary_payable': float(ps.net_amount),
-                    'mode_of_payment': getattr(ps, 'payment_mode', '') or '',
-                    'payment_status': ps.payment_status,
-                    'is_paid': ps.payment_status == 'PAID',
-                    'paid_at': None,
-                    'payment_reference': '',
-                    'is_stop_payment': bool(ps.is_stop_payment),
-                    'stop_payment_reason': ps.stop_payment_reason or '',
-                })
+                    if calc and getattr(calc, 'total_ot_amount', None) is not None:
+                        ot_payable_val = float(calc.total_ot_amount or 0)
+                    else:
+                        ot_payable_val = float((getattr(ps, 'single_ot_amount', 0) or 0) + (getattr(ps, 'double_ot_amount', 0) or 0))
+
+                    ot_shifts_val = float(getattr(calc, 'single_ot_hours', 0) or 0) / 8.0 if calc else 0.0
+
+                    is_paid_val = (ps.status == 'PAID') or (ps.disbursement_records.filter(status='COMPLETED').exists())
+                    payment_status_val = 'PAID' if is_paid_val else ('HOLD' if ps.is_stop_payment else ps.status)
+
+                    rows.append({
+                        'id': str(ps.id),
+                        'source_type': 'LEGACY_PAYSLIP',
+                        'line_id': None,
+                        'payslip_id': str(ps.id),
+                        'sheet_id': None,
+                        'sheet_number': ps.payroll_run.run_number if ps.payroll_run else '',
+                        'payslip_number': ps.payslip_number,
+                        'month': ps_month,
+                        'month_display': ps.period_end.strftime('%B %Y') if ps.period_end else '',
+                        'period_start': ps.period_start.isoformat() if ps.period_start else '',
+                        'period_end': ps.period_end.isoformat() if ps.period_end else '',
+                        'days_in_month': 30,
+                        'prepared_by_name': '',
+                        'serial_no': idx,
+                        'employee_id': str(ps.employee_id),
+                        'employee_code': code,
+                        'employee_name': f"{emp.first_name} {emp.last_name}".strip() if emp else '',
+                        'father_name': emp.father_name if emp else '',
+                        'designation_name': emp.designation.name if (emp and emp.designation) else 'Security Guard',
+                        'department_name': emp.department.name if (emp and emp.department) else '',
+                        'region': getattr(emp, 'city', '') if emp else '',
+                        'site_id': '',
+                        'site_name': s_name,
+                        'client_name': c_name,
+                        'locations_text': s_name,
+                        'locations_summary': [],
+                        'contact_number': (emp.phone or emp.telephone_number or '') if emp else '',
+                        'cnic_number': emp.cnic_number if emp else '',
+                        'cnic_issue_date': emp.cnic_issue_date.isoformat() if (emp and emp.cnic_issue_date) else None,
+                        'basic_salary': float(getattr(ps, 'duty_earnings', 0) or 0),
+                        'food_allowance': float(getattr(ps, 'food_allowance', 0) or 0),
+                        'four_hrs_ot_enabled': False,
+                        'four_hrs_ot_amount': 0.0,
+                        'site_allowance_enabled': False,
+                        'site_allowance_amount': float(getattr(ps, 'allowances_amount', 0) or 0),
+                        'total_salary': float((getattr(ps, 'duty_earnings', 0) or 0) + (getattr(ps, 'allowances_amount', 0) or 0)),
+                        'total_shifts': 30,
+                        'paid_shifts': paid_shifts_val,
+                        'overtime_shifts': ot_shifts_val,
+                        'prorated_salary': float(getattr(ps, 'duty_earnings', 0) or 0),
+                        'overtime_payable': ot_payable_val,
+                        'gross_salary_payable': float(getattr(ps, 'gross_amount', 0) or 0),
+                        'doc_charges': 0.0,
+                        'eobi_amount': float(getattr(ps, 'eobi_employee_amount', 0) or 0),
+                        'admin_charges': 0.0,
+                        'fine_amount': 0.0,
+                        'insurance_amount': float(getattr(ps, 'insurance_deduction', 0) or 0),
+                        'advance_amount': float(getattr(ps, 'advance_recovery_amount', 0) or 0),
+                        'other_deductions': float(getattr(ps, 'other_deductions_amount', 0) or 0),
+                        'total_deduction': float(getattr(ps, 'deduction_amount', 0) or 0),
+                        'net_salary_payable': float(getattr(ps, 'net_amount', 0) or 0),
+                        'mode_of_payment': getattr(ps, 'payment_mode', '') or '',
+                        'payment_status': payment_status_val,
+                        'is_paid': is_paid_val,
+                        'paid_at': None,
+                        'payment_reference': '',
+                        'is_stop_payment': bool(getattr(ps, 'is_stop_payment', False)),
+                        'stop_payment_reason': getattr(ps, 'stop_payment_reason', '') or '',
+                    })
+                except Exception as row_err:
+                    import logging
+                    logging.getLogger(__name__).warning("Error building legacy payslip row %s: %s", getattr(ps, 'id', 'unknown'), row_err)
+                    continue
 
         summary = {
             'total_count': len(rows),

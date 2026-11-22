@@ -140,6 +140,7 @@ class DeploymentSerializer(BaseModelValidatorMixin, serializers.ModelSerializer)
     employee_name = serializers.SerializerMethodField()
     employee_code = serializers.CharField(source='employee.display_code', read_only=True, default='')
     employee_classification = serializers.CharField(source='employee.classification', read_only=True, default='DIRECT')
+    employee_is_restricted = serializers.BooleanField(source='employee.is_restricted', read_only=True, default=False)
     site_name = serializers.CharField(source='site.name', read_only=True)
     post_name = serializers.CharField(source='post.post_name', read_only=True, default=None)
     designation_name = serializers.CharField(source='designation.name', read_only=True)
@@ -179,6 +180,7 @@ class DeploymentListSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     employee_code = serializers.CharField(source='employee.display_code', read_only=True, default='')
     employee_classification = serializers.CharField(source='employee.classification', read_only=True, default='DIRECT')
+    employee_is_restricted = serializers.BooleanField(source='employee.is_restricted', read_only=True, default=False)
     site_name = serializers.CharField(source='site.name', read_only=True)
     post_name = serializers.CharField(source='post.post_name', read_only=True, default=None)
     designation_name = serializers.CharField(source='designation.name', read_only=True)
@@ -192,7 +194,7 @@ class DeploymentListSerializer(serializers.ModelSerializer):
     class Meta:
         model = Deployment
         fields = [
-            'id', 'employee', 'employee_name', 'employee_code', 'employee_classification',
+            'id', 'employee', 'employee_name', 'employee_code', 'employee_classification', 'employee_is_restricted',
             'site', 'site_name', 'post', 'post_name', 'crm_entity', 'crm_entity_name',
             'service_contract', 'contract_code', 'designation', 'designation_name',
             'assignment_type', 'start_date', 'end_date', 'effective_from', 'effective_to',

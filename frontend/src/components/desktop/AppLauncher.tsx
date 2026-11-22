@@ -30,7 +30,9 @@ export const AppLauncher: React.FC = () => {
             : isMobileIndustry 
             ? MOBILE_NAVIGATION 
             : MODULE_REGISTRY;
-        return registryToUse.filter(mod => isModuleAuthorized(mod, user, enabledModules));
+        return registryToUse
+            .filter(mod => mod.code !== 'executive_command')
+            .filter(mod => isModuleAuthorized(mod, user, enabledModules));
     }, [user, enabledModules, isSecurityIndustry, isMobileIndustry]);
 
     if (loadingModules) {

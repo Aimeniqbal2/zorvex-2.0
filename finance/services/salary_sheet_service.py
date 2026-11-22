@@ -289,8 +289,8 @@ class SalarySheetService:
         crm_rules = cls.get_crm_costing_rules(company)
         branding = cls.get_company_branding(company)
         loc_by_key, loc_by_name = cls._build_location_lookup(company)
-
         payment_modes = list(
+
             FinancePaymentMode.objects.filter(company=company, is_active=True, is_deleted=False)
             .order_by('-is_default', 'name')
         )

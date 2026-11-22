@@ -305,12 +305,6 @@ class MonthlyMusterService:
         is_current_month = (today.year == year and today.month == month)
         current_day = today.day if is_current_month else (32 if today > end_date else 0)
 
-        # Self-healing cleanup of any erroneously backfilled historical attendance
-        try:
-            MonthlyMusterService.cleanup_erroneous_auto_backfilled_attendance(company, year, month)
-        except Exception:
-            pass
-
         # Self-healing daily automated attendance trigger
         try:
             MonthlyMusterService.check_and_trigger_daily_auto_attendance(company)
@@ -319,10 +313,24 @@ class MonthlyMusterService:
 
         # 1. Fetch active operational sites strictly mirroring active CRM entities and active locations
         from security_crm.models import ClientLocation, ProposalServiceLine
+        from operations.models import TemporaryServiceRequest, DeploymentAssignmentType
 
         sites_qs = list(OperationalSite.objects.filter(
             company=company, is_active=True, is_deleted=False
         ).select_related('crm_entity').order_by('name'))
+
+        # Identify pure temporary service site IDs (associated with TSR and without permanent guard deployments)
+        temp_service_site_ids = set(
+            TemporaryServiceRequest.objects.filter(
+                company=company, is_deleted=False, operational_site__isnull=False
+            ).values_list('operational_site_id', flat=True)
+        )
+        permanent_dep_site_ids = set(
+            Deployment.objects.filter(
+                company=company, is_deleted=False, assignment_type=DeploymentAssignmentType.PERMANENT
+            ).values_list('site_id', flat=True)
+        )
+        pure_temp_site_ids = temp_service_site_ids - permanent_dep_site_ids
 
         # Only keep sites belonging to an active CRM customer and matching an active ClientLocation
         active_locs_qs = list(ClientLocation.objects.filter(
@@ -334,12 +342,21 @@ class MonthlyMusterService:
 
         valid_sites = []
         for s in sites_qs:
+            # Exclude pure temporary service sites
+            if s.id in pure_temp_site_ids:
+                continue
+            name_lower = (s.name or '').strip().lower()
+            if any(term in name_lower for term in ('temporary service', 'temp service', '-- temporary', '(temporary venue)')):
+                continue
             if s.crm_entity:
                 if s.crm_entity.is_deleted or not s.crm_entity.active:
                     continue
+                crm_name_lower = (s.crm_entity.name or '').strip().lower()
+                if any(term in crm_name_lower for term in ('temporary service', 'temp service', '-- temporary', '(temporary venue)')):
+                    continue
                 c_id_str = str(s.crm_entity_id)
                 if c_id_str in entities_with_locations:
-                    if (c_id_str, s.name.strip().lower()) not in active_loc_pairs:
+                    if (c_id_str, name_lower) not in active_loc_pairs:
                         continue
             else:
                 # Discard operational sites with no CRM entity in security operations
@@ -742,6 +759,7 @@ class MonthlyMusterService:
                     'employee_code': emp.display_code,
                     'system_id': emp.system_id,
                     'name': f"{emp.first_name} {emp.last_name}".strip(),
+                    'is_restricted': bool(getattr(emp, 'is_restricted', False)),
                     'designation': desig_code,
                     'designation_full': desig_title,
                     'post_id': str(dep.post_id) if dep and dep.post_id else None,
@@ -839,15 +857,25 @@ class MonthlyMusterService:
                 raise ValidationError({'detail': 'This month is permanently frozen and locked for payroll. Changes cannot be saved.'})
 
             # 2. Process Removed Guards
+            is_hr_or_admin = bool(user and (user.is_superuser or getattr(user, 'role', '') in ('super_admin', 'admin', 'hr') or getattr(user, 'department', '') == 'HR'))
             for rm in removed_guards:
                 rm_site_id = rm.get('site_id')
                 rm_emp_id = rm.get('employee_id')
                 if rm_site_id and rm_emp_id:
+                    emp_to_rm = Employee.objects.filter(id=rm_emp_id, company=company).first()
+                    if emp_to_rm and emp_to_rm.is_restricted and not is_hr_or_admin:
+                        raise ValidationError({
+                            'detail': f"Cannot remove guard '{emp_to_rm.first_name} {emp_to_rm.last_name}' ({emp_to_rm.employee_code}). This employee is a Restricted Guard locked by HR. Operations cannot remove this guard from this location."
+                        })
+
+                    today_val = timezone.now().date()
+                    # Past earned attendance (duty_date <= today_val) is historical and MUST NEVER be deleted!
+                    # Only unworked future dates (duty_date > today_val) within the period can be cleaned up if any exist.
                     DailyDutyPay.objects.filter(
                         company=company,
                         site_id=rm_site_id,
                         employee_id=rm_emp_id,
-                        duty_date__gte=start_date,
+                        duty_date__gt=today_val,
                         duty_date__lte=end_date
                     ).delete()
 
@@ -855,16 +883,20 @@ class MonthlyMusterService:
                         company=company,
                         site_id=rm_site_id,
                         employee_id=rm_emp_id,
-                        date__gte=start_date,
+                        date__gt=today_val,
                         date__lte=end_date
                     ).delete()
 
+                    # End/relieve the deployment safely without deleting past deployment history
                     Deployment.objects.filter(
                         company=company,
                         site_id=rm_site_id,
                         employee_id=rm_emp_id,
                         is_deleted=False
-                    ).update(is_deleted=True)
+                    ).update(
+                        status=DeploymentStatus.RELIEVED,
+                        end_date=today_val
+                    )
 
             # 3. Process Added Guards
             for add_item in added_guards:
@@ -878,6 +910,10 @@ class MonthlyMusterService:
                     site_obj = OperationalSite.objects.filter(id=add_site_id, company=company).first()
                     emp_obj = Employee.objects.filter(id=add_emp_id, company=company).first()
                     if site_obj and emp_obj:
+                        if emp_obj.is_restricted and not is_hr_or_admin:
+                            raise ValidationError({
+                                'detail': f"Cannot assign guard '{emp_obj.first_name} {emp_obj.last_name}' ({emp_obj.employee_code}). This employee is a Restricted Guard locked by HR. Operations cannot deploy this guard to other locations."
+                            })
                         post_obj = None
                         if add_post_id:
                             post_obj = SecurityPost.objects.filter(id=add_post_id, site=site_obj, is_deleted=False).first()
@@ -976,31 +1012,6 @@ class MonthlyMusterService:
                 ot_rate = daily_rate
                 # Overtime Dozing (OD) rate strictly reads manual amount from CRM ProposalServiceLine
                 dozing_ot_rate = MonthlyMusterService.get_site_dozing_overtime_rate(site, desig=effective_desig)
-
-                # Auto-purge any dangling attendance from deleted / inactive / orphaned sites on this target_date
-                DailyDutyPay.objects.filter(
-                    company=company,
-                    employee=emp,
-                    duty_date=target_date
-                ).filter(
-                    Q(site__isnull=True) |
-                    Q(site__is_deleted=True) |
-                    Q(site__is_active=False) |
-                    Q(site__crm_entity__is_deleted=True) |
-                    Q(site__crm_entity__active=False)
-                ).delete()
-
-                WorkforceAttendance.objects.filter(
-                    company=company,
-                    employee=emp,
-                    date=target_date
-                ).filter(
-                    Q(site__isnull=True) |
-                    Q(site__is_deleted=True) |
-                    Q(site__is_active=False) |
-                    Q(site__crm_entity__is_deleted=True) |
-                    Q(site__crm_entity__active=False)
-                ).delete()
 
                 if code == 'P':
                     # 1. Primary WorkforceAttendance
@@ -1705,8 +1716,8 @@ class MonthlyMusterService:
             Q(site__crm_entity__active=False)
         )
 
-        ddp_qs = DailyDutyPay.objects.filter(company=company).filter(invalid_site_filter)
-        att_qs = WorkforceAttendance.objects.filter(company=company).filter(invalid_site_filter)
+        ddp_qs = DailyDutyPay.objects.filter(company=company).filter(invalid_site_filter).exclude(notes__startswith='Temporary Service:')
+        att_qs = WorkforceAttendance.objects.filter(company=company).filter(invalid_site_filter).exclude(notes__startswith='Temporary Service:')
 
         if year and month:
             days_in_month = calendar.monthrange(year, month)[1]
@@ -1946,62 +1957,10 @@ class MonthlyMusterService:
     @staticmethod
     def cleanup_erroneous_auto_backfilled_attendance(company, year=None, month=None):
         """
-        Self-healing cleanup: Prunes erroneously backfilled DailyDutyPay and WorkforceAttendance
-        records that were generated on 2026-11-16 across past days (Days 1 to 13 of Nov 2026) due
-        to the historical fill_month_up_to_target bug. Restores past days to their exact original
-        totals while preserving the authentic 2-day lag attendance on Day 14.
+        No-op self-healing cleanup. User attendance records across past days are immutable
+        and are never automatically pruned.
         """
-        if not company:
-            return {'cleaned_duty_pays': 0, 'cleaned_attendances': 0}
-
-        now = timezone.now()
-        y = year or now.year
-        m = month or now.month
-
-        # Target November 2026
-        if y == 2026 and m == 11:
-            from datetime import datetime, timezone as dt_tz
-            # The erroneous auto-run executed between Nov 15 evening UTC and Nov 16
-            cutoff_dt = datetime(2026, 11, 15, 18, 0, 0, tzinfo=dt_tz.utc)
-
-            # Target only past days 1..13 (duty_date <= 2026-11-13) with no roster created on/after cutoff
-            erroneous_ddp = DailyDutyPay.objects.filter(
-                company=company,
-                duty_date__year=2026,
-                duty_date__month=11,
-                duty_date__lte=date(2026, 11, 13),
-                roster__isnull=True,
-                created_at__gte=cutoff_dt,
-                is_frozen=False,
-                is_deleted=False
-            )
-
-            ddp_list = list(erroneous_ddp.values('employee_id', 'site_id', 'duty_date'))
-            ddp_count = len(ddp_list)
-
-            if ddp_count > 0:
-                import logging
-                logging.getLogger(__name__).info(
-                    "Self-healing: Found %d erroneously backfilled auto attendance records for company %s. Pruning...",
-                    ddp_count, company
-                )
-
-                # Delete matching auto-created WorkforceAttendance records
-                for item in ddp_list:
-                    WorkforceAttendance.objects.filter(
-                        company=company,
-                        employee_id=item['employee_id'],
-                        site_id=item['site_id'],
-                        date=item['duty_date'],
-                        duty_roster__isnull=True,
-                        recorded_by__isnull=True,
-                        created_at__gte=cutoff_dt
-                    ).delete()
-
-                erroneous_ddp.delete()
-                return {'cleaned_duty_pays': ddp_count}
-
-        return {'cleaned_duty_pays': 0}
+        return {'cleaned_duty_pays': 0, 'cleaned_attendances': 0}
 
     @staticmethod
     def run_auto_attendance_for_company(
@@ -2015,9 +1974,14 @@ class MonthlyMusterService:
         """
         Executes automatic attendance generation for a tenant company based on AutoAttendanceConfig.
         Applies attendance strictly to the target_date (e.g. 2-day lag).
-        Past days prior to target_date are immutable and are NEVER re-evaluated or overwritten.
+        Strict INSERT-ONLY:
+          - Automatically creates missing attendance for target_date based on (target_date - 1 day).
+          - NEVER overwrites, modifies, or deletes any existing records.
+          - Each day is 100% independent; past days prior to target_date are immutable.
+          - Future edits to previous days will NEVER alter subsequent days.
         """
         from operations.models import AutoAttendanceConfig, OperationalSite, Deployment, DeploymentStatus, DailyDutyPay
+        from hrm.models import WorkforceAttendance
         import calendar
         from datetime import date, timedelta
         from django.utils import timezone
@@ -2037,29 +2001,10 @@ class MonthlyMusterService:
             from datetime import datetime
             target_date = datetime.strptime(target_date.strip(), '%Y-%m-%d').date()
 
-        if start_date:
-            if isinstance(start_date, str):
-                from datetime import datetime
-                start_date = datetime.strptime(start_date.strip(), '%Y-%m-%d').date()
-            begin_date = start_date
-            if begin_date <= target_date:
-                dates_to_process = [begin_date + timedelta(days=i) for i in range((target_date - begin_date).days + 1)]
-            else:
-                dates_to_process = [target_date]
-        elif fill_month_up_to_target:
-            # Only when caller explicitly requests backfill and last_run_date is behind
-            if config.last_run_date and config.last_run_date < target_date:
-                max_lookback = target_date - timedelta(days=7)
-                begin_date = max(config.last_run_date + timedelta(days=1), max_lookback)
-                if begin_date <= target_date:
-                    dates_to_process = [begin_date + timedelta(days=i) for i in range((target_date - begin_date).days + 1)]
-                else:
-                    dates_to_process = [target_date]
-            else:
-                dates_to_process = [target_date]
-        else:
-            # Standard automated run: strictly the single target_date (e.g. Day 14 for 2-day lag)
-            dates_to_process = [target_date]
+        # STRICTLY SINGLE TARGET DATE:
+        # Each day is completely independent. Auto attendance runs exclusively for target_date (e.g. Day 19 for 2-day lag).
+        # Multi-day backfill ranges are strictly disabled to prevent cascading domino effects across dates.
+        dates_to_process = [target_date]
 
         total_created = 0
         total_skipped = 0
@@ -2094,17 +2039,28 @@ class MonthlyMusterService:
                 Q(end_date__isnull=True) | Q(end_date__gte=d)
             ).select_related('site', 'employee'))
 
-            # Pre-fetch existing duties for date d to avoid N+1 and prevent multi-site collisions
+            # Pre-fetch existing duties and attendance for date d to guarantee strict INSERT-ONLY behavior
             existing_duties = list(DailyDutyPay.objects.filter(
                 company=company,
                 duty_date=d,
                 is_deleted=False
             ).values('employee_id', 'site_id', 'attendance_status', 'duty_type'))
 
+            existing_attendances = list(WorkforceAttendance.objects.filter(
+                company=company,
+                date=d,
+                is_deleted=False
+            ).values('employee_id', 'site_id', 'status'))
+
+            # Map existing duties by (employee_id, site_id) and overall employee status
+            existing_emp_site_pairs = set()
             emp_day_status = defaultdict(dict)
+
             for ed in existing_duties:
                 e_id = str(ed['employee_id'])
-                s_id = str(ed['site_id'])
+                s_id = str(ed['site_id']) if ed.get('site_id') else ''
+                if s_id:
+                    existing_emp_site_pairs.add((e_id, s_id))
                 st = str(ed.get('attendance_status') or '').strip().upper()
                 dt = str(ed.get('duty_type') or '').strip().upper()
 
@@ -2131,15 +2087,24 @@ class MonthlyMusterService:
                         code = 'L'
                     else:
                         code = 'P'
-                emp_day_status[e_id][s_id] = code
+                if s_id:
+                    emp_day_status[e_id][s_id] = code
+
+            for ea in existing_attendances:
+                e_id = str(ea['employee_id'])
+                s_id = str(ea['site_id']) if ea.get('site_id') else ''
+                if s_id:
+                    existing_emp_site_pairs.add((e_id, s_id))
 
             day_updates = []
             for dep in active_deps:
                 emp_id_str = str(dep.employee.id)
                 site_id_str = str(dep.site.id)
 
-                has_existing = site_id_str in emp_day_status[emp_id_str]
-                if has_existing and not overwrite_existing:
+                # STRICT INSERT-ONLY CHECK:
+                # If guard already has ANY record at this site on date d, SKIP!
+                # Auto attendance NEVER overwrites or updates existing records.
+                if (emp_id_str, site_id_str) in existing_emp_site_pairs or site_id_str in emp_day_status[emp_id_str]:
                     total_skipped += 1
                     continue
 
@@ -2187,6 +2152,7 @@ class MonthlyMusterService:
                 })
                 # Register in local tracking map for subsequent sites in this date's loop
                 emp_day_status[emp_id_str][site_id_str] = target_code
+                existing_emp_site_pairs.add((emp_id_str, site_id_str))
 
             if day_updates:
                 MonthlyMusterService.save_monthly_muster_updates(
@@ -2201,7 +2167,7 @@ class MonthlyMusterService:
 
         config.last_run_at = timezone.now()
         config.last_run_date = target_date
-        config.notes = f"Auto attendance executed. Processed {len(days_processed)} day(s), generated {total_created} duties up to {target_date} ({total_skipped} existing preserved)."
+        config.notes = f"Auto attendance executed (Insert-Only). Target Date: {target_date}, created {total_created} new duties ({total_skipped} existing preserved)."
         config.save(update_fields=['last_run_at', 'last_run_date', 'notes', 'updated_at'])
 
         return {

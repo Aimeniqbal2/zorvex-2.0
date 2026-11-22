@@ -493,7 +493,30 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
                 const exp = getCnicExpiryInfo(e.cnic_expiry_date);
                 return (
                     <div>
-                        <div style={{ fontWeight: 600 }}>{e.full_name || `${e.first_name} ${e.last_name}`}</div>
+                        <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <span>{e.full_name || `${e.first_name} ${e.last_name}`}</span>
+                            {e.is_restricted && (
+                                <span
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '2px',
+                                        fontSize: '0.62rem',
+                                        fontWeight: 800,
+                                        padding: '1px 5px',
+                                        borderRadius: '3px',
+                                        background: '#fff1f2',
+                                        color: '#e11d48',
+                                        border: '1px solid #fecdd3',
+                                        textTransform: 'uppercase',
+                                        letterSpacing: '0.3px'
+                                    }}
+                                    title="Restricted Guard: Location locked exclusively by HR"
+                                >
+                                    <i className='bx bx-lock-alt' style={{ fontSize: '0.7rem' }}></i> Restricted
+                                </span>
+                            )}
+                        </div>
                         <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', display: 'flex', alignItems: 'center', gap: '4px', marginTop: '2px', flexWrap: 'wrap' }}>
                             <span>{e.cnic_number || 'No CNIC'}</span>
                             {e.doc_charges_enabled && (

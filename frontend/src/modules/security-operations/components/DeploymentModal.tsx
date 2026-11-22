@@ -767,6 +767,7 @@ export const DeploymentModal: React.FC<DeploymentModalProps> = ({
                                 ) : (
                                     guards.map(g => {
                                         const isSelected = formData.employee === g.id;
+                                        const isRestricted = !!g.is_restricted;
                                         const isMilitary = (g.background_type || '').toLowerCase().includes('army') || (g.background_type || '').toLowerCase().includes('military');
                                         const isLady = (g.gender || '').toLowerCase() === 'female' || (g.designation_name || '').toLowerCase().includes('lady');
 
@@ -774,13 +775,14 @@ export const DeploymentModal: React.FC<DeploymentModalProps> = ({
                                             <div
                                                 key={g.id}
                                                 onClick={() => {
-                                                    if (isEditActive) return;
+                                                    if (isEditActive || isRestricted) return;
                                                     setFormData(prev => ({
                                                         ...prev,
                                                         employee: g.id,
                                                         designation: prev.designation || g.designation_id || prev.designation
                                                     }));
                                                 }}
+                                                title={isRestricted ? "This guard is restricted by HR. Operations cannot deploy them." : undefined}
                                                 style={{
                                                     display: 'flex',
                                                     justifyContent: 'space-between',
@@ -789,7 +791,8 @@ export const DeploymentModal: React.FC<DeploymentModalProps> = ({
                                                     borderRadius: '6px',
                                                     border: isSelected ? '1.5px solid var(--color-primary)' : '1px solid var(--color-border)',
                                                     background: isSelected ? 'rgba(59, 130, 246, 0.08)' : 'var(--color-surface-hover, rgba(255,255,255,0.02))',
-                                                    cursor: isEditActive ? 'not-allowed' : 'pointer',
+                                                    cursor: (isEditActive || isRestricted) ? 'not-allowed' : 'pointer',
+                                                    opacity: isRestricted ? 0.65 : 1,
                                                     transition: 'all 0.15s ease'
                                                 }}
                                             >
@@ -798,21 +801,34 @@ export const DeploymentModal: React.FC<DeploymentModalProps> = ({
                                                         width: '32px',
                                                         height: '32px',
                                                         borderRadius: '50%',
-                                                        background: isSelected ? 'var(--color-primary)' : 'var(--color-surface-secondary)',
-                                                        color: isSelected ? '#ffffff' : 'var(--color-text)',
+                                                        background: isRestricted ? '#ef4444' : isSelected ? 'var(--color-primary)' : 'var(--color-surface-secondary)',
+                                                        color: '#ffffff',
                                                         display: 'flex',
                                                         alignItems: 'center',
                                                         justifyContent: 'center',
                                                         fontWeight: 700,
                                                         fontSize: '11.5px'
                                                     }}>
-                                                        {getInitials(g.full_name)}
+                                                        {isRestricted ? '🔒' : getInitials(g.full_name)}
                                                     </div>
                                                     <div>
                                                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                                             <span style={{ fontSize: '13px', fontWeight: isSelected ? 700 : 600, color: 'var(--color-text)' }}>
                                                                 {g.full_name}
                                                             </span>
+                                                            {isRestricted && (
+                                                                <span style={{
+                                                                    fontSize: '10px',
+                                                                    padding: '1px 6px',
+                                                                    borderRadius: '4px',
+                                                                    fontWeight: 700,
+                                                                    background: '#fef2f2',
+                                                                    color: '#b91c1c',
+                                                                    border: '1px solid #fca5a5'
+                                                                }}>
+                                                                    🔒 Restricted (HR Only)
+                                                                </span>
+                                                            )}
                                                             <span style={{
                                                                 fontSize: '10.5px',
                                                                 padding: '1px 6px',
@@ -835,13 +851,19 @@ export const DeploymentModal: React.FC<DeploymentModalProps> = ({
                                                 </div>
 
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                                    <div style={{
-                                                        width: '18px',
-                                                        height: '18px',
-                                                        borderRadius: '50%',
-                                                        border: isSelected ? '5px solid var(--color-primary)' : '2px solid var(--color-border)',
-                                                        background: 'var(--color-surface)'
-                                                    }} />
+                                                    {isRestricted ? (
+                                                        <span style={{ fontSize: '11px', color: '#b91c1c', fontWeight: 600 }}>
+                                                            Locked
+                                                        </span>
+                                                    ) : (
+                                                        <div style={{
+                                                            width: '18px',
+                                                            height: '18px',
+                                                            borderRadius: '50%',
+                                                            border: isSelected ? '5px solid var(--color-primary)' : '2px solid var(--color-border)',
+                                                            background: 'var(--color-surface)'
+                                                        }} />
+                                                    )}
                                                 </div>
                                             </div>
                                         );
@@ -993,11 +1015,13 @@ export const DeploymentModal: React.FC<DeploymentModalProps> = ({
                                 ) : (
                                     deployedGuards.map(g => {
                                         const isSelected = selectedTransferGuard?.deployment_id === g.deployment_id;
+                                        const isRestricted = !!g.is_restricted;
 
                                         return (
                                             <div
                                                 key={g.deployment_id}
                                                 onClick={() => {
+                                                    if (isRestricted) return;
                                                     setSelectedTransferGuard(g);
                                                     setFormData(prev => ({
                                                         ...prev,
@@ -1005,6 +1029,7 @@ export const DeploymentModal: React.FC<DeploymentModalProps> = ({
                                                         designation: g.designation_id || prev.designation
                                                     }));
                                                 }}
+                                                title={isRestricted ? "This guard is restricted by HR to their location. Operations cannot transfer them." : undefined}
                                                 style={{
                                                     display: 'flex',
                                                     justifyContent: 'space-between',
@@ -1013,7 +1038,8 @@ export const DeploymentModal: React.FC<DeploymentModalProps> = ({
                                                     borderRadius: '6px',
                                                     border: isSelected ? '1.5px solid var(--color-primary)' : '1px solid var(--color-border)',
                                                     background: isSelected ? 'rgba(59, 130, 246, 0.08)' : 'var(--color-surface-hover, rgba(255,255,255,0.02))',
-                                                    cursor: 'pointer',
+                                                    cursor: isRestricted ? 'not-allowed' : 'pointer',
+                                                    opacity: isRestricted ? 0.65 : 1,
                                                     transition: 'all 0.15s ease'
                                                 }}
                                             >
@@ -1022,21 +1048,34 @@ export const DeploymentModal: React.FC<DeploymentModalProps> = ({
                                                         width: '32px',
                                                         height: '32px',
                                                         borderRadius: '50%',
-                                                        background: isSelected ? 'var(--color-primary)' : 'var(--color-surface-secondary)',
-                                                        color: isSelected ? '#ffffff' : 'var(--color-text)',
+                                                        background: isRestricted ? '#ef4444' : isSelected ? 'var(--color-primary)' : 'var(--color-surface-secondary)',
+                                                        color: '#ffffff',
                                                         display: 'flex',
                                                         alignItems: 'center',
                                                         justifyContent: 'center',
                                                         fontWeight: 700,
                                                         fontSize: '11.5px'
                                                     }}>
-                                                        {getInitials(g.full_name)}
+                                                        {isRestricted ? '🔒' : getInitials(g.full_name)}
                                                     </div>
                                                     <div>
                                                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                                             <span style={{ fontSize: '13px', fontWeight: isSelected ? 700 : 600, color: 'var(--color-text)' }}>
                                                                 {g.full_name}
                                                             </span>
+                                                            {isRestricted && (
+                                                                <span style={{
+                                                                    fontSize: '10px',
+                                                                    padding: '1px 6px',
+                                                                    borderRadius: '4px',
+                                                                    fontWeight: 700,
+                                                                    background: '#fef2f2',
+                                                                    color: '#b91c1c',
+                                                                    border: '1px solid #fca5a5'
+                                                                }}>
+                                                                    🔒 Restricted (HR Only)
+                                                                </span>
+                                                            )}
                                                             <span style={{ fontSize: '11px', color: 'var(--color-primary)', fontWeight: 600 }}>
                                                                 @ {g.current_site_name}
                                                             </span>
@@ -1048,13 +1087,19 @@ export const DeploymentModal: React.FC<DeploymentModalProps> = ({
                                                 </div>
 
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                                    <div style={{
-                                                        width: '18px',
-                                                        height: '18px',
-                                                        borderRadius: '50%',
-                                                        border: isSelected ? '5px solid var(--color-primary)' : '2px solid var(--color-border)',
-                                                        background: 'var(--color-surface)'
-                                                    }} />
+                                                    {isRestricted ? (
+                                                        <span style={{ fontSize: '11px', color: '#b91c1c', fontWeight: 600 }}>
+                                                            Locked
+                                                        </span>
+                                                    ) : (
+                                                        <div style={{
+                                                            width: '18px',
+                                                            height: '18px',
+                                                            borderRadius: '50%',
+                                                            border: isSelected ? '5px solid var(--color-primary)' : '2px solid var(--color-border)',
+                                                            background: 'var(--color-surface)'
+                                                        }} />
+                                                    )}
                                                 </div>
                                             </div>
                                         );

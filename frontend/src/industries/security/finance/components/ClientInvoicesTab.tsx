@@ -235,7 +235,9 @@ export const ClientInvoicesTab: React.FC = () => {
         setEmailError(res.error || 'Failed to dispatch email.');
       }
     } catch (err: any) {
-      setEmailError(err?.response?.data?.error || err.message || 'Email dispatch failed.');
+      const rawErr = err?.response?.data?.error || err?.response?.data?.detail || err.message || 'Email dispatch failed.';
+      const cleanErr = Array.isArray(rawErr) ? rawErr.join(' ') : String(rawErr);
+      setEmailError(cleanErr);
     } finally {
       setActionLoading(false);
     }
@@ -782,8 +784,8 @@ export const ClientInvoicesTab: React.FC = () => {
                 />
               </div>
 
-              <div style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
-                The invoice will be dispatched via Universal Communications with complete branding, line items breakdown, and bank remittance information.
+              <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', lineHeight: '1.5' }}>
+                The invoice will be dispatched via Universal Communications with complete branding, line items breakdown, and bank remittance information. Outbound senders and custom SMTP credentials can be configured anytime under <strong>Settings → Sender Identities & SMTP</strong>.
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>

@@ -9,6 +9,7 @@ export interface ERPModule {
 }
 
 export const MODULE_REGISTRY: ERPModule[] = [
+    { code: 'executive_command', name: 'Executive Command', icon: 'bx-crown', route: '/executive-command', minRole: 'admin', category: 'Executive', engine: 'core' },
     { code: 'dashboard', name: 'Dashboard', icon: 'bxs-dashboard', route: '/', minRole: 'staff' },
     { code: 'pos', name: 'POS Sales', icon: 'bx-credit-card', route: '/pos', minRole: 'cashier', category: 'Sales' },
     { code: 'services', name: 'Service Orders', icon: 'bx-wrench', route: '/services', minRole: 'cashier', category: 'Operations' },

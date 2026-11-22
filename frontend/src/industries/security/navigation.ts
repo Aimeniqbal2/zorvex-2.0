@@ -3,6 +3,7 @@ import type { ERPModule } from '../../config/modules';
 // Override or define Security-specific navigation items
 // These use the capability codes as the internal reference, but map to routes
 export const SECURITY_NAVIGATION: ERPModule[] = [
+    { code: 'executive_command', name: 'Executive Command', icon: 'bx-crown', route: '/executive-command', minRole: 'admin', category: 'Executive', engine: 'core' },
     { code: 'dashboard', name: 'Dashboard', icon: 'bxs-dashboard', route: '/', minRole: 'staff', engine: 'core' },
     { code: 'clients_contracts', name: 'Clients & Contracts', icon: 'bx-user-circle', route: '/crm', minRole: 'manager', category: 'Sales', engine: 'crm' },
     { code: 'fast_costing', name: 'Fast Costing Grid', icon: 'bx-table', route: '/fast-costing', minRole: 'manager', category: 'Sales', engine: 'crm' },

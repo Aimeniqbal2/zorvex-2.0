@@ -140,7 +140,25 @@ export const DeploymentsView: React.FC = () => {
             header: 'Employee', 
             render: (row) => (
                 <div>
-                    <div style={{ fontWeight: 600 }}>{row.employee_name || '—'}</div>
+                    <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span>{row.employee_name || '—'}</span>
+                        {row.employee_is_restricted && (
+                            <span style={{ 
+                                display: 'inline-flex', 
+                                alignItems: 'center', 
+                                gap: '3px', 
+                                padding: '1px 6px', 
+                                borderRadius: '4px', 
+                                fontSize: '10px', 
+                                fontWeight: 700, 
+                                background: '#fef2f2', 
+                                color: '#b91c1c', 
+                                border: '1px solid #fca5a5' 
+                            }}>
+                                🔒 Restricted
+                            </span>
+                        )}
+                    </div>
                     <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
                         {row.employee_code ? `${row.employee_code} • ` : ''}{row.employee_classification || 'DIRECT'}
                     </div>
@@ -202,28 +220,48 @@ export const DeploymentsView: React.FC = () => {
             render: (row) => (
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                     {row.status === 'ACTIVE' && (
-                        <>
-                            <button
-                                style={{ background: 'none', border: 'none', color: 'var(--color-primary)', fontWeight: 600, cursor: 'pointer', fontSize: '12px' }}
-                                onClick={() => {
-                                    setTransferId(row.id);
-                                    setTransferEmpName(row.employee_name || 'Guard');
-                                    setIsTransferOpen(true);
+                        row.employee_is_restricted ? (
+                            <span 
+                                title="This employee is restricted by HR to this location. Only HR can transfer or relieve them."
+                                style={{ 
+                                    display: 'inline-flex', 
+                                    alignItems: 'center', 
+                                    gap: '3px', 
+                                    fontSize: '11px', 
+                                    fontWeight: 600, 
+                                    color: '#b91c1c', 
+                                    background: '#fef2f2', 
+                                    padding: '2px 6px', 
+                                    borderRadius: '4px', 
+                                    border: '1px solid #fecaca' 
                                 }}
                             >
-                                Transfer
-                            </button>
-                            <button
-                                style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '12px' }}
-                                onClick={() => {
-                                    setRelieveId(row.id);
-                                    setRelieveEmpName(row.employee_name || 'Guard');
-                                    setIsRelieveOpen(true);
-                                }}
-                            >
-                                Relieve
-                            </button>
-                        </>
+                                🔒 Locked (HR Only)
+                            </span>
+                        ) : (
+                            <>
+                                <button
+                                    style={{ background: 'none', border: 'none', color: 'var(--color-primary)', fontWeight: 600, cursor: 'pointer', fontSize: '12px' }}
+                                    onClick={() => {
+                                        setTransferId(row.id);
+                                        setTransferEmpName(row.employee_name || 'Guard');
+                                        setIsTransferOpen(true);
+                                    }}
+                                >
+                                    Transfer
+                                </button>
+                                <button
+                                    style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '12px' }}
+                                    onClick={() => {
+                                        setRelieveId(row.id);
+                                        setRelieveEmpName(row.employee_name || 'Guard');
+                                        setIsRelieveOpen(true);
+                                    }}
+                                >
+                                    Relieve
+                                </button>
+                            </>
+                        )
                     )}
                     <button
                         style={{ background: 'none', border: 'none', color: 'var(--color-text-muted)', cursor: 'pointer', fontSize: '12px' }}
@@ -434,7 +472,25 @@ export const DeploymentsView: React.FC = () => {
                                     return (
                                         <tr key={g.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                                             <td style={{ padding: '12px 14px' }}>
-                                                <div style={{ fontWeight: 600 }}>{g.full_name}</div>
+                                                <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                    <span>{g.full_name}</span>
+                                                    {g.is_restricted && (
+                                                        <span style={{
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            gap: '3px',
+                                                            padding: '1px 6px',
+                                                            borderRadius: '4px',
+                                                            fontSize: '10px',
+                                                            fontWeight: 700,
+                                                            background: '#fef2f2',
+                                                            color: '#b91c1c',
+                                                            border: '1px solid #fca5a5'
+                                                        }}>
+                                                            🔒 Restricted
+                                                        </span>
+                                                    )}
+                                                </div>
                                                 <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>{g.employee_code}</div>
                                             </td>
                                             <td style={{ padding: '12px 14px' }}>
@@ -460,21 +516,42 @@ export const DeploymentsView: React.FC = () => {
                                                     padding: '2px 8px',
                                                     borderRadius: '4px',
                                                     fontSize: '11px',
-                                                    backgroundColor: 'rgba(16, 185, 129, 0.15)',
-                                                    color: '#059669',
-                                                    fontWeight: 600
+                                                    backgroundColor: g.is_restricted ? '#fef2f2' : 'rgba(16, 185, 129, 0.15)',
+                                                    color: g.is_restricted ? '#b91c1c' : '#059669',
+                                                    fontWeight: 600,
+                                                    border: g.is_restricted ? '1px solid #fca5a5' : 'none'
                                                 }}>
-                                                    Available
+                                                    {g.is_restricted ? '🔒 HR Restricted' : 'Available'}
                                                 </span>
                                             </td>
                                             <td style={{ padding: '12px 14px', textAlign: 'right' }}>
-                                                <Button
-                                                    variant="secondary"
-                                                    size="sm"
-                                                    onClick={() => handleOpenDeployModal({ employeeId: g.id })}
-                                                >
-                                                    🚀 Deploy Guard
-                                                </Button>
+                                                {g.is_restricted ? (
+                                                    <span 
+                                                        title="This guard is restricted by HR. Only HR can assign or deploy them."
+                                                        style={{ 
+                                                            display: 'inline-flex', 
+                                                            alignItems: 'center', 
+                                                            gap: '4px', 
+                                                            fontSize: '11px', 
+                                                            fontWeight: 600, 
+                                                            color: '#b91c1c', 
+                                                            background: '#fef2f2', 
+                                                            padding: '4px 8px', 
+                                                            borderRadius: '6px', 
+                                                            border: '1px solid #fecaca' 
+                                                        }}
+                                                    >
+                                                        🔒 Restricted (HR Only)
+                                                    </span>
+                                                ) : (
+                                                    <Button
+                                                        variant="secondary"
+                                                        size="sm"
+                                                        onClick={() => handleOpenDeployModal({ employeeId: g.id })}
+                                                    >
+                                                        🚀 Deploy Guard
+                                                    </Button>
+                                                )}
                                             </td>
                                         </tr>
                                     );

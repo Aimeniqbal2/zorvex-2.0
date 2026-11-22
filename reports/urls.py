@@ -43,6 +43,7 @@ from .views import (
 )
 
 from .views_builder import SavedReportViewSet, ReportBuilderMetadataView, ReportBuilderPreviewView
+from .views_executive import ExecutiveCommandAPIView, ExecutiveApprovalActionAPIView
 
 router = DefaultRouter()
 router.register(r'subscriptions', ReportSubscriptionViewSet, basename='report-subscription')
@@ -104,4 +105,8 @@ urlpatterns = [
     path('generated/', GeneratedReportCreateAPIView.as_view(), name='api-report-generated-create'),
     path('generated/<uuid:pk>/', GeneratedReportStatusAPIView.as_view(), name='api-report-generated-status'),
     path('generated/<uuid:pk>/download/', GeneratedReportDownloadAPIView.as_view(), name='api-report-generated-download'),
+
+    # Executive Command & BI Cockpit (CEO / Owner Exclusive)
+    path('executive-command/', ExecutiveCommandAPIView.as_view(), name='api-executive-command'),
+    path('executive-command/action/', ExecutiveApprovalActionAPIView.as_view(), name='api-executive-approval-action'),
 ]

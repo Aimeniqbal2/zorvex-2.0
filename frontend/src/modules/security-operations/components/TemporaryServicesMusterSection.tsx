@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useToastStore } from '../../../stores/toastStore';
 import {
     getTemporaryMusterGrid,
@@ -97,6 +97,7 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
     const [statusFilter, setStatusFilter] = useState<string>('ALL');
     const [searchQuery, setSearchQuery] = useState<string>('');
     const [collapsedServices, setCollapsedServices] = useState<Set<string>>(new Set());
+    const [hoveredRowKey, setHoveredRowKey] = useState<string | null>(null);
 
     // Dirty updates map: key = `${service_id}_${employee_id}_${day}` -> { service_id, employee_id, day, code }
     const [dirtyUpdates, setDirtyUpdates] = useState<Map<string, { service_id: string; employee_id: string; day: number; code: string }>>(new Map());
@@ -109,11 +110,48 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
     const [selectedRequirementIndex, setSelectedRequirementIndex] = useState<number>(0);
     const [guardSearch, setGuardSearch] = useState<string>('');
     const [isAssigning, setIsAssigning] = useState<boolean>(false);
+    const sectionRef = useRef<HTMLDivElement>(null);
+    const gridDataRef = useRef(gridData);
+    gridDataRef.current = gridData;
+
+    // Scroll preservation helpers to prevent page jumping after save/reload
+    const getScrollPos = () => {
+        const parentContainer = sectionRef.current?.closest('[style*="overflow-y: auto"], [style*="overflowY: auto"]') as HTMLElement | null;
+        if (parentContainer && parentContainer.scrollTop > 0) return parentContainer.scrollTop;
+        const parentTab = sectionRef.current?.closest('.workspace-content > div') as HTMLElement | null;
+        if (parentTab && parentTab.scrollTop > 0) return parentTab.scrollTop;
+        return window.scrollY || document.documentElement.scrollTop || 0;
+    };
+
+    const restoreScrollPos = (top: number, targetSvcId?: string) => {
+        const applyScroll = () => {
+            if (targetSvcId) {
+                const el = document.getElementById(`temp-service-card-${targetSvcId}`);
+                if (el) {
+                    el.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+                    return;
+                }
+            }
+            if (top > 0) {
+                const parentContainer = sectionRef.current?.closest('[style*="overflow-y: auto"], [style*="overflowY: auto"]') as HTMLElement | null;
+                if (parentContainer) parentContainer.scrollTop = top;
+                const parentTab = sectionRef.current?.closest('.workspace-content > div') as HTMLElement | null;
+                if (parentTab) parentTab.scrollTop = top;
+                window.scrollTo({ top, behavior: 'instant' });
+            }
+        };
+        applyScroll();
+        requestAnimationFrame(applyScroll);
+        setTimeout(applyScroll, 60);
+        setTimeout(applyScroll, 180);
+    };
 
     // Load Temporary Muster Grid data
-    const loadData = useCallback(async () => {
+    const loadData = useCallback(async (isSilent: boolean = false) => {
         try {
-            setLoading(true);
+            if (!isSilent && (!gridDataRef.current || (gridDataRef.current.services || []).length === 0)) {
+                setLoading(true);
+            }
             const res = await getTemporaryMusterGrid(year, month);
             setGridData(res);
             setDirtyUpdates(new Map());
@@ -127,7 +165,7 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
 
     useEffect(() => {
         loadData();
-    }, [loadData]);
+    }, [year, month]);
 
     // Load all active employees across all pages for quick assign
     const loadAllEmployees = useCallback(async () => {
@@ -176,7 +214,7 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
                     let lCount = 0;
                     Object.values(nextDays).forEach(v => {
                         const code = (v || '').toUpperCase();
-                        if (code === 'P' || code === '1' || code === 'WP' || code === 'O' || code === 'OD') pCount++;
+                        if (code === 'P' || code === '1' || code === 'WP' || code === 'O' || code === 'OD') pCount += (code === 'WP' ? 2 : 1);
                         else if (code === 'A' || code === '0') aCount++;
                         else if (code === 'L' || code === 'SL' || code === 'PL') lCount++;
                     });
@@ -227,24 +265,28 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
         });
     };
 
-    // Cycle attendance status on click: '' -> 'P' -> 'A' -> 'L' -> 'O' -> 'WP' -> ''
+    // Cycle attendance status on click: '' -> 'P' -> 'O' -> 'WP' -> 'A' -> 'L' -> '' (Blank)
     const cycleAttendance = (serviceId: string, employeeId: string, day: number, currentCode: string) => {
-        const order = ['', 'P', 'A', 'L', 'O', 'WP'];
-        const idx = order.indexOf(currentCode);
-        const nextCode = idx === -1 || idx === order.length - 1 ? order[1] : order[idx + 1];
+        const code = (currentCode || '').trim().toUpperCase();
+        const order = ['', 'P', 'O', 'WP', 'A', 'L'];
+        const idx = order.indexOf(code);
+        const nextCode = (idx === -1 || idx === order.length - 1) ? order[0] : order[idx + 1];
         handleCellChange(serviceId, employeeId, day, nextCode);
     };
 
     // Save attendance updates to backend
-    const handleSaveAttendance = async () => {
+    const handleSaveAttendance = async (target?: string | React.MouseEvent) => {
+        const targetServiceId = typeof target === 'string' ? target : undefined;
         if (dirtyUpdates.size === 0) return;
+        const savedTop = getScrollPos();
         setSaving(true);
         try {
             const updatesList = Array.from(dirtyUpdates.values());
             const res = await saveTemporaryMusterAttendance(year, month, updatesList);
-            addToast('success', res.message || `Saved ${updatesList.length} attendance updates & synced duty pay.`);
+            addToast('success', res.message || `Saved ${updatesList.length} attendance updates & synced duty payroll.`);
             setDirtyUpdates(new Map());
-            await loadData();
+            await loadData(true); // background silent reload to preserve DOM elements
+            restoreScrollPos(savedTop, targetServiceId);
         } catch (err: any) {
             console.error('Failed saving temporary attendance:', err);
             addToast('error', err?.response?.data?.error || err?.response?.data?.detail || 'Failed to save temporary attendance.');
@@ -264,7 +306,7 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
                 employee_id: guard.employee_id
             });
             addToast('success', `Unassigned ${guard.name} from ${service.reference_number}.`);
-            loadData();
+            await loadData();
         } catch (err: any) {
             addToast('error', err?.response?.data?.error || 'Failed to unassign guard.');
         }
@@ -368,6 +410,39 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
 
     const daysInMonth = gridData?.days_in_month || 31;
     const services = gridData?.services || [];
+
+    // Scroll synchronization refs between sticky header and table body
+    const headerRefs = useRef<Record<string, HTMLDivElement | null>>({});
+    const bodyRefs = useRef<Record<string, HTMLDivElement | null>>({});
+    const isSyncingRef = useRef<Record<string, boolean>>({});
+
+    const syncBodyScroll = (serviceId: string, scrollLeft: number) => {
+        if (isSyncingRef.current[serviceId]) return;
+        const bdy = bodyRefs.current[serviceId];
+        if (bdy && Math.abs(bdy.scrollLeft - scrollLeft) > 0.5) {
+            isSyncingRef.current[serviceId] = true;
+            bdy.scrollLeft = scrollLeft;
+            requestAnimationFrame(() => {
+                isSyncingRef.current[serviceId] = false;
+            });
+        }
+    };
+
+    const syncHeaderScroll = (serviceId: string, scrollLeft: number) => {
+        if (isSyncingRef.current[serviceId]) return;
+        const hdr = headerRefs.current[serviceId];
+        if (hdr && Math.abs(hdr.scrollLeft - scrollLeft) > 0.5) {
+            isSyncingRef.current[serviceId] = true;
+            hdr.scrollLeft = scrollLeft;
+            requestAnimationFrame(() => {
+                isSyncingRef.current[serviceId] = false;
+            });
+        }
+    };
+
+    const now = new Date();
+    const isCurrentMonthYear = (now.getFullYear() === year && (now.getMonth() + 1) === month);
+    const todayDay = isCurrentMonthYear ? now.getDate() : -1;
 
     // Filtered services based on user selections
     const filteredServices = useMemo(() => {
@@ -481,7 +556,7 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
     };
 
     return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <div ref={sectionRef} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
 
             {/* Dedicated Temporary Services Muster Top Header Bar */}
             <div style={{
@@ -731,7 +806,7 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
                     {/* Save Attendance Button */}
                     <button
                         type="button"
-                        onClick={handleSaveAttendance}
+                        onClick={() => handleSaveAttendance()}
                         disabled={saving || dirtyUpdates.size === 0}
                         style={{
                             display: 'flex',
@@ -774,7 +849,7 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
                     </div>
                     <button
                         type="button"
-                        onClick={handleSaveAttendance}
+                        onClick={() => handleSaveAttendance()}
                         disabled={saving}
                         style={{
                             background: '#059669',
@@ -878,8 +953,8 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
                 </div>
             </div>
 
-            {/* Loading Indicator */}
-            {loading && (
+            {/* Loading Indicator (Only on initial empty mount) */}
+            {loading && (!gridData || (gridData.services || []).length === 0) && (
                 <div style={{ textAlign: 'center', padding: '60px 20px', background: 'var(--color-surface, #ffffff)', borderRadius: '12px', border: '1px solid var(--color-border, #e2e8f0)' }}>
                     <i className="bx bx-loader-alt bx-spin" style={{ fontSize: '2.5rem', color: '#059669', marginBottom: '12px' }} />
                     <h3 style={{ margin: 0, fontWeight: 700, color: 'var(--color-text, #0f172a)' }}>Loading Temporary Services Muster...</h3>
@@ -908,8 +983,41 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
                 </div>
             )}
 
+            {/* Quick Controls & Shortcuts Banner */}
+            <div style={{
+                background: 'var(--color-surface, #ffffff)',
+                borderRadius: '10px',
+                padding: '10px 18px',
+                border: '1px solid var(--color-border, #e2e8f0)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '12px',
+                fontSize: '0.82rem',
+                color: 'var(--color-text-muted, #64748b)',
+                boxShadow: '0 2px 4px rgba(0,0,0,0.02)'
+            }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <span style={{ fontWeight: 800, color: '#059669', background: '#ecfdf5', padding: '3px 8px', borderRadius: '4px', border: '1px solid #a7f3d0' }}>
+                        📅 {daysInMonth} Days in Month
+                    </span>
+                    <span>
+                        <strong>Controls & Shortcuts:</strong> Click cell to cycle (P → O → WP → A → L → <strong>Blank</strong>), or right-click / Backspace to <strong>Clear to Blank</strong> (deletes attendance for this location).
+                    </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', fontWeight: 600 }}>
+                    <span style={{ color: '#15803d' }}>■ P (Present)</span>
+                    <span style={{ color: '#1d4ed8' }}>■ O (Overtime)</span>
+                    <span style={{ color: '#0f766e' }}>■ WP (Worked Week Off)</span>
+                    <span style={{ color: '#b91c1c' }}>■ A (Absent)</span>
+                    <span style={{ color: '#b45309' }}>■ L (Leave)</span>
+                    <span style={{ color: '#94a3b8' }}>■ Blank (Delete/Remove Duty)</span>
+                </div>
+            </div>
+
             {/* Event Muster Blocks */}
-            {!loading && filteredServices.map((svc) => {
+            {((gridData?.services || []).length > 0) && filteredServices.map((svc) => {
                 const sDateStr = new Date(svc.start_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
                 const eDateStr = new Date(svc.end_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
                 const totalAttendedShifts = svc.guards.reduce((acc, g) => acc + (g.attended_days || 0), 0);
@@ -918,134 +1026,268 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
                 return (
                     <div
                         key={svc.id}
+                        id={`temp-service-card-${svc.id}`}
                         style={{
-                            marginBottom: '28px',
+                            marginBottom: '32px',
                             background: 'var(--color-surface, #ffffff)',
                             borderRadius: '12px',
                             border: '1px solid var(--color-border, #e2e8f0)',
                             boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)',
-                            overflow: 'hidden'
+                            position: 'relative',
+                            width: '100%',
+                            maxWidth: '100%',
+                            boxSizing: 'border-box'
                         }}
                     >
-                        {/* Event Header Banner (Exact High-End Style of Regular Muster Site Banner) */}
+                        {/* Combined Sticky Header: Green Event Banner + Date Header Line */}
                         <div style={{
-                            background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)',
-                            padding: '12px 20px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            flexWrap: 'wrap',
-                            gap: '12px',
-                            color: '#ffffff'
+                            position: 'sticky',
+                            top: 0,
+                            zIndex: 40,
+                            background: 'var(--color-surface, #ffffff)',
+                            borderRadius: isCollapsed ? '12px' : '12px 12px 0 0',
+                            boxShadow: '0 2px 8px rgba(0,0,0,0.08)',
+                            width: '100%',
+                            maxWidth: '100%',
+                            boxSizing: 'border-box'
                         }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                                <button
-                                    type="button"
-                                    onClick={() => toggleCollapse(svc.id)}
-                                    style={{
-                                        width: 32,
-                                        height: 32,
-                                        borderRadius: '6px',
-                                        background: 'rgba(255, 255, 255, 0.2)',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        fontSize: '1.2rem',
-                                        color: '#ffffff',
-                                        border: 'none',
-                                        cursor: 'pointer'
-                                    }}
-                                    title={isCollapsed ? 'Expand event muster sheet' : 'Collapse event muster sheet'}
-                                >
-                                    <i className={`bx ${isCollapsed ? 'bx-chevron-right' : 'bx-chevron-down'}`}></i>
-                                </button>
-                                <div style={{ width: 32, height: 32, borderRadius: '6px', background: 'rgba(255, 255, 255, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.2rem' }}>
-                                    <i className='bx bx-calendar-star'></i>
-                                </div>
-                                <div>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                        <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#ffffff' }}>
-                                            {svc.reference_number} • {svc.title || 'Event Security'}
-                                        </h3>
-                                        <span style={{
-                                            background: 'rgba(255, 255, 255, 0.22)',
+                            {/* Event Header Banner (Exact High-End Style of Regular Muster Site Banner) */}
+                            <div style={{
+                                background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)',
+                                padding: '12px 20px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                flexWrap: 'wrap',
+                                gap: '12px',
+                                color: '#ffffff',
+                                borderRadius: isCollapsed ? '12px' : '12px 12px 0 0'
+                            }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleCollapse(svc.id)}
+                                        style={{
+                                            width: 32,
+                                            height: 32,
+                                            borderRadius: '6px',
+                                            background: 'rgba(255, 255, 255, 0.2)',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            fontSize: '1.2rem',
                                             color: '#ffffff',
-                                            padding: '2px 8px',
-                                            borderRadius: '4px',
-                                            fontSize: '0.72rem',
-                                            fontWeight: 800,
-                                            letterSpacing: '0.5px'
-                                        }}>
-                                            {svc.status}
-                                        </span>
+                                            border: 'none',
+                                            cursor: 'pointer'
+                                        }}
+                                        title={isCollapsed ? 'Expand event muster sheet' : 'Collapse event muster sheet'}
+                                    >
+                                        <i className={`bx ${isCollapsed ? 'bx-chevron-right' : 'bx-chevron-down'}`}></i>
+                                    </button>
+                                    <div style={{ width: 32, height: 32, borderRadius: '6px', background: 'rgba(255, 255, 255, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.2rem' }}>
+                                        <i className='bx bx-calendar-star'></i>
                                     </div>
-                                    <div style={{ fontSize: '0.8rem', opacity: 0.95, marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                        <span>Client: <strong>{svc.crm_entity_name}</strong></span>
-                                        <span>•</span>
-                                        <span>Location: <strong>{svc.site_name}</strong> {svc.is_temporary_site && '(Temporary Venue)'}</span>
-                                        <span>•</span>
-                                        <span style={{ background: 'rgba(0, 0, 0, 0.2)', padding: '1px 8px', borderRadius: '4px', fontWeight: 600 }}>
-                                            📅 {sDateStr} – {eDateStr} ({svc.active_days.length} Active {svc.active_days.length === 1 ? 'Day' : 'Days'})
-                                        </span>
-                                        <span>•</span>
-                                        <strong>{svc.guards.length} Guards Deployed</strong>
+                                    <div>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                            <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#ffffff' }}>
+                                                {svc.reference_number} • {svc.title || 'Event Security'}
+                                            </h3>
+                                            <span style={{
+                                                background: 'rgba(255, 255, 255, 0.22)',
+                                                color: '#ffffff',
+                                                padding: '2px 8px',
+                                                borderRadius: '4px',
+                                                fontSize: '0.72rem',
+                                                fontWeight: 800,
+                                                letterSpacing: '0.5px'
+                                            }}>
+                                                {svc.status}
+                                            </span>
+                                        </div>
+                                        <div style={{ fontSize: '0.8rem', opacity: 0.95, marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                            <span>Client: <strong>{svc.crm_entity_name}</strong></span>
+                                            <span>•</span>
+                                            <span>Location: <strong>{svc.site_name || svc.crm_entity_name}</strong></span>
+                                            <span>•</span>
+                                            <span style={{ background: 'rgba(0, 0, 0, 0.2)', padding: '1px 6px', borderRadius: '4px' }}>
+                                                📅 {sDateStr} – {eDateStr} ({svc.active_days.length} Active {svc.active_days.length === 1 ? 'Day' : 'Days'})
+                                            </span>
+                                            <span>•</span>
+                                            <span><strong>{svc.guards.length} Guards Deployed</strong></span>
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
 
-                            {/* Right side of Banner: Requirements summary chips + Action button */}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                                {/* Requirements summary chips */}
-                                <div style={{ background: 'rgba(0, 0, 0, 0.2)', padding: '5px 12px', borderRadius: '6px', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.82rem' }}>
-                                    <span style={{ opacity: 0.9 }}>Req:</span>
-                                    {svc.manpower_requirements && svc.manpower_requirements.length > 0 ? (
-                                        svc.manpower_requirements.map(req => (
-                                            <strong key={req.id} style={{ background: 'rgba(255, 255, 255, 0.2)', padding: '2px 8px', borderRadius: '4px' }}>
-                                                {req.required_headcount}× {normalizeDesigCode(req.designation_name)} (₨ {req.daily_pay_rate.toLocaleString()}/d)
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                                    {/* Requirements summary chips */}
+                                    <div style={{ background: 'rgba(0, 0, 0, 0.2)', padding: '5px 12px', borderRadius: '6px', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.82rem' }}>
+                                        <span style={{ opacity: 0.9 }}>Req:</span>
+                                        {svc.manpower_requirements && svc.manpower_requirements.length > 0 ? (
+                                            svc.manpower_requirements.map(req => (
+                                                <strong key={req.id} style={{ background: 'rgba(255, 255, 255, 0.2)', padding: '2px 8px', borderRadius: '4px' }}>
+                                                    {req.required_headcount}× {normalizeDesigCode(req.designation_name)} (₨ {req.daily_pay_rate.toLocaleString()}/d)
+                                                </strong>
+                                            ))
+                                        ) : (
+                                            <strong style={{ background: 'rgba(255, 255, 255, 0.2)', padding: '2px 8px', borderRadius: '4px' }}>
+                                                {svc.total_required_headcount || 1} GD
                                             </strong>
-                                        ))
-                                    ) : (
-                                        <strong style={{ background: 'rgba(255, 255, 255, 0.2)', padding: '2px 8px', borderRadius: '4px' }}>
-                                            {svc.total_required_headcount || 1} GD
-                                        </strong>
-                                    )}
-                                </div>
+                                        )}
+                                    </div>
 
-                                {/* Assign Guard Action Button */}
-                                <button
-                                    type="button"
-                                    onClick={() => openAssignModal(svc)}
-                                    style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '6px',
-                                        background: '#ffffff',
-                                        color: '#059669',
-                                        border: 'none',
-                                        padding: '7px 16px',
-                                        borderRadius: '6px',
-                                        fontWeight: 800,
-                                        fontSize: '0.88rem',
-                                        cursor: 'pointer',
-                                        boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
-                                        transition: 'all 0.15s ease'
-                                    }}
-                                >
-                                    <i className='bx bx-user-plus'></i> Assign Guard
-                                </button>
+                                    {/* Assign Guard Action Button */}
+                                    <button
+                                        type="button"
+                                        onClick={() => openAssignModal(svc)}
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '6px',
+                                            background: '#ffffff',
+                                            color: '#059669',
+                                            border: 'none',
+                                            padding: '7px 16px',
+                                            borderRadius: '6px',
+                                            fontWeight: 800,
+                                            fontSize: '0.88rem',
+                                            cursor: 'pointer',
+                                            boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
+                                            transition: 'all 0.15s ease'
+                                        }}
+                                    >
+                                        <i className='bx bx-user-plus'></i> Assign Guard
+                                    </button>
+
+                                    {/* Event Header Direct Save Button */}
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSaveAttendance(svc.id)}
+                                        disabled={saving || dirtyUpdates.size === 0}
+                                        style={{ 
+                                            display: 'flex', 
+                                            alignItems: 'center', 
+                                            gap: '6px', 
+                                            background: dirtyUpdates.size > 0 ? '#ffffff' : 'rgba(255, 255, 255, 0.25)', 
+                                            color: dirtyUpdates.size > 0 ? '#059669' : 'rgba(255, 255, 255, 0.7)', 
+                                            border: 'none', 
+                                            padding: '7px 16px', 
+                                            borderRadius: '6px', 
+                                            fontWeight: 800, 
+                                            fontSize: '0.88rem', 
+                                            cursor: dirtyUpdates.size > 0 ? 'pointer' : 'default', 
+                                            boxShadow: dirtyUpdates.size > 0 ? '0 2px 4px rgba(0,0,0,0.1)' : 'none',
+                                            transition: 'all 0.15s ease'
+                                        }}
+                                        title="Save attendance updates"
+                                    >
+                                        <i className='bx bx-save'></i> {saving ? 'Saving...' : 'Save Changes'}
+                                    </button>
+                                </div>
                             </div>
+
+                            {/* Sticky Date Header Line (Only if !isCollapsed && svc.guards.length > 0) */}
+                            {!isCollapsed && svc.guards.length > 0 && (
+                                <div style={{
+                                    display: 'flex',
+                                    width: '100%',
+                                    maxWidth: '100%',
+                                    background: '#f8fafc',
+                                    borderBottom: '2px solid #cbd5e1',
+                                    borderTop: '1px solid rgba(0,0,0,0.05)',
+                                    boxSizing: 'border-box'
+                                }}>
+                                    {/* Fixed Left Header Columns (445px): # (40px), Code (75px), Desig (60px), Guard Name (180px), Daily Pay (90px) */}
+                                    <div style={{
+                                        width: '445px',
+                                        minWidth: '445px',
+                                        maxWidth: '445px',
+                                        flexShrink: 0,
+                                        display: 'flex',
+                                        height: '40px',
+                                        background: '#f8fafc',
+                                        borderRight: '2px solid #cbd5e1',
+                                        boxShadow: '4px 0 8px rgba(0, 0, 0, 0.08)',
+                                        zIndex: 6,
+                                        boxSizing: 'border-box'
+                                    }}>
+                                        <div style={{ width: '40px', minWidth: '40px', maxWidth: '40px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, color: '#475569', borderRight: '1px solid #e2e8f0', boxSizing: 'border-box' }}>#</div>
+                                        <div style={{ width: '75px', minWidth: '75px', maxWidth: '75px', display: 'flex', alignItems: 'center', paddingLeft: '8px', fontWeight: 800, color: '#475569', borderRight: '1px solid #e2e8f0', boxSizing: 'border-box' }}>Code</div>
+                                        <div style={{ width: '60px', minWidth: '60px', maxWidth: '60px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, color: '#475569', borderRight: '1px solid #e2e8f0', boxSizing: 'border-box' }}>Desig</div>
+                                        <div style={{ width: '180px', minWidth: '180px', maxWidth: '180px', display: 'flex', alignItems: 'center', paddingLeft: '12px', fontWeight: 800, color: '#475569', borderRight: '1px solid #e2e8f0', boxSizing: 'border-box' }}>Guard Name</div>
+                                        <div style={{ width: '90px', minWidth: '90px', maxWidth: '90px', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', paddingRight: '8px', fontWeight: 800, color: '#dc2626', boxSizing: 'border-box' }}>Daily Pay</div>
+                                    </div>
+
+                                    {/* Horizontally Scrollable Days (1..daysInMonth) + Summary Headers */}
+                                    <div
+                                        ref={(el) => { headerRefs.current[svc.id] = el; }}
+                                        onScroll={(e) => syncBodyScroll(svc.id, e.currentTarget.scrollLeft)}
+                                        onWheel={(e) => {
+                                            const bdy = bodyRefs.current[svc.id];
+                                            if (bdy && e.deltaX) {
+                                                bdy.scrollLeft += e.deltaX;
+                                            }
+                                        }}
+                                        style={{
+                                            flex: '1 1 0px',
+                                            minWidth: 0,
+                                            maxWidth: '100%',
+                                            overflowX: 'hidden',
+                                            display: 'flex',
+                                            height: '40px',
+                                            boxSizing: 'border-box'
+                                        }}
+                                    >
+                                        <div style={{ display: 'flex', width: `${daysInMonth * 34 + 200}px`, minWidth: `${daysInMonth * 34 + 200}px`, maxWidth: `${daysInMonth * 34 + 200}px`, flexShrink: 0, height: '40px' }}>
+                                            {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => {
+                                                const isActive = svc.active_days.includes(d);
+                                                const isToday = (d === todayDay);
+                                                return (
+                                                    <div
+                                                        key={d}
+                                                        style={{
+                                                            width: '34px',
+                                                            minWidth: '34px',
+                                                            maxWidth: '34px',
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            justifyContent: 'center',
+                                                            background: isToday ? '#dcfce7' : (isActive ? '#ecfdf5' : '#f8fafc'),
+                                                            color: isToday ? '#15803d' : (isActive ? '#059669' : '#94a3b8'),
+                                                            fontWeight: isToday ? 900 : (isActive ? 800 : 600),
+                                                            borderRight: '1px solid #e2e8f0',
+                                                            borderBottom: isActive ? '2px solid #059669' : undefined,
+                                                            boxSizing: 'border-box'
+                                                        }}
+                                                        title={isActive ? `Day ${d}: Active Event Duty Day` : `Day ${d}: Inactive`}
+                                                    >
+                                                        {d}
+                                                    </div>
+                                                );
+                                            })}
+                                            <div style={{ width: '55px', minWidth: '55px', maxWidth: '55px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#059669', fontWeight: 800, borderLeft: '2px solid #cbd5e1', borderRight: '1px solid #e2e8f0', boxSizing: 'border-box' }}>Att.</div>
+                                            <div style={{ width: '105px', minWidth: '105px', maxWidth: '105px', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', paddingRight: '10px', color: '#059669', fontWeight: 800, borderRight: '1px solid #e2e8f0', boxSizing: 'border-box' }}>Total Pay</div>
+                                            <div style={{ width: '40px', minWidth: '40px', maxWidth: '40px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#475569', fontWeight: 700, boxSizing: 'border-box' }}>Act</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
                         </div>
 
-                        {/* Table Spreadsheet Matrix with horizontal scrolling */}
+                        {/* Table Spreadsheet Matrix with horizontal freeze panes */}
                         {!isCollapsed && (
-                            <>
+                            <div style={{
+                                borderRadius: '0 0 12px 12px',
+                                background: 'var(--color-surface, #ffffff)',
+                                position: 'relative',
+                                boxSizing: 'border-box'
+                            }}>
                                 {svc.guards.length === 0 ? (
                                     <div style={{
-                                        padding: '36px 20px',
-                                        color: 'var(--color-text-muted, #64748b)',
+                                        padding: '48px 20px',
                                         textAlign: 'center',
+                                        color: '#64748b',
                                         background: '#ffffff',
-                                        borderBottom: '1px solid #e2e8f0'
+                                        borderRadius: '0 0 12px 12px'
                                     }}>
                                         <div style={{ fontSize: '0.92rem', marginBottom: '12px' }}>
                                             No security guards currently deployed to this event.
@@ -1071,165 +1313,412 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
                                         </button>
                                     </div>
                                 ) : (
-                                    <div style={{ overflowX: 'auto', background: '#ffffff' }}>
-                                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', minWidth: `${daysInMonth * 34 + 480}px` }}>
-                                            <thead>
-                                                <tr style={{ background: '#f8fafc', borderBottom: '2px solid #cbd5e1', height: '38px' }}>
-                                                    <th style={{ width: '40px', textAlign: 'center', fontWeight: 700, color: '#475569', borderRight: '1px solid #e2e8f0' }}>#</th>
-                                                    <th style={{ width: '75px', textAlign: 'left', paddingLeft: '8px', fontWeight: 700, color: '#475569', borderRight: '1px solid #e2e8f0' }}>Code</th>
-                                                    <th style={{ width: '60px', textAlign: 'center', fontWeight: 700, color: '#475569', borderRight: '1px solid #e2e8f0' }}>Desig</th>
-                                                    <th style={{ width: '180px', textAlign: 'left', paddingLeft: '12px', fontWeight: 700, color: '#475569', borderRight: '1px solid #e2e8f0' }}>Guard Name</th>
-                                                    <th style={{ width: '90px', textAlign: 'right', paddingRight: '8px', fontWeight: 700, color: '#475569', borderRight: '2px solid #cbd5e1' }}>Daily Pay</th>
+                                    <div style={{
+                                        display: 'flex',
+                                        width: '100%',
+                                        maxWidth: '100%',
+                                        position: 'relative',
+                                        boxSizing: 'border-box'
+                                    }}>
+                                        {/* Left Frozen Pane (445px): # (40px), Code (75px), Desig (60px), Guard Name (180px), Daily Pay (90px) */}
+                                        <div style={{
+                                            width: '445px',
+                                            minWidth: '445px',
+                                            maxWidth: '445px',
+                                            flexShrink: 0,
+                                            background: '#ffffff',
+                                            borderRight: '2px solid #cbd5e1',
+                                            boxShadow: '4px 0 8px rgba(0, 0, 0, 0.08)',
+                                            zIndex: 5,
+                                            boxSizing: 'border-box'
+                                        }}>
+                                            <table style={{
+                                                width: '445px',
+                                                minWidth: '445px',
+                                                maxWidth: '445px',
+                                                tableLayout: 'fixed',
+                                                borderCollapse: 'separate',
+                                                borderSpacing: 0,
+                                                fontSize: '0.82rem',
+                                                textAlign: 'center',
+                                                boxSizing: 'border-box'
+                                            }}>
+                                                <colgroup>
+                                                    <col style={{ width: '40px' }} />
+                                                    <col style={{ width: '75px' }} />
+                                                    <col style={{ width: '60px' }} />
+                                                    <col style={{ width: '180px' }} />
+                                                    <col style={{ width: '90px' }} />
+                                                </colgroup>
+                                                <tbody>
+                                                    {svc.guards.map((guard, gIdx) => {
+                                                        const dCode = normalizeDesigCode(guard.designation);
+                                                        const badgeStyle = getDesigBadgeStyle(dCode);
+                                                        const rowKey = `${svc.id}_${guard.employee_id}`;
+                                                        const isHovered = (hoveredRowKey === rowKey);
+                                                        const rowBg = isHovered ? '#f1f5f9' : (gIdx % 2 === 0 ? '#ffffff' : '#f8fafc');
 
-                                                    {/* Days 1..31 */}
-                                                    {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => {
-                                                        const isActive = svc.active_days.includes(d);
                                                         return (
-                                                            <th
-                                                                key={d}
-                                                                style={{
-                                                                    width: '34px',
-                                                                    minWidth: '34px',
-                                                                    maxWidth: '34px',
-                                                                    textAlign: 'center',
-                                                                    padding: '4px 0',
-                                                                    background: isActive ? '#ecfdf5' : '#f8fafc',
-                                                                    color: isActive ? '#059669' : '#94a3b8',
-                                                                    fontWeight: isActive ? 800 : 600,
-                                                                    borderRight: '1px solid #e2e8f0'
-                                                                }}
-                                                                title={isActive ? `Day ${d}: Active Event Date` : `Day ${d}: Inactive`}
+                                                            <tr
+                                                                key={guard.assignment_id || guard.employee_id}
+                                                                onMouseEnter={() => setHoveredRowKey(rowKey)}
+                                                                onMouseLeave={() => setHoveredRowKey(null)}
+                                                                style={{ height: '44px', background: rowBg, transition: 'background-color 0.1s ease' }}
                                                             >
-                                                                {d}
-                                                            </th>
+                                                                <td style={{
+                                                                    padding: '6px 4px',
+                                                                    width: '40px',
+                                                                    minWidth: '40px',
+                                                                    maxWidth: '40px',
+                                                                    height: '44px',
+                                                                    color: '#94a3b8',
+                                                                    fontWeight: 600,
+                                                                    textAlign: 'center',
+                                                                    verticalAlign: 'middle',
+                                                                    borderBottom: '1px solid #e2e8f0',
+                                                                    borderRight: '1px solid #e2e8f0',
+                                                                    boxSizing: 'border-box'
+                                                                }}>
+                                                                    {gIdx + 1}
+                                                                </td>
+                                                                <td style={{
+                                                                    padding: '6px 8px',
+                                                                    width: '75px',
+                                                                    minWidth: '75px',
+                                                                    maxWidth: '75px',
+                                                                    height: '44px',
+                                                                    fontWeight: 800,
+                                                                    color: '#0284c7',
+                                                                    textAlign: 'left',
+                                                                    verticalAlign: 'middle',
+                                                                    whiteSpace: 'nowrap',
+                                                                    overflow: 'hidden',
+                                                                    textOverflow: 'ellipsis',
+                                                                    borderBottom: '1px solid #e2e8f0',
+                                                                    borderRight: '1px solid #e2e8f0',
+                                                                    boxSizing: 'border-box'
+                                                                }} title={guard.employee_code}>
+                                                                    {guard.employee_code || '-'}
+                                                                </td>
+                                                                <td style={{
+                                                                    padding: '4px',
+                                                                    width: '60px',
+                                                                    minWidth: '60px',
+                                                                    maxWidth: '60px',
+                                                                    height: '44px',
+                                                                    verticalAlign: 'middle',
+                                                                    borderBottom: '1px solid #e2e8f0',
+                                                                    borderRight: '1px solid #e2e8f0',
+                                                                    boxSizing: 'border-box'
+                                                                }}>
+                                                                    <span style={{
+                                                                        fontSize: '0.7rem',
+                                                                        padding: '2px 5px',
+                                                                        borderRadius: '4px',
+                                                                        background: badgeStyle.bg,
+                                                                        color: badgeStyle.color,
+                                                                        border: `1px solid ${badgeStyle.border}`,
+                                                                        fontWeight: 800
+                                                                    }}>
+                                                                        {dCode}
+                                                                    </span>
+                                                                </td>
+                                                                <td style={{
+                                                                    padding: '6px 8px 6px 12px',
+                                                                    width: '180px',
+                                                                    minWidth: '180px',
+                                                                    maxWidth: '180px',
+                                                                    height: '44px',
+                                                                    fontWeight: 700,
+                                                                    color: '#0f172a',
+                                                                    textAlign: 'left',
+                                                                    verticalAlign: 'middle',
+                                                                    whiteSpace: 'nowrap',
+                                                                    overflow: 'hidden',
+                                                                    textOverflow: 'ellipsis',
+                                                                    borderBottom: '1px solid #e2e8f0',
+                                                                    borderRight: '1px solid #e2e8f0',
+                                                                    boxSizing: 'border-box'
+                                                                }} title={guard.name}>
+                                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', overflow: 'hidden' }}>
+                                                                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                                            {guard.name}
+                                                                        </span>
+                                                                        {guard.is_restricted && (
+                                                                            <span
+                                                                                style={{
+                                                                                    display: 'inline-flex',
+                                                                                    alignItems: 'center',
+                                                                                    gap: '2px',
+                                                                                    fontSize: '0.62rem',
+                                                                                    fontWeight: 800,
+                                                                                    padding: '1px 5px',
+                                                                                    borderRadius: '4px',
+                                                                                    background: '#fff1f2',
+                                                                                    color: '#e11d48',
+                                                                                    border: '1px solid #fecdd3',
+                                                                                    textTransform: 'uppercase',
+                                                                                    flexShrink: 0
+                                                                                }}
+                                                                                title="Restricted Guard"
+                                                                            >
+                                                                                <i className='bx bx-lock-alt' style={{ fontSize: '0.7rem' }}></i> Restricted
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                </td>
+                                                                <td style={{
+                                                                    padding: '6px 8px',
+                                                                    width: '90px',
+                                                                    minWidth: '90px',
+                                                                    maxWidth: '90px',
+                                                                    height: '44px',
+                                                                    paddingRight: '8px',
+                                                                    textAlign: 'right',
+                                                                    color: '#dc2626',
+                                                                    fontWeight: 700,
+                                                                    verticalAlign: 'middle',
+                                                                    borderBottom: '1px solid #e2e8f0',
+                                                                    boxSizing: 'border-box'
+                                                                }}>
+                                                                    Rs {guard.daily_pay_rate.toLocaleString()}
+                                                                </td>
+                                                            </tr>
                                                         );
                                                     })}
+                                                </tbody>
+                                            </table>
+                                        </div>
 
-                                                    <th style={{ width: '55px', textAlign: 'center', color: '#059669', fontWeight: 800, borderLeft: '2px solid #cbd5e1', borderRight: '1px solid #e2e8f0' }}>Att.</th>
-                                                    <th style={{ width: '105px', textAlign: 'right', paddingRight: '10px', color: '#059669', fontWeight: 800, borderRight: '1px solid #e2e8f0' }}>Total Pay</th>
-                                                    <th style={{ width: '40px', textAlign: 'center', color: '#475569', fontWeight: 700 }}>Act</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                {svc.guards.map((guard, gIdx) => {
-                                                    const dCode = normalizeDesigCode(guard.designation);
-                                                    const badgeStyle = getDesigBadgeStyle(dCode);
-                                                    return (
-                                                        <tr key={guard.assignment_id || guard.employee_id} style={{ borderBottom: '1px solid #e2e8f0', background: gIdx % 2 === 0 ? '#ffffff' : '#f8fafc' }}>
-                                                            <td style={{ textAlign: 'center', color: '#64748b', fontWeight: 600, borderRight: '1px solid #e2e8f0' }}>{gIdx + 1}</td>
-                                                            <td style={{ paddingLeft: '8px', fontWeight: 800, color: '#0284c7', borderRight: '1px solid #e2e8f0' }}>{guard.employee_code}</td>
-                                                            <td style={{ textAlign: 'center', borderRight: '1px solid #e2e8f0' }}>
-                                                                <span style={{ padding: '2px 6px', borderRadius: '4px', fontSize: '10px', fontWeight: 800, background: badgeStyle.bg, color: badgeStyle.color, border: `1px solid ${badgeStyle.border}` }}>
-                                                                    {dCode}
-                                                                </span>
-                                                            </td>
-                                                            <td style={{ paddingLeft: '12px', fontWeight: 700, color: '#0f172a', borderRight: '1px solid #e2e8f0' }}>{guard.name}</td>
-                                                            <td style={{ paddingRight: '8px', textAlign: 'right', color: '#dc2626', fontWeight: 700, borderRight: '2px solid #cbd5e1' }}>
-                                                                ₨ {guard.daily_pay_rate.toLocaleString()}
-                                                            </td>
+                                        {/* Right Scrollable Pane (Days 1..daysInMonth + Summaries) */}
+                                        <div
+                                            ref={(el) => { bodyRefs.current[svc.id] = el; }}
+                                            onScroll={(e) => syncHeaderScroll(svc.id, e.currentTarget.scrollLeft)}
+                                            style={{
+                                                flex: '1 1 0px',
+                                                minWidth: 0,
+                                                maxWidth: '100%',
+                                                overflowX: 'auto',
+                                                background: 'var(--color-surface, #ffffff)',
+                                                boxSizing: 'border-box'
+                                            }}
+                                        >
+                                            <table style={{
+                                                width: `${daysInMonth * 34 + 200}px`,
+                                                minWidth: `${daysInMonth * 34 + 200}px`,
+                                                maxWidth: `${daysInMonth * 34 + 200}px`,
+                                                borderCollapse: 'separate',
+                                                borderSpacing: 0,
+                                                fontSize: '0.82rem',
+                                                textAlign: 'center',
+                                                tableLayout: 'fixed',
+                                                boxSizing: 'border-box'
+                                            }}>
+                                                <colgroup>
+                                                    {Array.from({ length: daysInMonth }).map((_, i) => (
+                                                        <col key={i} style={{ width: '34px' }} />
+                                                    ))}
+                                                    <col style={{ width: '55px' }} />
+                                                    <col style={{ width: '105px' }} />
+                                                    <col style={{ width: '40px' }} />
+                                                </colgroup>
+                                                <tbody>
+                                                    {svc.guards.map((guard, gIdx) => {
+                                                        const rowKey = `${svc.id}_${guard.employee_id}`;
+                                                        const isHovered = (hoveredRowKey === rowKey);
+                                                        const rowBg = isHovered ? '#f1f5f9' : (gIdx % 2 === 0 ? '#ffffff' : '#f8fafc');
 
-                                                            {/* Day Cells 1..31 */}
-                                                            {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => {
-                                                                const isActive = svc.active_days.includes(d);
-                                                                const cellVal = guard.days[String(d)] || '';
-                                                                const isDirty = dirtyUpdates.has(`${svc.id}_${guard.employee_id}_${d}`);
-                                                                const badge = getCellBadgeStyle(cellVal);
+                                                        return (
+                                                            <tr
+                                                                key={guard.assignment_id || guard.employee_id}
+                                                                onMouseEnter={() => setHoveredRowKey(rowKey)}
+                                                                onMouseLeave={() => setHoveredRowKey(null)}
+                                                                style={{ height: '44px', background: rowBg, transition: 'background-color 0.1s ease' }}
+                                                            >
+                                                                {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => {
+                                                                    const isActive = svc.active_days.includes(d);
+                                                                    const editKey = `${svc.id}_${guard.employee_id}_${d}`;
+                                                                    const val = guard.days[String(d)] || '';
+                                                                    const isEdited = dirtyUpdates.has(editKey);
 
-                                                                if (!isActive) {
+                                                                    if (!isActive) {
+                                                                        return (
+                                                                            <td
+                                                                                key={d}
+                                                                                style={{
+                                                                                    width: '34px',
+                                                                                    minWidth: '34px',
+                                                                                    maxWidth: '34px',
+                                                                                    height: '44px',
+                                                                                    padding: '2px',
+                                                                                    background: '#f8fafc',
+                                                                                    color: '#cbd5e1',
+                                                                                    borderBottom: '1px solid #e2e8f0',
+                                                                                    borderRight: '1px solid #f1f5f9',
+                                                                                    textAlign: 'center',
+                                                                                    verticalAlign: 'middle',
+                                                                                    fontSize: '0.8rem',
+                                                                                    cursor: 'not-allowed',
+                                                                                    userSelect: 'none',
+                                                                                    boxSizing: 'border-box'
+                                                                                }}
+                                                                                title={`Day ${d} is outside event range`}
+                                                                            >
+                                                                                -
+                                                                            </td>
+                                                                        );
+                                                                    }
+
+                                                                    let bg = '#ffffff';
+                                                                    let color = '#334155';
+                                                                    let border = '1px solid #e2e8f0';
+
+                                                                    if (val === 'P' || val === '1') {
+                                                                        bg = '#dcfce7'; color = '#15803d'; border = '1px solid #86efac';
+                                                                    } else if (val === 'O' || val === 'OT') {
+                                                                        bg = '#dbeafe'; color = '#1d4ed8'; border = '1px solid #93c5fd';
+                                                                    } else if (val === 'WP') {
+                                                                        bg = '#ccfbf1'; color = '#0f766e'; border = '1px solid #5eead4';
+                                                                    } else if (val === 'A' || val === '0') {
+                                                                        bg = '#fee2e2'; color = '#b91c1c'; border = '1px solid #fca5a5';
+                                                                    } else if (val === 'L') {
+                                                                        bg = '#fef3c7'; color = '#b45309'; border = '1px solid #fcd34d';
+                                                                    } else if (val === '') {
+                                                                        bg = isHovered ? '#f1f5f9' : (gIdx % 2 === 0 ? '#ffffff' : '#f8fafc');
+                                                                        color = '#94a3b8';
+                                                                        border = '1px solid #e2e8f0';
+                                                                    }
+
                                                                     return (
                                                                         <td
                                                                             key={d}
+                                                                            onClick={(e) => {
+                                                                                e.stopPropagation();
+                                                                                cycleAttendance(svc.id, guard.employee_id, d, val);
+                                                                            }}
+                                                                            onContextMenu={(e) => {
+                                                                                e.preventDefault();
+                                                                                e.stopPropagation();
+                                                                                handleCellChange(svc.id, guard.employee_id, d, '');
+                                                                            }}
+                                                                            onKeyDown={(e) => {
+                                                                                const k = e.key.toUpperCase();
+                                                                                if (k === 'P' || k === '1') {
+                                                                                    e.preventDefault();
+                                                                                    handleCellChange(svc.id, guard.employee_id, d, 'P');
+                                                                                } else if (k === 'O') {
+                                                                                    e.preventDefault();
+                                                                                    handleCellChange(svc.id, guard.employee_id, d, 'O');
+                                                                                } else if (k === 'W') {
+                                                                                    e.preventDefault();
+                                                                                    handleCellChange(svc.id, guard.employee_id, d, 'WP');
+                                                                                } else if (k === 'A' || k === '0') {
+                                                                                    e.preventDefault();
+                                                                                    handleCellChange(svc.id, guard.employee_id, d, 'A');
+                                                                                } else if (k === 'L') {
+                                                                                    e.preventDefault();
+                                                                                    handleCellChange(svc.id, guard.employee_id, d, 'L');
+                                                                                } else if (k === 'BACKSPACE' || k === 'DELETE' || k === ' ' || k === 'ESCAPE') {
+                                                                                    e.preventDefault();
+                                                                                    handleCellChange(svc.id, guard.employee_id, d, '');
+                                                                                }
+                                                                            }}
+                                                                            tabIndex={0}
                                                                             style={{
                                                                                 width: '34px',
+                                                                                minWidth: '34px',
+                                                                                maxWidth: '34px',
+                                                                                height: '44px',
+                                                                                padding: '2px',
                                                                                 textAlign: 'center',
-                                                                                background: '#f8fafc',
-                                                                                color: '#cbd5e1',
-                                                                                borderRight: '1px solid #e2e8f0',
+                                                                                verticalAlign: 'middle',
+                                                                                fontWeight: 800,
+                                                                                fontSize: '0.8rem',
+                                                                                background: bg,
+                                                                                color: color,
+                                                                                cursor: 'pointer',
+                                                                                borderBottom: '1px solid #e2e8f0',
+                                                                                borderRight: border,
+                                                                                position: 'relative',
+                                                                                boxShadow: isEdited ? 'inset 0 0 0 2px #f59e0b' : 'none',
+                                                                                outline: 'none',
                                                                                 userSelect: 'none',
-                                                                                cursor: 'not-allowed'
+                                                                                boxSizing: 'border-box'
                                                                             }}
+                                                                            title={`Day ${d}: ${val || 'Blank (Duty not set)'}
+Click to cycle (P → O → WP → A → L → Blank)
+Right-click or press Del/Backspace to clear`}
                                                                         >
-                                                                            –
+                                                                            {val || ''}
                                                                         </td>
                                                                     );
-                                                                }
+                                                                })}
 
-                                                                return (
-                                                                    <td
-                                                                        key={d}
-                                                                        onClick={() => cycleAttendance(svc.id, guard.employee_id, d, cellVal)}
+                                                                {/* Summary Columns */}
+                                                                <td style={{
+                                                                    width: '55px',
+                                                                    minWidth: '55px',
+                                                                    maxWidth: '55px',
+                                                                    height: '44px',
+                                                                    textAlign: 'center',
+                                                                    fontWeight: 800,
+                                                                    color: '#059669',
+                                                                    verticalAlign: 'middle',
+                                                                    borderLeft: '2px solid #cbd5e1',
+                                                                    borderRight: '1px solid #e2e8f0',
+                                                                    borderBottom: '1px solid #e2e8f0',
+                                                                    boxSizing: 'border-box'
+                                                                }}>
+                                                                    {guard.attended_days}
+                                                                </td>
+                                                                <td style={{
+                                                                    width: '105px',
+                                                                    minWidth: '105px',
+                                                                    maxWidth: '105px',
+                                                                    height: '44px',
+                                                                    paddingRight: '10px',
+                                                                    textAlign: 'right',
+                                                                    fontWeight: 800,
+                                                                    color: '#059669',
+                                                                    verticalAlign: 'middle',
+                                                                    borderRight: '1px solid #e2e8f0',
+                                                                    borderBottom: '1px solid #e2e8f0',
+                                                                    boxSizing: 'border-box'
+                                                                }}>
+                                                                    ₨ {guard.total_guard_pay.toLocaleString()}
+                                                                </td>
+                                                                <td style={{
+                                                                    width: '40px',
+                                                                    minWidth: '40px',
+                                                                    maxWidth: '40px',
+                                                                    height: '44px',
+                                                                    textAlign: 'center',
+                                                                    verticalAlign: 'middle',
+                                                                    borderBottom: '1px solid #e2e8f0',
+                                                                    boxSizing: 'border-box'
+                                                                }}>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleUnassignGuard(svc, guard)}
                                                                         style={{
-                                                                            width: '34px',
-                                                                            textAlign: 'center',
-                                                                            borderRight: '1px solid #e2e8f0',
+                                                                            background: 'none',
+                                                                            border: 'none',
+                                                                            color: '#ef4444',
                                                                             cursor: 'pointer',
-                                                                            fontWeight: 800,
-                                                                            fontSize: '11px',
-                                                                            position: 'relative',
-                                                                            background: isDirty ? 'rgba(245, 158, 11, 0.15)' : 'transparent',
-                                                                            userSelect: 'none'
+                                                                            fontSize: '1.1rem',
+                                                                            padding: '2px'
                                                                         }}
-                                                                        title={`Day ${d}: Click to cycle (P → A → L → O → WP)`}
+                                                                        title={`Unassign ${guard.name}`}
                                                                     >
-                                                                        {cellVal ? (
-                                                                            <span style={{
-                                                                                display: 'inline-block',
-                                                                                width: '24px',
-                                                                                height: '24px',
-                                                                                lineHeight: '22px',
-                                                                                borderRadius: '4px',
-                                                                                background: badge.bg,
-                                                                                color: badge.color,
-                                                                                border: `1px solid ${badge.border}`
-                                                                            }}>
-                                                                                {cellVal}
-                                                                            </span>
-                                                                        ) : (
-                                                                            <span style={{ color: '#cbd5e1' }}>·</span>
-                                                                        )}
-                                                                        {isDirty && (
-                                                                            <span style={{
-                                                                                position: 'absolute',
-                                                                                top: '2px',
-                                                                                right: '2px',
-                                                                                width: '5px',
-                                                                                height: '5px',
-                                                                                borderRadius: '50%',
-                                                                                backgroundColor: '#f59e0b'
-                                                                            }} />
-                                                                        )}
-                                                                    </td>
-                                                                );
-                                                            })}
-
-                                                            <td style={{ textAlign: 'center', fontWeight: 800, color: '#059669', borderLeft: '2px solid #cbd5e1', borderRight: '1px solid #e2e8f0' }}>
-                                                                {guard.attended_days}
-                                                            </td>
-                                                            <td style={{ textAlign: 'right', paddingRight: '10px', fontWeight: 800, color: '#059669', borderRight: '1px solid #e2e8f0' }}>
-                                                                ₨ {guard.total_guard_pay.toLocaleString()}
-                                                            </td>
-                                                            <td style={{ textAlign: 'center' }}>
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => handleUnassignGuard(svc, guard)}
-                                                                    style={{
-                                                                        background: 'none',
-                                                                        border: 'none',
-                                                                        color: '#ef4444',
-                                                                        cursor: 'pointer',
-                                                                        fontSize: '1.1rem',
-                                                                        padding: '2px'
-                                                                    }}
-                                                                    title={`Unassign ${guard.name}`}
-                                                                >
-                                                                    <i className='bx bx-trash'></i>
-                                                                </button>
-                                                            </td>
-                                                        </tr>
-                                                    );
-                                                })}
-                                            </tbody>
-                                        </table>
+                                                                        <i className='bx bx-trash'></i>
+                                                                    </button>
+                                                                </td>
+                                                            </tr>
+                                                        );
+                                                    })}
+                                                </tbody>
+                                            </table>
+                                        </div>
                                     </div>
                                 )}
 
@@ -1253,7 +1742,7 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
                                         <span>Accrued Guard Pay: <strong style={{ color: '#dc2626' }}>₨ {(svc.totals?.manpower_guard_pay || 0).toLocaleString()}</strong></span>
                                     </div>
                                 </div>
-                            </>
+                            </div>
                         )}
                     </div>
                 );

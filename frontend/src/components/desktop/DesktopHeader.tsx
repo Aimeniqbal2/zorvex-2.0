@@ -1,18 +1,36 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAppStore } from '../../stores/appStore';
 import { useAuthStore } from '../../auth/authStore';
 import { SettingsModal } from './SettingsModal';
 import { InstallButton } from '../../pwa';
 import { NotificationDropdown } from './NotificationDropdown';
+import { apiClient } from '../../api/client';
 
 export const DesktopHeader: React.FC = () => {
     const { theme, toggleTheme } = useAppStore();
     const { user, clearAuth } = useAuthStore();
     const [menuOpen, setMenuOpen] = useState(false);
     const [notificationsOpen, setNotificationsOpen] = useState(false);
-    const [unreadCount, setUnreadCount] = useState<number>(2);
+    const [unreadCount, setUnreadCount] = useState<number>(0);
     const [settingsOpen, setSettingsOpen] = useState(false);
-    const [settingsTab, setSettingsTab] = useState<'profile'|'company'|'settings'>('profile');
+    const [settingsTab, setSettingsTab] = useState<'profile'|'signatures'|'senders'|'company'|'settings'>('profile');
+
+    const fetchUnreadCount = useCallback(async () => {
+        try {
+            const res = await apiClient.get('/api/notifications/notifications/unread-summary/');
+            if (typeof res.data?.total_unread === 'number') {
+                setUnreadCount(res.data.total_unread);
+            }
+        } catch {
+            // Silently handle if unauthenticated or network failure
+        }
+    }, []);
+
+    useEffect(() => {
+        fetchUnreadCount();
+        const interval = setInterval(fetchUnreadCount, 40000);
+        return () => clearInterval(interval);
+    }, [fetchUnreadCount]);
 
     const handleLogout = () => {
         clearAuth();
@@ -50,7 +68,11 @@ export const DesktopHeader: React.FC = () => {
                         style={notificationsOpen ? { color: 'var(--color-primary)', background: 'var(--color-surface-secondary)' } : {}}
                     >
                         <i className='bx bx-bell'></i>
-                        {unreadCount > 0 && <span className="notification-badge"></span>}
+                        {unreadCount > 0 && (
+                            <span className="notification-badge">
+                                {unreadCount > 99 ? '99+' : unreadCount}
+                            </span>
+                        )}
                     </button>
                     <NotificationDropdown 
                         isOpen={notificationsOpen}
@@ -75,6 +97,9 @@ export const DesktopHeader: React.FC = () => {
                     <div className={`user-menu-dropdown ${menuOpen ? 'active' : ''}`}>
                         <button className="dropdown-item" onClick={() => { setSettingsTab('profile'); setSettingsOpen(true); setMenuOpen(false); }}>
                             <i className='bx bx-user'></i> Profile & Password
+                        </button>
+                        <button className="dropdown-item" onClick={() => { setSettingsTab('senders'); setSettingsOpen(true); setMenuOpen(false); }}>
+                            <i className='bx bx-send'></i> Sender Identities & SMTP
                         </button>
                         <button className="dropdown-item" onClick={() => { setSettingsTab('company'); setSettingsOpen(true); setMenuOpen(false); }}>
                             <i className='bx bx-buildings'></i> {user?.company_name || (user?.company_id ? `Company ${user.company_id}` : 'My Company')}
