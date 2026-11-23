@@ -142,7 +142,7 @@ export const InvoiceTemplateEditorModal: React.FC<InvoiceTemplateEditorModalProp
         strn: d.strn,
         date_label: 'S. Tax Invoice Date',
         invoice_no_label: 'S. Tax Invoice #',
-        show_contract_id: true,
+        show_contract_id: false,
         contract_label: 'Contract ID No',
         customer_label: 'Customer Name',
         show_customer_ntn: true,

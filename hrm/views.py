@@ -1,3 +1,4 @@
+import logging
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import viewsets, filters, status
@@ -8,6 +9,8 @@ from erp_core.views import TenantModelViewSet
 from erp_core.permissions import RolePermission
 from erp_core.middleware import get_current_company
 from platform_core.permissions import ModulePermission
+
+logger = logging.getLogger(__name__)
 from .models import (
     Department, Position, Designation, Employee, Employment,
     EmployeeRecord, Attendance
@@ -84,7 +87,10 @@ def check_security_workforce_access(request, employee):
             granted = set(request.user.custom_module_access.filter(enabled=True).values_list('module__code', flat=True))
             if 'hr' not in granted:
                 raise PermissionDenied("User does not have custom module access to HR.")
-            if not ({'operations', 'security_ops', 'guards_staff'} & granted):
+            # If the guard is restricted (exclusive HR control lock), HR users with 'hr' module access are authorized to manage deployments.
+            # Otherwise, general deployment records require explicit grant to security operations.
+            is_guard_restricted = bool(getattr(employee, 'is_restricted', False))
+            if not is_guard_restricted and not ({'operations', 'security_ops', 'guards_staff'} & granted):
                 raise PermissionDenied("User does not have custom module access to security operations.")
 
     # 5. RBAC permissions
@@ -180,14 +186,19 @@ class EmployeeViewSet(TenantModelViewSet):
         site_id = self.request.query_params.get('site_id') or self.request.query_params.get('location_id')
         client_id = self.request.query_params.get('client_id')
         deployment_status = self.request.query_params.get('deployment_status')
-        if deployment_status:
+        if deployment_status or site_id or client_id:
             try:
                 from operations.models import Deployment, DeploymentStatus
-                active_dep_emp_ids = Deployment.objects.filter(
+                dep_qs = Deployment.objects.filter(
                     status=DeploymentStatus.ACTIVE,
                     is_deleted=False
-                ).values_list('employee_id', flat=True).distinct()
-                if str(deployment_status).upper() == 'DEPLOYED':
+                )
+                if site_id:
+                    dep_qs = dep_qs.filter(site_id=site_id)
+                if client_id:
+                    dep_qs = dep_qs.filter(site__crm_entity_id=client_id)
+                active_dep_emp_ids = dep_qs.values_list('employee_id', flat=True).distinct()
+                if str(deployment_status).upper() == 'DEPLOYED' or site_id or client_id:
                     qs = qs.filter(id__in=active_dep_emp_ids)
                 elif str(deployment_status).upper() == 'UNDEPLOYED':
                     qs = qs.exclude(id__in=active_dep_emp_ids)
@@ -1305,7 +1316,7 @@ class EmployeeRecordViewSet(TenantModelViewSet):
         )
         
         # 2. Create Universal Employment
-        employment = Employment.objects.create(
+        Employment.objects.create(
             company_id=company_id,
             employee=employee,
             department_id=department_id,
@@ -1334,10 +1345,6 @@ class AttendanceViewSet(TenantModelViewSet):
         from hrm.models import WorkforceAttendance, Attendance
         from django.utils import timezone
         import datetime
-        
-        # We need to bridge legacy create to Universal
-        data = request.data
-        employee_id = data.get('employee')
         
         # 1. Create the legacy attendance
         legacy_response = super().create(request, *args, **kwargs)
@@ -1545,9 +1552,6 @@ class PayrollPeriodViewSet(TenantModelViewSet):
     serializer_class = PayrollPeriodSerializer
     module_name = 'HRM'
 
-from rest_framework.decorators import action
-from rest_framework.response import Response
-from rest_framework import status
 from hrm.services.payroll_calculation import calculate_payroll_for_run, finalize_payroll_run, PayrollCalculationError
 
 class PayrollRunViewSet(TenantModelViewSet):
@@ -1743,8 +1747,6 @@ class PayslipViewSet(TenantModelViewSet):
         except Exception as e:
             logger.exception("[PAYSLIP_REPORT] Error exporting CSV: %s", e)
             return Response({'detail': f"Failed to export CSV: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
-        response['Content-Disposition'] = 'attachment; filename="payslip_report.csv"'
-        return response
 
     @action(detail=False, methods=['post'], url_path='bulk-print')
     def bulk_print(self, request):
@@ -1813,8 +1815,6 @@ class PayrollAccountingConfigurationViewSet(TenantModelViewSet):
 # ============================================================================
 from .models import Candidate, CandidateDocument, CandidateVerification
 from .serializers import CandidateSerializer, CandidateDocumentSerializer, CandidateVerificationSerializer
-from rest_framework.decorators import action
-from rest_framework.response import Response
 from django.db import transaction
 import datetime
 from django.http import HttpResponseForbidden, FileResponse
@@ -1859,7 +1859,7 @@ class CandidateViewSet(TenantModelViewSet):
                 is_active=True
             )
             
-            employment = Employment.objects.create(
+            Employment.objects.create(
                 company=request.company,
                 employee=employee,
                 employment_type='FULL_TIME',
@@ -1945,9 +1945,6 @@ class PayslipDisbursementViewSet(TenantModelViewSet):
 # ==============================================================================
 # PHASE S-5A: WORKFORCE FOUNDATION VIEWSETS
 # ==============================================================================
-from rest_framework.decorators import action
-from rest_framework.response import Response
-from rest_framework import status
 from .models import (
     EmployeeNextOfKin, EmployeeDocument, EmployeeTraining, EmploymentHistory,
     StatutorySchemeRateHistory, EmployeeReference

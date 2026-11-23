@@ -8,8 +8,10 @@ ViewSets for billing models, plus explicit @action endpoints for:
   - Syncing a DutyAssignment to WorkforceAttendance
 """
 import logging
+import re
+from datetime import datetime
 from django.db.models import Q
-from rest_framework import viewsets, status
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
@@ -21,17 +23,16 @@ from platform_core.permissions import ModulePermission
 from .models import (
     ServiceInvoice, ServiceInvoiceLine,
     ExtraDutyPayrollBridge, BillingAccountingConfiguration,
-    BillingPeriod, BillingSheet, BillingSheetLine, BillingAdjustment,
+    BillingPeriod, BillingSheet,
     ClientInvoice, ClientInvoiceLine, ClientInvoiceStatus,
-    BillingSheetStatus, ReceiptStatus, RecoveryStatus,
-    ClientReceipt, ClientReceiptAllocation, RecoveryActivity
+    ClientReceipt, RecoveryActivity
 )
 from .serializers import (
     ServiceInvoiceSerializer, ServiceInvoiceLineSerializer,
     ExtraDutyPayrollBridgeSerializer, BillingAccountingConfigurationSerializer,
-    BillingPeriodSerializer, BillingSheetSerializer, BillingSheetLineSerializer,
-    BillingAdjustmentSerializer, ClientInvoiceSerializer, ClientInvoiceLineSerializer,
-    ClientReceiptSerializer, ClientReceiptAllocationSerializer, RecoveryActivitySerializer
+    BillingPeriodSerializer, BillingSheetSerializer,
+    ClientInvoiceSerializer,
+    ClientReceiptSerializer, RecoveryActivitySerializer
 )
 
 logger = logging.getLogger(__name__)
@@ -282,14 +283,6 @@ def process_extra_duty_payroll_action(request, extra_duty_id):
 # PHASE S-4B VIEWSETS
 # ============================================================================
 
-from .models import (
-    BillingPeriod, BillingSheet, BillingSheetLine, BillingAdjustment,
-    ClientInvoice, ClientInvoiceLine, ClientInvoiceStatus
-)
-from .serializers import (
-    BillingPeriodSerializer, BillingSheetSerializer, BillingSheetLineSerializer,
-    BillingAdjustmentSerializer, ClientInvoiceSerializer, ClientInvoiceLineSerializer
-)
 from .services.billing_sheet_service import (
     build_billing_sheet_from_contract, add_billing_adjustment,
     submit_for_review, approve_billing_sheet, cancel_billing_sheet
@@ -298,7 +291,6 @@ from .services.invoice_generator_service import (
     generate_client_invoice_from_sheet, issue_client_invoice,
     send_client_invoice_email, render_invoice_context
 )
-from datetime import datetime
 
 
 class BillingPeriodViewSet(TenantModelViewSet):
@@ -395,7 +387,7 @@ class BillingSheetViewSet(TenantModelViewSet):
             return Response({'error': 'adjustment_type, reason, and amount are required.'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            adj = add_billing_adjustment(
+            add_billing_adjustment(
                 billing_sheet=sheet,
                 adjustment_type=adj_type,
                 reason=reason,
@@ -577,14 +569,34 @@ class ClientInvoiceViewSet(TenantModelViewSet):
     ):
         """
         Creates ClientInvoiceLine rows for either ATTENDANCE_RATE or CONTRACT_RATE,
-        allocating exact CRM tax_amt across lines without rounding drift.
+        including guard staffing, location service charges (rate x strength),
+        and food allowance.
         """
         from decimal import Decimal
         sid = item['site_id']
         site_name = item['site_name']
+        heads = int(item.get('contract_heads') or 0)
+        sc_rate = Decimal(str(item.get('service_charges_per_guard') or 0))
+        total_sc = Decimal(str(item.get('total_service_charges') or (sc_rate * Decimal(str(heads))))).quantize(Decimal('0.01'))
+        food_allowance = Decimal(str(item.get('food_allowance') or 0)).quantize(Decimal('0.01'))
+        st_basis = str(item.get('sales_tax_basis') or 'MANUAL').upper()
+
+        tax_amt_dec = Decimal(str(tax_amt or 0)).quantize(Decimal('0.01'))
+        if st_basis == 'SERVICE_CHARGES':
+            sc_tax = tax_amt_dec
+            guard_tax = Decimal('0.00')
+        else:
+            sc_tax = Decimal('0.00')
+            guard_tax = tax_amt_dec
+
+        # 1. Guard Staffing Lines
         if calc_mode == 'ATTENDANCE_RATE':
             shifts = Decimal(str(item.get('fulfilled_shifts') or 0))
             daily_rate = Decimal(str(item.get('guard_daily_bill_rate') or 0))
+            att_sub = Decimal(str(item.get('attendance_monthly_amount') or (shifts * daily_rate))).quantize(Decimal('0.01'))
+            if att_sub <= Decimal('0.00') and subtotal > (total_sc + food_allowance):
+                att_sub = subtotal - total_sc - food_allowance
+            eff_rate = ((guard_tax / att_sub) * Decimal('100.00')).quantize(Decimal('0.01')) if (att_sub > 0 and guard_tax > 0) else Decimal('0.00')
             ClientInvoiceLine.objects.create(
                 company=company,
                 invoice=invoice,
@@ -593,53 +605,93 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                 site_id=sid,
                 quantity=shifts if shifts > 0 else Decimal('1.00'),
                 unit_rate=daily_rate,
-                line_subtotal=subtotal,
-                tax_rate=tax_rate,
-                tax_amount=tax_amt,
-                total_amount=grand_total
+                line_subtotal=att_sub,
+                tax_rate=eff_rate,
+                tax_amount=guard_tax,
+                total_amount=att_sub + guard_tax
             )
-            return
-
-        breakdown = item.get('line_breakdown') or []
-        if breakdown:
-            remaining_tax = Decimal(str(tax_amt))
-            last_idx = len(breakdown) - 1
-            for idx, lb in enumerate(breakdown):
-                l_sub = Decimal(str(lb['monthly_subtotal'])).quantize(Decimal('0.01'))
-                if idx == last_idx:
-                    l_tax = remaining_tax
-                elif subtotal > 0:
-                    l_tax = (Decimal(str(tax_amt)) * (l_sub / subtotal)).quantize(Decimal('0.01'))
-                    remaining_tax -= l_tax
-                else:
-                    l_tax = Decimal('0.00')
-                l_rate = ((l_tax / l_sub) * Decimal('100.00')).quantize(Decimal('0.01')) if l_sub > 0 and l_tax > 0 else Decimal('0.00')
+        else:
+            breakdown = item.get('line_breakdown') or []
+            if breakdown:
+                total_guards_sub = sum(Decimal(str(lb['monthly_subtotal'])).quantize(Decimal('0.01')) for lb in breakdown)
+                remaining_guard_tax = guard_tax
+                last_idx = len(breakdown) - 1
+                for idx, lb in enumerate(breakdown):
+                    l_sub = Decimal(str(lb['monthly_subtotal'])).quantize(Decimal('0.01'))
+                    if idx == last_idx:
+                        l_tax = remaining_guard_tax
+                    elif total_guards_sub > 0:
+                        l_tax = (guard_tax * (l_sub / total_guards_sub)).quantize(Decimal('0.01'))
+                        remaining_guard_tax -= l_tax
+                    else:
+                        l_tax = Decimal('0.00')
+                    l_rate = ((l_tax / l_sub) * Decimal('100.00')).quantize(Decimal('0.01')) if l_sub > 0 and l_tax > 0 else Decimal('0.00')
+                    ClientInvoiceLine.objects.create(
+                        company=company,
+                        invoice=invoice,
+                        line_type='REGULAR_SERVICE',
+                        description=f"{lb['service_type']}",
+                        site_id=sid,
+                        quantity=Decimal(str(lb['quantity'] or 1)),
+                        unit_rate=Decimal(str(lb['client_rate'] or 0)),
+                        line_subtotal=l_sub,
+                        tax_rate=l_rate,
+                        tax_amount=l_tax,
+                        total_amount=l_sub + l_tax
+                    )
+            else:
+                contract_sub = Decimal(str(item.get('contract_monthly_rate') or 0)).quantize(Decimal('0.01'))
+                if contract_sub <= Decimal('0.00'):
+                    contract_sub = subtotal - total_sc - food_allowance
+                eff_rate = ((guard_tax / contract_sub) * Decimal('100.00')).quantize(Decimal('0.01')) if (contract_sub > 0 and guard_tax > 0) else Decimal('0.00')
                 ClientInvoiceLine.objects.create(
                     company=company,
                     invoice=invoice,
                     line_type='REGULAR_SERVICE',
-                    description=f"{lb['service_type']}",
+                    description=f"CRM Retainer Security @ {site_name} ({billing_month})",
                     site_id=sid,
-                    quantity=Decimal(str(lb['quantity'] or 1)),
-                    unit_rate=Decimal(str(lb['client_rate'] or 0)),
-                    line_subtotal=l_sub,
-                    tax_rate=l_rate,
-                    tax_amount=l_tax,
-                    total_amount=l_sub + l_tax
+                    quantity=Decimal('1.00'),
+                    unit_rate=contract_sub,
+                    line_subtotal=contract_sub,
+                    tax_rate=eff_rate,
+                    tax_amount=guard_tax,
+                    total_amount=contract_sub + guard_tax
                 )
-        else:
+
+        # 2. Location Service Charges Line: Rate x Strength = Total
+        if total_sc > 0:
+            sc_qty = Decimal(str(heads if heads > 0 else 1))
+            sc_unit_rate = sc_rate if heads > 0 else total_sc
+            sc_eff_rate = ((sc_tax / total_sc) * Decimal('100.00')).quantize(Decimal('0.01')) if (total_sc > 0 and sc_tax > 0) else Decimal('0.00')
+            desc = f"Service Charges: {heads} Guards @ Rs {sc_rate:,.0f} = Rs {total_sc:,.0f}" if heads > 0 else f"Service Charges @ {site_name}"
             ClientInvoiceLine.objects.create(
                 company=company,
                 invoice=invoice,
-                line_type='REGULAR_SERVICE',
-                description=f"CRM Retainer Security @ {site_name} ({billing_month})",
+                line_type='SERVICE_CHARGES',
+                description=desc,
+                site_id=sid,
+                quantity=sc_qty,
+                unit_rate=sc_unit_rate,
+                line_subtotal=total_sc,
+                tax_rate=sc_eff_rate,
+                tax_amount=sc_tax,
+                total_amount=total_sc + sc_tax
+            )
+
+        # 3. Location Food Allowance Line
+        if food_allowance > 0:
+            ClientInvoiceLine.objects.create(
+                company=company,
+                invoice=invoice,
+                line_type='FOOD_ALLOWANCE',
+                description=f"Food Allowance ({site_name})",
                 site_id=sid,
                 quantity=Decimal('1.00'),
-                unit_rate=subtotal,
-                line_subtotal=subtotal,
-                tax_rate=tax_rate,
-                tax_amount=tax_amt,
-                total_amount=grand_total
+                unit_rate=food_allowance,
+                line_subtotal=food_allowance,
+                tax_rate=Decimal('0.00'),
+                tax_amount=Decimal('0.00'),
+                total_amount=food_allowance
             )
 
     @staticmethod
@@ -818,7 +870,7 @@ class ClientInvoiceViewSet(TenantModelViewSet):
         from crm.models import CRMEntity
         from security_crm.models import SecurityProposal, ProposalServiceLine
         from operations.models import (
-            OperationalSite, ServiceContract, ContractRate, SecurityPost,
+            OperationalSite, ServiceContract, SecurityPost,
             DailyDutyPay, DutyType, TemporaryServiceRequest
         )
         from hrm.models import AttendanceStatus
@@ -1091,6 +1143,12 @@ class ClientInvoiceViewSet(TenantModelViewSet):
             st_override = getattr(prop_ver, 'sales_tax_override', None) if prop_ver else None
             sc_per_guard = Decimal(str(getattr(prop_ver, 'service_charges_per_guard', 0) or 0)) if prop_ver else Decimal('0.00')
 
+            from security_crm.models import ClientLocation
+            cloc = next((l.location for l in site_lines if l.location), None)
+            if not cloc:
+                cloc = ClientLocation.objects.filter(company=company, customer_id=cid, name__iexact=site.name, is_deleted=False).first()
+            food_allowance = Decimal(str(getattr(cloc, 'food_allowance', 0) or 0))
+
             crm_tax_amt, eff_tax_rate, total_sc = ClientInvoiceViewSet._compute_crm_site_tax(
                 sales_tax_basis=st_basis,
                 nominal_tax_rate=nominal_tax_rate,
@@ -1111,6 +1169,9 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                 calc_mode='ATTENDANCE_RATE',
                 subtotal_for_mode=attendance_amount,
             )
+
+            crm_total_inv = (contract_monthly_rate + total_sc + food_allowance + crm_tax_amt).quantize(Decimal('0.01'))
+            att_total_inv = (attendance_amount + total_sc + food_allowance + att_tax_amt).quantize(Decimal('0.01'))
 
             payment_terms = (getattr(prop_ver, 'payment_terms', None) if prop_ver else None) or 'NET_30'
             existing_inv = inv_by_site.get(sid)
@@ -1133,10 +1194,11 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                 'sales_tax_override': float(st_override) if st_override is not None else None,
                 'service_charges_per_guard': float(sc_per_guard),
                 'total_service_charges': float(total_sc),
+                'food_allowance': float(food_allowance),
                 'sales_tax_amount': float(crm_tax_amt),
-                'crm_total_invoice_amount': float((contract_monthly_rate + crm_tax_amt).quantize(Decimal('0.01'))),
+                'crm_total_invoice_amount': float(crm_total_inv),
                 'attendance_tax_amount': float(att_tax_amt),
-                'attendance_total_invoice_amount': float((attendance_amount + att_tax_amt).quantize(Decimal('0.01'))),
+                'attendance_total_invoice_amount': float(att_total_inv),
                 'payment_terms': payment_terms,
                 'line_breakdown': line_breakdown,
                 'existing_invoice_id': str(existing_inv.id) if existing_inv else None,
@@ -1290,14 +1352,19 @@ class ClientInvoiceViewSet(TenantModelViewSet):
               str(s.id): s
               for s in OperationalSite.objects.filter(company=company, is_deleted=False)
           }
+          existing_invoices = list(ClientInvoice.objects.filter(
+              company=company, billing_month__in=months_to_sync, is_deleted=False
+          ))
           existing_inv_lookup = {
               str(inv.id): inv
-              for inv in ClientInvoice.objects.filter(
-                  company=company, billing_month__in=months_to_sync, is_deleted=False
-              )
+              for inv in existing_invoices
           }
+          inv_by_tsr = {}
+          for inv in existing_invoices:
+              m = re.search(r'\[TSR:([^\]]+)\]', inv.notes or '')
+              if m:
+                  inv_by_tsr[m.group(1)] = inv
 
-          import re as _re
           with transaction.atomic():
             for bm in months_to_sync:
                 preview = self._build_crm_billing_preview(company, bm)
@@ -1311,13 +1378,16 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                     existing_id = item.get('existing_invoice_id')
                     crm_val = Decimal(str(item.get('contract_monthly_rate') or 0))
                     att_val = Decimal(str(item.get('attendance_monthly_amount') or 0))
+                    total_sc = Decimal(str(item.get('total_service_charges') or 0))
+                    food_all = Decimal(str(item.get('food_allowance') or 0))
 
                     if existing_id:
                         existing_inv = existing_inv_lookup.get(str(existing_id))
                         if existing_inv and existing_inv.status == ClientInvoiceStatus.DRAFT:
-                            inv_mode_match = _re.search(r'\[MODE:(CONTRACT_RATE|ATTENDANCE_RATE)\]', existing_inv.notes or '', _re.IGNORECASE)
+                            inv_mode_match = re.search(r'\[MODE:(CONTRACT_RATE|ATTENDANCE_RATE)\]', existing_inv.notes or '', re.IGNORECASE)
                             inv_mode = inv_mode_match.group(1).upper() if inv_mode_match else 'CONTRACT_RATE'
-                            exp_sub = att_val.quantize(Decimal('0.01')) if (inv_mode == 'ATTENDANCE_RATE' and att_val > 0) else crm_val.quantize(Decimal('0.01'))
+                            base_sub = att_val.quantize(Decimal('0.01')) if (inv_mode == 'ATTENDANCE_RATE' and att_val > 0) else crm_val.quantize(Decimal('0.01'))
+                            exp_sub = (base_sub + total_sc + food_all).quantize(Decimal('0.01'))
                             exp_tax = Decimal(str(
                                 item.get('attendance_tax_amount' if inv_mode == 'ATTENDANCE_RATE' else 'sales_tax_amount') or 0
                             )).quantize(Decimal('0.01'))
@@ -1355,16 +1425,17 @@ class ClientInvoiceViewSet(TenantModelViewSet):
 
                     use_mode = calc_mode
                     if use_mode == 'ATTENDANCE_RATE' and att_val > 0:
-                        subtotal = att_val.quantize(Decimal('0.01'))
+                        base_val = att_val.quantize(Decimal('0.01'))
                     elif use_mode == 'CONTRACT_RATE' and crm_val > 0:
-                        subtotal = crm_val.quantize(Decimal('0.01'))
+                        base_val = crm_val.quantize(Decimal('0.01'))
                     elif crm_val > 0:
                         use_mode = 'CONTRACT_RATE'
-                        subtotal = crm_val.quantize(Decimal('0.01'))
+                        base_val = crm_val.quantize(Decimal('0.01'))
                     else:
                         use_mode = 'ATTENDANCE_RATE'
-                        subtotal = att_val.quantize(Decimal('0.01'))
+                        base_val = att_val.quantize(Decimal('0.01'))
 
+                    subtotal = (base_val + total_sc + food_all).quantize(Decimal('0.01'))
                     if subtotal <= 0:
                         continue
 
@@ -1416,12 +1487,14 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                     )
                     created_invoices.append(inv)
 
+                from operations.models import TemporaryServiceRequest
+
                 # 2. Temporary Services
                 for t in preview['temporary_services']:
                     ts_tid = t.get('temporary_service_id')
                     existing_inv = inv_by_tsr.get(ts_tid) if ts_tid else None
                     if not existing_inv and t.get('existing_invoice_id'):
-                        existing_inv = next((inv for inv in existing_invs if str(inv.id) == str(t['existing_invoice_id'])), None)
+                        existing_inv = existing_inv_lookup.get(str(t['existing_invoice_id']))
 
                     ts_obj = TemporaryServiceRequest.objects.filter(id=ts_tid).first() if ts_tid else None
 
@@ -1581,21 +1654,26 @@ class ClientInvoiceViewSet(TenantModelViewSet):
         if not matched:
             return Response({'error': 'Site commercial details could not be found in CRM/Operations.'}, status=status.HTTP_404_NOT_FOUND)
 
+        total_sc = Decimal(str(matched.get('total_service_charges') or 0))
+        food_all = Decimal(str(matched.get('food_allowance') or 0))
+
         if calc_mode == 'ATTENDANCE_RATE':
             shifts = Decimal(str(request.data.get('fulfilled_shifts', matched['fulfilled_shifts'] or 0)))
             daily_rate = Decimal(str(request.data.get('guard_daily_bill_rate', matched['guard_daily_bill_rate'] or 0)))
             if 'fulfilled_shifts' not in request.data and 'guard_daily_bill_rate' not in request.data and matched.get('attendance_monthly_amount'):
-                subtotal = Decimal(str(matched['attendance_monthly_amount'])).quantize(Decimal('0.01'))
+                base_sub = Decimal(str(matched['attendance_monthly_amount'])).quantize(Decimal('0.01'))
             else:
-                subtotal = (shifts * daily_rate).quantize(Decimal('0.01'))
+                base_sub = (shifts * daily_rate).quantize(Decimal('0.01'))
             matched_for_write = {**matched, 'fulfilled_shifts': int(shifts), 'guard_daily_bill_rate': float(daily_rate)}
         else:
-            subtotal = Decimal(str(matched['contract_monthly_rate'] or 0)).quantize(Decimal('0.01'))
+            base_sub = Decimal(str(matched['contract_monthly_rate'] or 0)).quantize(Decimal('0.01'))
             matched_for_write = matched
+
+        subtotal = (base_sub + total_sc + food_all).quantize(Decimal('0.01'))
 
         if 'tax_rate' in request.data:
             tax_rate = Decimal(str(request.data.get('tax_rate') or 0))
-            tax_amt = (subtotal * (tax_rate / Decimal('100.00'))).quantize(Decimal('0.01'))
+            tax_amt = (base_sub * (tax_rate / Decimal('100.00'))).quantize(Decimal('0.01'))
         else:
             tax_amt, tax_rate, _ = ClientInvoiceViewSet._compute_crm_site_tax(
                 sales_tax_basis=matched.get('sales_tax_basis', 'MANUAL'),
@@ -1605,7 +1683,7 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                 contract_heads=matched.get('contract_heads', 0),
                 contract_subtotal=matched.get('contract_monthly_rate', 0),
                 calc_mode=calc_mode,
-                subtotal_for_mode=subtotal,
+                subtotal_for_mode=base_sub,
             )
         grand_total = (subtotal + tax_amt).quantize(Decimal('0.01'))
 
@@ -1764,7 +1842,7 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                 tag = f"[MODE:ATTENDANCE_RATE] [SITE:{s_id}]" if s_id else "[MODE:ATTENDANCE_RATE]"
                 line_tax = Decimal(str(s.get('sales_tax_amount') or 0)).quantize(Decimal('0.01')) if s.get('sales_tax_amount') is not None else (line_sub * (tax_rate / Decimal('100.0'))).quantize(Decimal('0.01'))
                 eff_line_rate = ((line_tax / line_sub) * Decimal('100.00')).quantize(Decimal('0.01')) if (line_sub > 0 and line_tax > 0) else Decimal('0.00')
-                return [{
+                att_lines = [{
                     'line_type': line_type,
                     'description': desc,
                     'site': s_obj,
@@ -1779,7 +1857,84 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                     'contract_id': s.get('contract_id'),
                     'has_explicit_tax': s.get('sales_tax_amount') is not None,
                 }]
+
+                heads = int(s.get('contract_heads') or s.get('quantity') or 0)
+                sc_rate = Decimal(str(s.get('service_charges_per_guard') or 0))
+                total_sc = Decimal(str(s.get('total_service_charges') or (sc_rate * heads))).quantize(Decimal('0.01'))
+                food_allowance = Decimal(str(s.get('food_allowance') or 0)).quantize(Decimal('0.01'))
+                if total_sc > 0:
+                    att_lines.append({
+                        'line_type': 'SERVICE_CHARGES',
+                        'description': f"Service Charges: {heads} Guards @ Rs {sc_rate:,.0f} = Rs {total_sc:,.0f}" if heads > 0 else f"Service Charges @ {site_label}",
+                        'site': s_obj,
+                        'quantity': Decimal(str(heads if heads > 0 else 1)),
+                        'unit_rate': sc_rate if heads > 0 else total_sc,
+                        'line_subtotal': total_sc,
+                        'tax_rate': Decimal('0.00'),
+                        'tax_amount': Decimal('0.00'),
+                        'total_amount': total_sc,
+                        'tag': tag,
+                        'site_label': site_label,
+                        'contract_id': s.get('contract_id'),
+                        'has_explicit_tax': False,
+                    })
+                if food_allowance > 0:
+                    att_lines.append({
+                        'line_type': 'FOOD_ALLOWANCE',
+                        'description': f"Food Allowance ({site_label})",
+                        'site': s_obj,
+                        'quantity': Decimal('1.00'),
+                        'unit_rate': food_allowance,
+                        'line_subtotal': food_allowance,
+                        'tax_rate': Decimal('0.00'),
+                        'tax_amount': Decimal('0.00'),
+                        'total_amount': food_allowance,
+                        'tag': tag,
+                        'site_label': site_label,
+                        'contract_id': s.get('contract_id'),
+                        'has_explicit_tax': False,
+                    })
+                return att_lines
             else:
+                def _append_sc_and_food_lines(lines_list):
+                    heads = int(s.get('contract_heads') or s.get('quantity') or sum(int(l.get('quantity') or 0) for l in lines_list if l.get('line_type') == 'REGULAR_SERVICE') or 0)
+                    sc_rate = Decimal(str(s.get('service_charges_per_guard') or 0))
+                    total_sc = Decimal(str(s.get('total_service_charges') or (sc_rate * Decimal(str(heads))))).quantize(Decimal('0.01'))
+                    food_allowance = Decimal(str(s.get('food_allowance') or 0)).quantize(Decimal('0.01'))
+                    if total_sc > 0:
+                        lines_list.append({
+                            'line_type': 'SERVICE_CHARGES',
+                            'description': f"Service Charges: {heads} Guards @ Rs {sc_rate:,.0f} = Rs {total_sc:,.0f}" if heads > 0 else f"Service Charges @ {site_label}",
+                            'site': s_obj,
+                            'quantity': Decimal(str(heads if heads > 0 else 1)),
+                            'unit_rate': sc_rate if heads > 0 else total_sc,
+                            'line_subtotal': total_sc,
+                            'tax_rate': Decimal('0.00'),
+                            'tax_amount': Decimal('0.00'),
+                            'total_amount': total_sc,
+                            'tag': f"[MODE:CONTRACT_RATE] [SITE:{s_id}]" if s_id else "[MODE:CONTRACT_RATE]",
+                            'site_label': site_label,
+                            'contract_id': s.get('contract_id'),
+                            'has_explicit_tax': False,
+                        })
+                    if food_allowance > 0:
+                        lines_list.append({
+                            'line_type': 'FOOD_ALLOWANCE',
+                            'description': f"Food Allowance ({site_label})",
+                            'site': s_obj,
+                            'quantity': Decimal('1.00'),
+                            'unit_rate': food_allowance,
+                            'line_subtotal': food_allowance,
+                            'tax_rate': Decimal('0.00'),
+                            'tax_amount': Decimal('0.00'),
+                            'total_amount': food_allowance,
+                            'tag': f"[MODE:CONTRACT_RATE] [SITE:{s_id}]" if s_id else "[MODE:CONTRACT_RATE]",
+                            'site_label': site_label,
+                            'contract_id': s.get('contract_id'),
+                            'has_explicit_tax': False,
+                        })
+                    return lines_list
+
                 # 1. First priority: Check if direct line_breakdown was passed from frontend/preview
                 raw_breakdown = s.get('line_breakdown') or []
                 if raw_breakdown and len(raw_breakdown) > 0:
@@ -1821,7 +1976,7 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                             'has_explicit_tax': s.get('sales_tax_amount') is not None,
                         })
                     if res:
-                        return res
+                        return _append_sc_and_food_lines(res)
 
                 # 2. CONTRACT_RATE: check if proposal has detailed ProposalServiceLines with normalized matching
                 try:
@@ -1898,7 +2053,7 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                                 'has_explicit_tax': s.get('sales_tax_amount') is not None,
                             })
                         if res:
-                            return res
+                            return _append_sc_and_food_lines(res)
                 except Exception:
                     pass
 
@@ -1919,7 +2074,7 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                 else:
                     eff_line_rate = tax_rate
                     line_tax = (line_sub * (tax_rate / Decimal('100.0'))).quantize(Decimal('0.01'))
-                return [{
+                fallback_res = [{
                     'line_type': line_type,
                     'description': desc,
                     'site': s_obj,
@@ -1934,6 +2089,7 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                     'contract_id': s.get('contract_id'),
                     'has_explicit_tax': s.get('sales_tax_amount') is not None,
                 }]
+                return _append_sc_and_food_lines(fallback_res)
 
         created_invoices = []
 
@@ -2292,7 +2448,6 @@ class ClientInvoiceViewSet(TenantModelViewSet):
 
     @action(detail=False, methods=['get'], url_path='ar-summary')
     def ar_summary(self, request):
-        from erp_core.middleware import get_current_company
         from companies.models import Company
         company_id = self._get_company_id(request)
         company = Company.objects.get(id=company_id)

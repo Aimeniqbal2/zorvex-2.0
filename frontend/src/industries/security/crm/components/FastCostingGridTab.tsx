@@ -197,6 +197,8 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
 
         const overheadPerGuard = r.overhead_per_guard !== undefined && r.overhead_per_guard !== null && r.overhead_per_guard !== '' ? Number(r.overhead_per_guard) : 6000;
         const serviceCharges = (r.service_charges_per_guard !== undefined && r.service_charges_per_guard !== null && r.service_charges_per_guard !== '') ? Number(r.service_charges_per_guard) : 3000; // Col AG (Flat monthly)
+        const totalServiceCharges = totalStrength * serviceCharges;
+        const foodAllowance = (r.food_allowance !== undefined && r.food_allowance !== null && r.food_allowance !== '') ? Number(r.food_allowance) : 0;
         const taxWhtRate = (r.tax_wht_rate !== undefined && r.tax_wht_rate !== null && r.tax_wht_rate !== '') ? Number(r.tax_wht_rate) : 7;
         const salesTaxRate = (r.sales_tax_rate !== undefined && r.sales_tax_rate !== null && r.sales_tax_rate !== '') ? Number(r.sales_tax_rate) : 8;
 
@@ -230,13 +232,14 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
         if (stBasis === 'MANUAL') {
             salesTax = Number(r.sales_tax_override) || 0;
         } else if (stBasis === 'SERVICE_CHARGES') {
-            salesTax = (totalStrength * serviceCharges) * (salesTaxRate / 100);
+            salesTax = totalServiceCharges * (salesTaxRate / 100);
         } else {
             // TOTAL_SALE: standard service sales tax computed on billing base
             salesTax = monthlySale * (salesTaxRate / 100);
         }
 
-        const invoiceAmount = monthlySale + salesTax; // Col AI: Gross Invoiced Amount
+        // Col AI: Gross Invoiced Amount includes Monthly Sale + (Service Charges * Strength) + Food Allowance + Sales Tax
+        const invoiceAmount = monthlySale + totalServiceCharges + foodAllowance + salesTax;
 
         // Dynamic Withholding Tax Engine: Formula selection or manual PKR override
         const whtBasis = r.withholding_tax_basis || (r.withholding_tax_override !== undefined && r.withholding_tax_override !== null && r.withholding_tax_override !== '' ? 'MANUAL' : 'INVOICE_AMOUNT');
@@ -244,15 +247,16 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
         if (whtBasis === 'MANUAL') {
             wht = Number(r.withholding_tax_override) || 0;
         } else if (whtBasis === 'SERVICE_CHARGES') {
-            wht = (totalStrength * serviceCharges) * (taxWhtRate / 100);
+            wht = totalServiceCharges * (taxWhtRate / 100);
         } else {
             // INVOICE_AMOUNT: standard income tax withholding on gross invoice amount
             wht = invoiceAmount * (taxWhtRate / 100);
         }
 
-        const difference = monthlySale - monthlySalary - wht - sessi - eobi - insurance; // Col AJ
+        const grossRevenue = monthlySale + totalServiceCharges + foodAllowance;
+        const difference = grossRevenue - monthlySalary - wht - sessi - eobi - insurance; // Col AJ
         const diffPerHead = totalStrength > 0 ? (difference / totalStrength) : 0; // Col AK
-        const profitLoss = monthlySale - monthlySalary - expense - wht - sessi - eobi - insurance; // Col AD
+        const profitLoss = grossRevenue - monthlySalary - expense - wht - sessi - eobi - insurance; // Col AD
 
         return {
             totalStrength,
@@ -260,6 +264,8 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             monthlySalary,
             expense,
             serviceCharges,
+            totalServiceCharges,
+            foodAllowance,
             wht,
             salesTax,
             invoiceAmount,
@@ -536,6 +542,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
         let totalSalary = 0;
         let totalExpense = 0;
         let totalServiceCharges = 0;
+        let totalFoodAllowance = 0;
         let totalSalesTax = 0;
         let totalInvoiceAmount = 0;
         let totalWht = 0;
@@ -553,7 +560,8 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             totalSale += calc.monthlySale;
             totalSalary += calc.monthlySalary;
             totalExpense += calc.expense;
-            totalServiceCharges += calc.serviceCharges;
+            totalServiceCharges += calc.totalServiceCharges;
+            totalFoodAllowance += calc.foodAllowance;
             totalSalesTax += calc.salesTax;
             totalInvoiceAmount += calc.invoiceAmount;
             totalWht += calc.wht;
@@ -578,6 +586,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             totalSalary,
             totalExpense,
             totalServiceCharges,
+            totalFoodAllowance,
             totalSalesTax,
             totalInvoice: totalInvoiceAmount,
             totalWht,
@@ -642,6 +651,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
         let expTotalSalary = 0;
         let expTotalExpense = 0;
         let expTotalServiceCharges = 0;
+        let expTotalFoodAllowance = 0;
         let expTotalSalesTax = 0;
         let expTotalInvoiceAmount = 0;
         let expTotalWht = 0;
@@ -657,6 +667,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             expTotalSalary += calc.monthlySalary;
             expTotalExpense += calc.expense;
             expTotalServiceCharges += (calc.totalStrength * calc.serviceCharges);
+            expTotalFoodAllowance += calc.foodAllowance;
             expTotalSalesTax += calc.salesTax;
             expTotalInvoiceAmount += calc.invoiceAmount;
             expTotalWht += calc.wht;
@@ -721,7 +732,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             Math.round(expTotalExpense),
             '',
             Math.round(expTotalServiceCharges),
-            '',
+            Math.round(expTotalFoodAllowance),
             Math.round(expTotalSessi),
             Math.round(expTotalEobi),
             '',

@@ -254,7 +254,7 @@ def _default_cheque_template(defaults: Dict[str, Any]) -> Dict[str, Any]:
         'strn': defaults['strn'],
         'date_label': 'S. Tax Invoice Date',
         'invoice_no_label': 'S. Tax Invoice #',
-        'show_contract_id': True,
+        'show_contract_id': False,
         'contract_label': 'Contract ID No',
         'customer_label': 'Customer Name',
         'show_customer_ntn': True,

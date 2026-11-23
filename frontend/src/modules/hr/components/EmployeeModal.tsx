@@ -346,11 +346,15 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             setAssignPostId('');
             setAssignSalary('');
             setAssignNotes('');
-            // Refetch deployments
-            const depRes = await apiClient.get(`/api/hrm/employees/${employee.id}/deployments/`);
-            setCurrentDeployment(depRes.data?.current || null);
-            setActiveDeployments(depRes.data?.active_deployments || (depRes.data?.current ? [depRes.data.current] : []));
-            setDeploymentHistory(depRes.data?.history || []);
+            // Refetch deployments safely without aborting onSave if assignment succeeded
+            try {
+                const depRes = await apiClient.get(`/api/hrm/employees/${employee.id}/deployments/`);
+                setCurrentDeployment(depRes.data?.current || null);
+                setActiveDeployments(depRes.data?.active_deployments || (depRes.data?.current ? [depRes.data.current] : []));
+                setDeploymentHistory(depRes.data?.history || []);
+            } catch (refetchErr) {
+                console.warn('Deployments refetch notice:', refetchErr);
+            }
             onSave();
         } catch (err: any) {
             console.error('Failed to assign deployment:', err);
@@ -372,10 +376,14 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                 relief_reason: 'Relieved by HR'
             });
             useToastStore.getState().success(`Guard relieved from ${siteName} successfully.`);
-            const depRes = await apiClient.get(`/api/hrm/employees/${employee.id}/deployments/`);
-            setCurrentDeployment(depRes.data?.current || null);
-            setActiveDeployments(depRes.data?.active_deployments || (depRes.data?.current ? [depRes.data.current] : []));
-            setDeploymentHistory(depRes.data?.history || []);
+            try {
+                const depRes = await apiClient.get(`/api/hrm/employees/${employee.id}/deployments/`);
+                setCurrentDeployment(depRes.data?.current || null);
+                setActiveDeployments(depRes.data?.active_deployments || (depRes.data?.current ? [depRes.data.current] : []));
+                setDeploymentHistory(depRes.data?.history || []);
+            } catch (refetchErr) {
+                console.warn('Deployments refetch notice:', refetchErr);
+            }
             onSave();
         } catch (err: any) {
             console.error('Failed to relieve deployment:', err);

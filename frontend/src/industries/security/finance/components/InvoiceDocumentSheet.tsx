@@ -114,16 +114,25 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
     : client.name;
 
   const contractCode = context.contract?.contract_number || inv.contract_code || '-';
-  const showScBreakdown = mode === 'CHEQUE' && tpl.show_service_charges_row && sc.has_breakdown;
-  const totalQty = sc.quantity > 0 ? sc.quantity : lines.reduce((acc, l) => acc + Number(l.quantity || 0), 0) || 1;
+  const hasScLine = lines.some(
+    (l) => l.line_type === 'SERVICE_CHARGES' || (l.description || '').toLowerCase().includes('service charges')
+  );
+  const hasFoodLine = lines.some(
+    (l) => l.line_type === 'FOOD_ALLOWANCE' || (l.description || '').toLowerCase().includes('food allowance')
+  );
+  const foodAllowanceVal = Number(context.food_allowance || 0);
+  const showExtraSc = !hasScLine && sc.has_breakdown && sc.amount > 0;
+  const showExtraFood = !hasFoodLine && foodAllowanceVal > 0;
+
+  const totalQty = sc.quantity > 0 ? sc.quantity : lines.reduce((acc, l) => acc + (l.line_type === 'SERVICE_CHARGES' || l.line_type === 'FOOD_ALLOWANCE' ? 0 : Number(l.quantity || 0)), 0) || 1;
   let displayTaxRate =
-    showScBreakdown && sc.sales_tax_rate > 0
+    sc.sales_tax_rate > 0
       ? sc.sales_tax_rate
       : (taxRate > 0 ? taxRate : 0);
 
   // If displayTaxRate was computed against the total invoice subtotal (yielding a diluted fraction like 0.88%),
   // accurately resolve the true nominal tax rate applied to the Service Charges (e.g. 7,168 / 89,600 * 100 = 8%)
-  if (showScBreakdown && sc.amount > 0 && taxAmount > 0) {
+  if (sc.amount > 0 && taxAmount > 0) {
     const computedScTaxRate = Math.round((taxAmount / sc.amount) * 10000) / 100;
     if (displayTaxRate < 1 || Math.abs(displayTaxRate - computedScTaxRate) > 0.05) {
       displayTaxRate = computedScTaxRate;
@@ -317,13 +326,6 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
               <td style={{ padding: '2px 8px' }}>:</td>
               <td style={{ padding: '2px 0', fontWeight: 700 }}>{inv.invoice_number || context.invoice_number}</td>
             </tr>
-            {tpl.show_contract_id && (
-              <tr>
-                <td style={{ padding: '2px 10px 2px 0' }}>{tpl.contract_label || 'Contract ID No'}</td>
-                <td style={{ padding: '2px 8px' }}>:</td>
-                <td style={{ padding: '2px 0', fontWeight: 700 }}>{contractCode}</td>
-              </tr>
-            )}
             <tr>
               <td style={{ padding: '2px 10px 2px 0' }}>{tpl.customer_label || 'Customer Name'}</td>
               <td style={{ padding: '2px 8px' }}>:</td>
@@ -412,23 +414,9 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
               <td style={{ border: '1px solid #0f172a', padding: '8px 10px', textAlign: 'right' }}>{fmtMoney(subtotal)}</td>
               <td style={{ border: '1px solid #0f172a', padding: '8px 10px', textAlign: 'right' }}>{fmtMoney(subtotal)}</td>
             </tr>
-          ) : showScBreakdown ? (
+          ) : (
             <>
               {lines.map((ln, idx) => {
-                const qty = Number(ln.quantity || 1);
-                const unitR = Number(ln.unit_rate || 0);
-                let lineBaseRate: number;
-                let lineBaseAmt: number;
-                if (sc.per_guard > 0 && unitR >= sc.per_guard) {
-                  lineBaseRate = unitR - sc.per_guard;
-                  lineBaseAmt = qty * lineBaseRate;
-                } else if (totalQty > 0) {
-                  lineBaseAmt = sc.guards_subtotal * (qty / totalQty);
-                  lineBaseRate = qty > 0 ? lineBaseAmt / qty : 0;
-                } else {
-                  lineBaseRate = unitR;
-                  lineBaseAmt = Number(ln.line_subtotal || 0);
-                }
                 const rawDesc = ln.description || '';
                 let cleanDesc = rawDesc
                   .replace(/\s*\(CRM Rate[^)]*\)/gi, '')
@@ -441,60 +429,46 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
                 }
                 return (
                   <tr key={ln.id || idx}>
-                    <td style={{ border: '1px solid #0f172a', padding: '6px 8px', textAlign: 'center' }}>{idx + 1}</td>
-                    <td style={{ border: '1px solid #0f172a', padding: '6px 10px' }}>{cleanDesc}</td>
-                    <td style={{ border: '1px solid #0f172a', padding: '6px 8px', textAlign: 'center' }}>{qty}</td>
-                    <td style={{ border: '1px solid #0f172a', padding: '6px 10px', textAlign: 'right' }}>{fmtMoney(lineBaseRate)}</td>
-                    <td style={{ border: '1px solid #0f172a', padding: '6px 10px', textAlign: 'right' }}>{fmtMoney(lineBaseAmt)}</td>
+                    <td style={{ border: '1px solid #0f172a', padding: '7px 8px', textAlign: 'center' }}>{idx + 1}</td>
+                    <td style={{ border: '1px solid #0f172a', padding: '7px 10px' }}>{cleanDesc}</td>
+                    <td style={{ border: '1px solid #0f172a', padding: '7px 8px', textAlign: 'center' }}>{ln.quantity}</td>
+                    <td style={{ border: '1px solid #0f172a', padding: '7px 10px', textAlign: 'right' }}>{fmtMoney(ln.unit_rate)}</td>
+                    <td style={{ border: '1px solid #0f172a', padding: '7px 10px', textAlign: 'right' }}>{fmtMoney(ln.line_subtotal)}</td>
                   </tr>
                 );
               })}
-              <tr>
-                <td style={{ border: '1px solid #0f172a', padding: '5px 8px' }}></td>
-                <td style={{ border: '1px solid #0f172a', padding: '5px 10px', textAlign: 'center', fontWeight: 700 }}>Total</td>
-                <td style={{ border: '1px solid #0f172a', padding: '5px 8px' }}></td>
-                <td style={{ border: '1px solid #0f172a', padding: '5px 10px' }}></td>
-                <td style={{ border: '1px solid #0f172a', padding: '5px 10px', textAlign: 'right', fontWeight: 700 }}>
-                  {fmtMoney(sc.guards_subtotal)}
-                </td>
-              </tr>
-              <tr>
-                <td style={{ border: '1px solid #0f172a', padding: '6px 8px', textAlign: 'center' }}>{lines.length + 1}</td>
-                <td style={{ border: '1px solid #0f172a', padding: '6px 10px' }}>{tpl.service_charges_label || 'Service Charges'}</td>
-                <td style={{ border: '1px solid #0f172a', padding: '6px 8px', textAlign: 'center' }}>{totalQty}</td>
-                <td style={{ border: '1px solid #0f172a', padding: '6px 10px', textAlign: 'right' }}>{fmtMoney(sc.per_guard)}</td>
-                <td style={{ border: '1px solid #0f172a', padding: '6px 10px', textAlign: 'right' }}>{fmtMoney(sc.amount)}</td>
-              </tr>
-            </>
-          ) : (
-            lines.map((ln, idx) => {
-              const rawDesc = ln.description || '';
-              let cleanDesc = rawDesc
-                .replace(/\s*\(CRM Rate[^)]*\)/gi, '')
-                .replace(/--\s*temporary service/gi, '')
-                .trim();
-              const tempMatch = cleanDesc.match(/^Temporary Security:\s*(.*?)\s*@\s*(.*?)(?:\s*\(\d{4}-\d{2}-\d{2}\))?$/i);
-              if (tempMatch) {
-                const venueClean = tempMatch[2].replace(/--\s*temporary service/gi, '').trim();
-                cleanDesc = `Security Personnel (Temporary Service) @ ${venueClean}`;
-              }
-              return (
-                <tr key={ln.id || idx}>
-                  <td style={{ border: '1px solid #0f172a', padding: '7px 8px', textAlign: 'center' }}>{idx + 1}</td>
-                  <td style={{ border: '1px solid #0f172a', padding: '7px 10px' }}>{cleanDesc}</td>
-                  <td style={{ border: '1px solid #0f172a', padding: '7px 8px', textAlign: 'center' }}>{ln.quantity}</td>
-                  <td style={{ border: '1px solid #0f172a', padding: '7px 10px', textAlign: 'right' }}>{fmtMoney(ln.unit_rate)}</td>
-                  <td style={{ border: '1px solid #0f172a', padding: '7px 10px', textAlign: 'right' }}>{fmtMoney(ln.line_subtotal)}</td>
+              {showExtraSc && (
+                <tr>
+                  <td style={{ border: '1px solid #0f172a', padding: '6px 8px', textAlign: 'center' }}>{lines.length + 1}</td>
+                  <td style={{ border: '1px solid #0f172a', padding: '6px 10px' }}>
+                    {tpl.service_charges_label || 'Service Charges'}: {totalQty} Guards @ Rs {sc.per_guard.toLocaleString()}
+                  </td>
+                  <td style={{ border: '1px solid #0f172a', padding: '6px 8px', textAlign: 'center' }}>{totalQty}</td>
+                  <td style={{ border: '1px solid #0f172a', padding: '6px 10px', textAlign: 'right' }}>{fmtMoney(sc.per_guard)}</td>
+                  <td style={{ border: '1px solid #0f172a', padding: '6px 10px', textAlign: 'right' }}>{fmtMoney(sc.amount)}</td>
                 </tr>
-              );
-            })
+              )}
+              {showExtraFood && (
+                <tr>
+                  <td style={{ border: '1px solid #0f172a', padding: '6px 8px', textAlign: 'center' }}>
+                    {lines.length + (showExtraSc ? 2 : 1)}
+                  </td>
+                  <td style={{ border: '1px solid #0f172a', padding: '6px 10px' }}>
+                    Food Allowance
+                  </td>
+                  <td style={{ border: '1px solid #0f172a', padding: '6px 8px', textAlign: 'center' }}>1</td>
+                  <td style={{ border: '1px solid #0f172a', padding: '6px 10px', textAlign: 'right' }}>{fmtMoney(foodAllowanceVal)}</td>
+                  <td style={{ border: '1px solid #0f172a', padding: '6px 10px', textAlign: 'right' }}>{fmtMoney(foodAllowanceVal)}</td>
+                </tr>
+              )}
+            </>
           )}
 
           {/* Sales Tax Row (Shown on Cheque / Sales Tax Invoice or when taxAmount > 0) */}
           {(taxAmount > 0 || (mode === 'CHEQUE' && displayTaxRate > 0)) && (
             <tr>
               <td style={{ border: '1px solid #0f172a', padding: '6px 8px', textAlign: 'center' }}>
-                {showScBreakdown ? lines.length + 2 : Math.max(lines.length, 1) + 1}
+                {Math.max(lines.length, 1) + (showExtraSc ? 1 : 0) + (showExtraFood ? 1 : 0) + 1}
               </td>
               <td style={{ border: '1px solid #0f172a', padding: '6px 10px' }}>
                 {tpl.sales_tax_label || 'Add: Sales Tax on Service'} {displayTaxRate > 0 ? `${displayTaxRate % 1 === 0 ? displayTaxRate.toFixed(0) : displayTaxRate.toFixed(2)}%` : ''}

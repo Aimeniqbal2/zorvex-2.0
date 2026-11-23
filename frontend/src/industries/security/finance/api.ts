@@ -577,6 +577,7 @@ export interface InvoicePreviewContext {
   template_mode: 'CASH' | 'CHEQUE';
   calculation_mode?: 'CONTRACT_RATE' | 'ATTENDANCE_RATE';
   amount_in_words: string;
+  food_allowance?: number;
   service_charges: {
     has_breakdown: boolean;
     per_guard: number;
