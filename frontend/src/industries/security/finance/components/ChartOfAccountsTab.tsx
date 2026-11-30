@@ -177,11 +177,11 @@ export const ChartOfAccountsTab: React.FC = () => {
             padding: '8px 12px',
             borderRadius: '6px',
             backgroundColor: node.is_header
-              ? 'rgba(255, 255, 255, 0.04)'
+              ? 'var(--color-border)'
               : 'rgba(255, 255, 255, 0.015)',
             borderLeft: `${3 + depth * 2}px solid ${typeColor}`,
             marginLeft: `${depth * 20}px`,
-            borderBottom: '1px solid rgba(255,255,255,0.03)',
+            borderBottom: '1px solid var(--color-border)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -189,7 +189,7 @@ export const ChartOfAccountsTab: React.FC = () => {
               style={{
                 fontFamily: 'monospace',
                 fontWeight: 700,
-                color: '#f8fafc',
+                color: 'var(--color-text)',
                 fontSize: '13px',
                 minWidth: '60px',
               }}
@@ -200,7 +200,7 @@ export const ChartOfAccountsTab: React.FC = () => {
               style={{
                 fontSize: '13px',
                 fontWeight: node.is_header ? 700 : 500,
-                color: node.is_header ? '#f8fafc' : '#cbd5e1',
+                color: node.is_header ? 'var(--color-text)' : 'var(--color-text-muted)',
               }}
             >
               {node.account_name}
@@ -255,7 +255,7 @@ export const ChartOfAccountsTab: React.FC = () => {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <div style={{ fontSize: '12px', fontFamily: 'monospace', color: '#cbd5e1' }}>
+            <div style={{ fontSize: '12px', fontFamily: 'monospace', color: 'var(--color-text-muted)' }}>
               PKR {parseFloat(node.current_balance || '0').toLocaleString('en-US', { minimumFractionDigits: 2 })}
             </div>
             <div style={{ display: 'flex', gap: '6px' }}>
@@ -308,10 +308,10 @@ export const ChartOfAccountsTab: React.FC = () => {
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: '12px',
-          background: 'var(--color-surface, #1e293b)',
+          background: 'var(--color-surface)',
           padding: '16px',
           borderRadius: '10px',
-          border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+          border: '1px solid var(--color-border, var(--color-border))',
         }}
       >
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -322,10 +322,10 @@ export const ChartOfAccountsTab: React.FC = () => {
             onChange={(e) => setSearchQuery(e.target.value)}
             style={{
               padding: '8px 12px',
-              background: '#0f172a',
-              border: '1px solid #334155',
+              background: 'var(--color-background)',
+              border: '1px solid var(--color-border)',
               borderRadius: '6px',
-              color: '#f8fafc',
+              color: 'var(--color-text)',
               fontSize: '13px',
               minWidth: '240px',
             }}
@@ -336,10 +336,10 @@ export const ChartOfAccountsTab: React.FC = () => {
             onChange={(e) => setFilterType(e.target.value)}
             style={{
               padding: '8px 12px',
-              background: '#0f172a',
-              border: '1px solid #334155',
+              background: 'var(--color-background)',
+              border: '1px solid var(--color-border)',
               borderRadius: '6px',
-              color: '#f8fafc',
+              color: 'var(--color-text)',
               fontSize: '13px',
             }}
           >
@@ -356,7 +356,7 @@ export const ChartOfAccountsTab: React.FC = () => {
               display: 'flex',
               borderRadius: '6px',
               overflow: 'hidden',
-              border: '1px solid #334155',
+              border: '1px solid var(--color-border)',
             }}
           >
             <button
@@ -365,7 +365,7 @@ export const ChartOfAccountsTab: React.FC = () => {
                 padding: '6px 12px',
                 border: 'none',
                 background: viewMode === 'tree' ? '#3b82f6' : '#0f172a',
-                color: '#f8fafc',
+                color: 'var(--color-text)',
                 fontSize: '12px',
                 fontWeight: 600,
                 cursor: 'pointer',
@@ -379,7 +379,7 @@ export const ChartOfAccountsTab: React.FC = () => {
                 padding: '6px 12px',
                 border: 'none',
                 background: viewMode === 'flat' ? '#3b82f6' : '#0f172a',
-                color: '#f8fafc',
+                color: 'var(--color-text)',
                 fontSize: '12px',
                 fontWeight: 600,
                 cursor: 'pointer',
@@ -418,10 +418,10 @@ export const ChartOfAccountsTab: React.FC = () => {
       ) : viewMode === 'tree' && !filterType && !searchQuery ? (
         <div
           style={{
-            background: 'var(--color-surface, #1e293b)',
+            background: 'var(--color-surface)',
             padding: '16px',
             borderRadius: '10px',
-            border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+            border: '1px solid var(--color-border, var(--color-border))',
           }}
         >
           {treeData.length === 0 ? (
@@ -436,15 +436,15 @@ export const ChartOfAccountsTab: React.FC = () => {
         /* Flat List Table */
         <div
           style={{
-            background: 'var(--color-surface, #1e293b)',
+            background: 'var(--color-surface)',
             borderRadius: '10px',
-            border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+            border: '1px solid var(--color-border, var(--color-border))',
             overflowX: 'auto',
           }}
         >
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
             <thead>
-              <tr style={{ background: 'rgba(0,0,0,0.2)', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+              <tr style={{ background: 'rgba(0,0,0,0.2)', borderBottom: '1px solid var(--color-border)' }}>
                 <th style={{ padding: '12px 16px', textAlign: 'left', color: '#94a3b8' }}>Code</th>
                 <th style={{ padding: '12px 16px', textAlign: 'left', color: '#94a3b8' }}>Account Title</th>
                 <th style={{ padding: '12px 16px', textAlign: 'left', color: '#94a3b8' }}>Type</th>
@@ -468,14 +468,14 @@ export const ChartOfAccountsTab: React.FC = () => {
                   <tr
                     key={acc.id}
                     style={{
-                      borderBottom: '1px solid rgba(255,255,255,0.04)',
-                      backgroundColor: acc.is_header ? 'rgba(255,255,255,0.02)' : 'transparent',
+                      borderBottom: '1px solid var(--color-border)',
+                      backgroundColor: acc.is_header ? 'var(--color-border)' : 'transparent',
                     }}
                   >
-                    <td style={{ padding: '10px 16px', fontFamily: 'monospace', fontWeight: 600, color: '#f8fafc' }}>
+                    <td style={{ padding: '10px 16px', fontFamily: 'monospace', fontWeight: 600, color: 'var(--color-text)' }}>
                       {acc.account_code}
                     </td>
-                    <td style={{ padding: '10px 16px', color: '#f8fafc', fontWeight: acc.is_header ? 600 : 400 }}>
+                    <td style={{ padding: '10px 16px', color: 'var(--color-text)', fontWeight: acc.is_header ? 600 : 400 }}>
                       {acc.account_name}
                       {acc.is_control_account && (
                         <span style={{ marginLeft: '6px', fontSize: '10px', color: '#fde047' }}>★ Control</span>
@@ -495,7 +495,7 @@ export const ChartOfAccountsTab: React.FC = () => {
                     <td style={{ padding: '10px 16px', color: '#94a3b8' }}>
                       {acc.parent_code ? `${acc.parent_code} (${acc.parent_name})` : '—'}
                     </td>
-                    <td style={{ padding: '10px 16px', textAlign: 'center', color: '#cbd5e1' }}>
+                    <td style={{ padding: '10px 16px', textAlign: 'center', color: 'var(--color-text-muted)' }}>
                       {acc.normal_balance}
                     </td>
                     <td style={{ padding: '10px 16px', textAlign: 'center' }}>
@@ -508,7 +508,7 @@ export const ChartOfAccountsTab: React.FC = () => {
                         <span style={{ color: '#f87171' }}>No</span>
                       )}
                     </td>
-                    <td style={{ padding: '10px 16px', textAlign: 'right', fontFamily: 'monospace', color: '#f8fafc' }}>
+                    <td style={{ padding: '10px 16px', textAlign: 'right', fontFamily: 'monospace', color: 'var(--color-text)' }}>
                       PKR {parseFloat(acc.current_balance || '0').toLocaleString('en-US', { minimumFractionDigits: 2 })}
                     </td>
                     <td style={{ padding: '10px 16px', textAlign: 'right' }}>
@@ -571,9 +571,9 @@ export const ChartOfAccountsTab: React.FC = () => {
         >
           <div
             style={{
-              background: '#1e293b',
+              background: 'var(--color-surface)',
               borderRadius: '12px',
-              border: '1px solid #334155',
+              border: '1px solid var(--color-border)',
               width: '100%',
               maxWidth: '560px',
               padding: '24px',
@@ -581,7 +581,7 @@ export const ChartOfAccountsTab: React.FC = () => {
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 600, color: '#f8fafc' }}>
+              <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 600, color: 'var(--color-text)' }}>
                 {editingAccount ? `Edit Account: ${editingAccount.account_code}` : 'New General Ledger Account'}
               </h3>
               <button
@@ -622,10 +622,10 @@ export const ChartOfAccountsTab: React.FC = () => {
                     style={{
                       width: '100%',
                       padding: '8px 10px',
-                      background: '#0f172a',
-                      border: '1px solid #334155',
+                      background: 'var(--color-background)',
+                      border: '1px solid var(--color-border)',
                       borderRadius: '6px',
-                      color: '#f8fafc',
+                      color: 'var(--color-text)',
                       fontSize: '13px',
                       boxSizing: 'border-box',
                     }}
@@ -643,10 +643,10 @@ export const ChartOfAccountsTab: React.FC = () => {
                     style={{
                       width: '100%',
                       padding: '8px 10px',
-                      background: '#0f172a',
-                      border: '1px solid #334155',
+                      background: 'var(--color-background)',
+                      border: '1px solid var(--color-border)',
                       borderRadius: '6px',
-                      color: '#f8fafc',
+                      color: 'var(--color-text)',
                       fontSize: '13px',
                       boxSizing: 'border-box',
                     }}
@@ -665,10 +665,10 @@ export const ChartOfAccountsTab: React.FC = () => {
                     style={{
                       width: '100%',
                       padding: '8px 10px',
-                      background: '#0f172a',
-                      border: '1px solid #334155',
+                      background: 'var(--color-background)',
+                      border: '1px solid var(--color-border)',
                       borderRadius: '6px',
-                      color: '#f8fafc',
+                      color: 'var(--color-text)',
                       fontSize: '13px',
                       boxSizing: 'border-box',
                     }}
@@ -690,10 +690,10 @@ export const ChartOfAccountsTab: React.FC = () => {
                     style={{
                       width: '100%',
                       padding: '8px 10px',
-                      background: '#0f172a',
-                      border: '1px solid #334155',
+                      background: 'var(--color-background)',
+                      border: '1px solid var(--color-border)',
                       borderRadius: '6px',
-                      color: '#f8fafc',
+                      color: 'var(--color-text)',
                       fontSize: '13px',
                       boxSizing: 'border-box',
                     }}
@@ -714,10 +714,10 @@ export const ChartOfAccountsTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 10px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     fontSize: '13px',
                     boxSizing: 'border-box',
                   }}
@@ -734,7 +734,7 @@ export const ChartOfAccountsTab: React.FC = () => {
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px', marginTop: '4px' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#cbd5e1', cursor: 'pointer' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--color-text-muted)', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
                     checked={formData.is_header}
@@ -749,7 +749,7 @@ export const ChartOfAccountsTab: React.FC = () => {
                   Header Account
                 </label>
 
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#cbd5e1', cursor: 'pointer' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--color-text-muted)', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
                     checked={formData.allow_posting && !formData.is_header}
@@ -759,7 +759,7 @@ export const ChartOfAccountsTab: React.FC = () => {
                   Allow Direct Posting
                 </label>
 
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#cbd5e1', cursor: 'pointer' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--color-text-muted)', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
                     checked={formData.is_control_account}
@@ -780,10 +780,10 @@ export const ChartOfAccountsTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 10px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     fontSize: '13px',
                     boxSizing: 'border-box',
                   }}
@@ -796,8 +796,8 @@ export const ChartOfAccountsTab: React.FC = () => {
                   onClick={() => setModalOpen(false)}
                   style={{
                     padding: '8px 16px',
-                    background: '#334155',
-                    color: '#cbd5e1',
+                    background: 'var(--color-surface-secondary)',
+                    color: 'var(--color-text-muted)',
                     border: 'none',
                     borderRadius: '6px',
                     fontSize: '13px',

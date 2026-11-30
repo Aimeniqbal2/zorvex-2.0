@@ -6,7 +6,8 @@ import {
   fetchBankAccounts,
   recordClientInvoicePayment,
   recordRecoveryActivity,
-  fetchRecoveryActivities
+  fetchRecoveryActivities,
+  revertClientInvoiceToDraft
 } from '../api';
 
 export const RecoveryCollectionsTab: React.FC = () => {
@@ -32,6 +33,16 @@ export const RecoveryCollectionsTab: React.FC = () => {
   const [chequeNumber, setChequeNumber] = useState<string>('');
   const [paymentDate, setPaymentDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [paymentNotes, setPaymentNotes] = useState<string>('');
+  const [whtDeducted, setWhtDeducted] = useState<boolean>(false);
+  const [whtChallanNo, setWhtChallanNo] = useState<string>('');
+  const [clientStDeposited, setClientStDeposited] = useState<boolean>(false);
+  const [clientStChallanNo, setClientStChallanNo] = useState<string>('');
+  const [clientStChallanDate, setClientStChallanDate] = useState<string>('');
+  const [clientStBankName, setClientStBankName] = useState<string>('');
+  const [companyStDeposited, setCompanyStDeposited] = useState<boolean>(false);
+  const [companyStChallanNo, setCompanyStChallanNo] = useState<string>('');
+  const [companyStChallanDate, setCompanyStChallanDate] = useState<string>('');
+  const [companyStBankName, setCompanyStBankName] = useState<string>('');
   const [recordingPayment, setRecordingPayment] = useState<boolean>(false);
 
   // Follow-up Activity Modal
@@ -42,6 +53,26 @@ export const RecoveryCollectionsTab: React.FC = () => {
   const [promiseAmount, setPromiseAmount] = useState<string>('');
   const [activityNotes, setActivityNotes] = useState<string>('');
   const [loggingActivity, setLoggingActivity] = useState<boolean>(false);
+  const [revertingId, setRevertingId] = useState<string | null>(null);
+
+  const handleReverseToDraft = async (inv: ClientInvoice) => {
+    if (
+      !window.confirm(
+        `Reverse approval for invoice #${inv.invoice_number} (${inv.client_name})? This will remove it from AR Recovery and send it back to Draft.`
+      )
+    ) {
+      return;
+    }
+    setRevertingId(inv.id);
+    try {
+      await revertClientInvoiceToDraft(inv.id);
+      await loadData();
+    } catch (err: any) {
+      alert(err?.response?.data?.error || err.message || 'Failed to reverse invoice back to Draft.');
+    } finally {
+      setRevertingId(null);
+    }
+  };
 
   const loadData = async () => {
     setLoading(true);
@@ -97,11 +128,23 @@ export const RecoveryCollectionsTab: React.FC = () => {
     }
   };
 
-  // Filter Invoices: Only approved/issued receivables appear in AR Collections (exclude DRAFT until approved)
-  const unpaidInvoices = invoices.filter((inv) => {
+  const getRemainingBalance = (inv: ClientInvoice): number => {
     const grand = Number(inv.grand_total) || 0;
     const paid = Number(inv.paid_amount) || 0;
-    const balance = grand - paid;
+    const wht = Number(inv.withheld_amount) || 0;
+    const cst = Number(inv.client_st_settled_amount) || 0;
+    const cost = Number(inv.company_st_settled_amount) || 0;
+    return Math.max(0, Math.round((grand - paid - wht - cst - cost) * 100) / 100);
+  };
+
+  const isCashInvoice = (inv: ClientInvoice | null): boolean => {
+    if (!inv) return false;
+    return inv.invoice_mode === 'CASH' || (inv.notes || '').includes('[FMT:CASH]') || (Number(inv.tax_amount) || 0) <= 0;
+  };
+
+  // Filter Invoices: Only approved/issued receivables appear in AR Collections (exclude DRAFT until approved)
+  const unpaidInvoices = invoices.filter((inv) => {
+    const balance = getRemainingBalance(inv);
     return ['ISSUED', 'SENT', 'PARTIALLY_PAID'].includes(inv.status) && balance > 0;
   });
 
@@ -119,9 +162,7 @@ export const RecoveryCollectionsTab: React.FC = () => {
   });
 
   // Calculate local aging metrics if API summary wasn't available
-  const totalOutstanding = unpaidInvoices.reduce((acc, inv) => {
-    return acc + ((Number(inv.grand_total) || 0) - (Number(inv.paid_amount) || 0));
-  }, 0);
+  const totalOutstanding = unpaidInvoices.reduce((acc, inv) => acc + getRemainingBalance(inv), 0);
 
   const totalCollected = invoices.reduce((acc, inv) => {
     return acc + (Number(inv.paid_amount) || 0);
@@ -129,39 +170,65 @@ export const RecoveryCollectionsTab: React.FC = () => {
 
   const bucket1_30 = unpaidInvoices
     .filter((inv) => getAgingDays(inv.due_date) > 0 && getAgingDays(inv.due_date) <= 30)
-    .reduce((acc, inv) => acc + ((Number(inv.grand_total) || 0) - (Number(inv.paid_amount) || 0)), 0);
+    .reduce((acc, inv) => acc + getRemainingBalance(inv), 0);
 
   const bucket31_60 = unpaidInvoices
     .filter((inv) => getAgingDays(inv.due_date) > 30 && getAgingDays(inv.due_date) <= 60)
-    .reduce((acc, inv) => acc + ((Number(inv.grand_total) || 0) - (Number(inv.paid_amount) || 0)), 0);
+    .reduce((acc, inv) => acc + getRemainingBalance(inv), 0);
 
   const bucket61_90 = unpaidInvoices
     .filter((inv) => getAgingDays(inv.due_date) > 60 && getAgingDays(inv.due_date) <= 90)
-    .reduce((acc, inv) => acc + ((Number(inv.grand_total) || 0) - (Number(inv.paid_amount) || 0)), 0);
+    .reduce((acc, inv) => acc + getRemainingBalance(inv), 0);
 
   const bucket90Plus = unpaidInvoices
     .filter((inv) => getAgingDays(inv.due_date) > 90)
-    .reduce((acc, inv) => acc + ((Number(inv.grand_total) || 0) - (Number(inv.paid_amount) || 0)), 0);
+    .reduce((acc, inv) => acc + getRemainingBalance(inv), 0);
 
   // Open Payment Modal
   const handleOpenPaymentModal = (inv: ClientInvoice) => {
-    const balance = (Number(inv.grand_total) || 0) - (Number(inv.paid_amount) || 0);
+    const balance = getRemainingBalance(inv);
     setSelectedInvoice(inv);
     setPaymentAmount(String(balance));
-    setPaymentMethod('BANK_TRANSFER');
+    setPaymentMethod(isCashInvoice(inv) ? 'CASH' : 'BANK_TRANSFER');
     setRefNumber('');
     setChequeNumber('');
     setPaymentDate(new Date().toISOString().split('T')[0]);
     setPaymentNotes('');
+    setWhtDeducted(false);
+    setWhtChallanNo('');
+    setClientStDeposited(false);
+    setClientStChallanNo('');
+    setClientStChallanDate('');
+    setClientStBankName('');
+    setCompanyStDeposited(false);
+    setCompanyStChallanNo('');
+    setCompanyStChallanDate('');
+    setCompanyStBankName('');
     setPaymentModalOpen(true);
+  };
+
+  const recalcSuggestedCash = (
+    inv: ClientInvoice,
+    nextWht: boolean,
+    nextCst: boolean,
+    nextCoSt: boolean = companyStDeposited
+  ) => {
+    const baseRem = getRemainingBalance(inv);
+    const crmWht = (!inv.wht_deducted && nextWht) ? (Number(inv.crm_wht_amount) || 0) : 0;
+    const clientSt = (!inv.client_st_deposited && nextCst) ? (Number(inv.client_st_amount) || 0) : 0;
+    const companySt = (!inv.company_st_deposited && nextCoSt) ? (Number(inv.company_st_amount) || 0) : 0;
+    const suggested = Math.max(0, Math.round((baseRem - crmWht - clientSt - companySt) * 100) / 100);
+    setPaymentAmount(String(suggested));
   };
 
   // Submit Payment
   const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedInvoice) return;
-    const amt = parseFloat(paymentAmount);
-    if (!amt || amt <= 0) {
+    const amt = parseFloat(paymentAmount || '0');
+    const isCash = isCashInvoice(selectedInvoice);
+    const hasTaxSettlement = !isCash && (whtDeducted || clientStDeposited || companyStDeposited);
+    if ((isNaN(amt) || amt < 0) || (amt === 0 && !hasTaxSettlement)) {
       alert('Please enter a valid payment amount.');
       return;
     }
@@ -175,10 +242,20 @@ export const RecoveryCollectionsTab: React.FC = () => {
         reference_number: refNumber || undefined,
         cheque_number: chequeNumber || undefined,
         receipt_date: paymentDate,
-        notes: paymentNotes || undefined
+        notes: paymentNotes || undefined,
+        wht_deducted: !isCash ? whtDeducted : false,
+        wht_challan_no: !isCash && whtDeducted ? (whtChallanNo || undefined) : undefined,
+        client_st_deposited: !isCash ? clientStDeposited : false,
+        client_st_challan_no: !isCash && clientStDeposited ? (clientStChallanNo || undefined) : undefined,
+        client_st_challan_date: !isCash && clientStDeposited ? (clientStChallanDate || undefined) : undefined,
+        client_st_bank_name: !isCash && clientStDeposited ? (clientStBankName || undefined) : undefined,
+        company_st_deposited: !isCash ? companyStDeposited : false,
+        company_st_challan_no: !isCash && companyStDeposited ? (companyStChallanNo || undefined) : undefined,
+        company_st_challan_date: !isCash && companyStDeposited ? (companyStChallanDate || undefined) : undefined,
+        company_st_bank_name: !isCash && companyStDeposited ? (companyStBankName || undefined) : undefined,
       });
 
-      alert(`Payment of Rs ${amt.toLocaleString()} recorded successfully!`);
+      alert(`Recovery recorded successfully (Cash Received: Rs ${amt.toLocaleString()})!`);
       setPaymentModalOpen(false);
       await loadData();
     } catch (err: any) {
@@ -573,7 +650,10 @@ export const RecoveryCollectionsTab: React.FC = () => {
                   {filteredInvoices.map((inv) => {
                     const grand = Number(inv.grand_total) || 0;
                     const paid = Number(inv.paid_amount) || 0;
-                    const balance = grand - paid;
+                    const whtSettled = Number(inv.withheld_amount) || 0;
+                    const cstSettled = Number(inv.client_st_settled_amount) || 0;
+                    const costSettled = Number(inv.company_st_settled_amount) || 0;
+                    const balance = getRemainingBalance(inv);
                     const bucket = getAgingBucket(inv.due_date);
                     const days = getAgingDays(inv.due_date);
 
@@ -583,13 +663,21 @@ export const RecoveryCollectionsTab: React.FC = () => {
                           <div style={{ fontWeight: 600, color: 'var(--color-text)' }}>
                             {inv.client_name || 'Client'}
                           </div>
-                          <div style={{ fontSize: '11.5px', color: '#0284c7', display: 'flex', gap: '8px', marginTop: '2px' }}>
+                          <div style={{ fontSize: '11.5px', color: '#0284c7', display: 'flex', gap: '8px', marginTop: '2px', flexWrap: 'wrap' }}>
                             <span><strong>#{inv.invoice_number}</strong></span>
                             {inv.contract_code && <span>• {inv.contract_code}</span>}
+                            <span style={{ padding: '1px 5px', borderRadius: '4px', fontSize: '10px', background: isCashInvoice(inv) ? '#fef3c7' : '#f1f5f9', color: isCashInvoice(inv) ? '#92400e' : '#475569', fontWeight: 600 }}>
+                              {isCashInvoice(inv) ? 'CASH' : 'CHEQUE'}
+                            </span>
                           </div>
                         </td>
                         <td style={{ padding: '12px 16px', textAlign: 'center', fontWeight: 500 }}>
                           {inv.billing_month || 'N/A'}
+                          {inv.period_start && inv.period_end && (
+                            <div style={{ fontSize: '10.5px', color: 'var(--color-text-muted)' }}>
+                              {inv.period_start} → {inv.period_end}
+                            </div>
+                          )}
                         </td>
                         <td style={{ padding: '12px 16px', textAlign: 'center', fontSize: '12.5px' }}>
                           <div>{inv.due_date || 'N/A'}</div>
@@ -618,7 +706,14 @@ export const RecoveryCollectionsTab: React.FC = () => {
                           Rs {grand.toLocaleString()}
                         </td>
                         <td style={{ padding: '12px 16px', textAlign: 'right', color: '#16a34a', fontWeight: 500 }}>
-                          Rs {paid.toLocaleString()}
+                          <div>Rs {paid.toLocaleString()}</div>
+                          {(whtSettled > 0 || cstSettled > 0 || costSettled > 0) && (
+                            <div style={{ fontSize: '10.5px', color: '#0284c7' }}>
+                              {whtSettled > 0 ? `WHT: ${whtSettled.toLocaleString()} ` : ''}
+                              {cstSettled > 0 ? `CST: ${cstSettled.toLocaleString()} ` : ''}
+                              {costSettled > 0 ? `CoST: ${costSettled.toLocaleString()}` : ''}
+                            </div>
+                          )}
                         </td>
                         <td style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 700, color: '#ef4444', fontSize: '14px' }}>
                           Rs {balance.toLocaleString()}
@@ -664,6 +759,30 @@ export const RecoveryCollectionsTab: React.FC = () => {
                               <i className="bx bx-phone-call"></i>
                               <span>Follow-up</span>
                             </button>
+                            {(inv.status === 'ISSUED' || inv.status === 'SENT') && paid <= 0 && (
+                              <button
+                                type="button"
+                                disabled={revertingId === inv.id}
+                                onClick={() => handleReverseToDraft(inv)}
+                                title="Reverse approval, remove from Recovery, and return invoice to Draft"
+                                style={{
+                                  padding: '6px 9px',
+                                  borderRadius: '6px',
+                                  border: '1px solid #fcd34d',
+                                  background: '#fffbeb',
+                                  color: '#b45309',
+                                  fontSize: '11.5px',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px'
+                                }}
+                              >
+                                <i className="bx bx-undo"></i>
+                                <span>{revertingId === inv.id ? 'Reverting...' : 'Reverse to Draft'}</span>
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -801,20 +920,229 @@ export const RecoveryCollectionsTab: React.FC = () => {
               </button>
             </div>
 
-            <div style={{ padding: '12px', background: 'var(--color-surface-secondary, #f8fafc)', borderRadius: '8px', marginBottom: '16px', fontSize: '12.5px' }}>
-              <div>Client: <strong>{selectedInvoice.client_name}</strong></div>
+            <div style={{ padding: '12px', background: 'var(--color-surface-secondary, #f8fafc)', borderRadius: '8px', marginBottom: '14px', fontSize: '12.5px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>Client: <strong>{selectedInvoice.client_name}</strong></span>
+                <span style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 700, background: isCashInvoice(selectedInvoice) ? '#fef3c7' : '#dbeafe', color: isCashInvoice(selectedInvoice) ? '#92400e' : '#1e40af' }}>
+                  {isCashInvoice(selectedInvoice) ? 'CASH INVOICE (No Tax / WHT)' : 'CHEQUE / SALES TAX INVOICE'}
+                </span>
+              </div>
               <div>Invoice: <strong>#{selectedInvoice.invoice_number}</strong> ({selectedInvoice.billing_month})</div>
-              <div>Total: <strong>Rs {Number(selectedInvoice.grand_total).toLocaleString()}</strong> | Already Paid: <strong>Rs {Number(selectedInvoice.paid_amount).toLocaleString()}</strong></div>
+              <div>
+                Total: <strong>Rs {Number(selectedInvoice.grand_total).toLocaleString()}</strong> |{' '}
+                Cash Paid: <strong>Rs {Number(selectedInvoice.paid_amount).toLocaleString()}</strong> |{' '}
+                Remaining Balance: <strong style={{ color: '#ef4444' }}>Rs {getRemainingBalance(selectedInvoice).toLocaleString()}</strong>
+              </div>
+              {!isCashInvoice(selectedInvoice) && (
+                <div style={{ fontSize: '11.5px', color: 'var(--color-text-muted)', borderTop: '1px dashed var(--color-border)', paddingTop: '4px', marginTop: '2px' }}>
+                  Pre-Tax Base: Rs {Number(selectedInvoice.subtotal || 0).toLocaleString()} |{' '}
+                  Sales Tax: Rs {Number(selectedInvoice.tax_amount || 0).toLocaleString()} (Client {Number(selectedInvoice.client_st_share_pct ?? 20).toFixed(0)}%: Rs {Number(selectedInvoice.client_st_amount || 0).toLocaleString()} / Co {Number(selectedInvoice.company_st_share_pct ?? 80).toFixed(0)}%: Rs {Number(selectedInvoice.company_st_amount || 0).toLocaleString()})
+                </div>
+              )}
             </div>
 
-            <form onSubmit={handleSubmitPayment} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <form onSubmit={handleSubmitPayment} style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '72vh', overflowY: 'auto', paddingRight: '4px' }}>
+              {!isCashInvoice(selectedInvoice) && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {/* 1. Client Withholding Tax (CRM Snapshot — Never Recalculated) */}
+                  <div style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--color-border)', background: whtDeducted ? 'rgba(245, 158, 11, 0.08)' : 'transparent' }}>
+                    {selectedInvoice.wht_deducted ? (
+                      <div style={{ fontSize: '12px', color: '#15803d', fontWeight: 600 }}>
+                        Withholding Tax (Rs {Number(selectedInvoice.withheld_amount || 0).toLocaleString()}) already recorded on an earlier installment (locked).
+                      </div>
+                    ) : Number(selectedInvoice.crm_wht_amount || 0) > 0 ? (
+                      <>
+                        <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', fontSize: '12.5px', fontWeight: 600 }}>
+                          <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <input
+                              type="checkbox"
+                              checked={whtDeducted}
+                              onChange={(e) => {
+                                const next = e.target.checked;
+                                setWhtDeducted(next);
+                                recalcSuggestedCash(selectedInvoice, next, clientStDeposited, companyStDeposited);
+                              }}
+                            />
+                            <span>Client deducted &amp; paid Withholding Tax (WHT)?</span>
+                          </span>
+                          <span style={{ color: '#b45309' }}>
+                            CRM WHT: Rs {Number(selectedInvoice.crm_wht_amount || 0).toLocaleString()} ({selectedInvoice.crm_wht_rate || 0}%)
+                          </span>
+                        </label>
+                        {whtDeducted ? (
+                          <div style={{ marginTop: '8px' }}>
+                            <input
+                              type="text"
+                              placeholder="Optional WHT Challan / CPR # (pushed to Tax Management as Pending Confirmation)"
+                              value={whtChallanNo}
+                              onChange={(e) => setWhtChallanNo(e.target.value)}
+                              style={{ width: '100%', padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--color-border)', fontSize: '12px' }}
+                            />
+                          </div>
+                        ) : (
+                          <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '4px' }}>
+                            Leave unchecked if client did not deduct WHT (amount stays in Company Revenue).
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div style={{ fontSize: '11.5px', color: 'var(--color-text-muted)' }}>
+                        No WHT configured in CRM Fast Costing Grid for this invoice.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 2. Client 20% + Company 80% Sales Tax Deposit Toggles */}
+                  {Number(selectedInvoice.tax_amount || 0) > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {(!selectedInvoice.client_st_deposited || !selectedInvoice.company_st_deposited) && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11.5px', color: 'var(--color-text-muted)' }}>
+                          <span>Sales Tax Settlement (Total: Rs {Number(selectedInvoice.tax_amount || 0).toLocaleString()})</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextCst = !selectedInvoice.client_st_deposited;
+                              const nextCost = !selectedInvoice.company_st_deposited;
+                              if (nextCst) setClientStDeposited(true);
+                              if (nextCost) setCompanyStDeposited(true);
+                              recalcSuggestedCash(selectedInvoice, whtDeducted, nextCst, nextCost);
+                            }}
+                            style={{
+                              padding: '3px 8px',
+                              borderRadius: '5px',
+                              border: '1px solid #0284c7',
+                              background: 'rgba(2, 132, 199, 0.08)',
+                              color: '#0284c7',
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Remove All Remaining Sales Tax (20% + 80%)
+                          </button>
+                        </div>
+                      )}
+
+                      <div style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--color-border)', background: clientStDeposited ? 'rgba(2, 132, 199, 0.08)' : 'transparent' }}>
+                        {selectedInvoice.client_st_deposited ? (
+                          <div style={{ fontSize: '12px', color: '#15803d', fontWeight: 600 }}>
+                            Client {Number(selectedInvoice.client_st_share_pct ?? 20).toFixed(0)}% Sales Tax (Rs {Number(selectedInvoice.client_st_settled_amount || 0).toLocaleString()}) already marked Paid (locked).
+                          </div>
+                        ) : (
+                          <>
+                            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', fontSize: '12.5px', fontWeight: 600 }}>
+                              <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={clientStDeposited}
+                                  onChange={(e) => {
+                                    const next = e.target.checked;
+                                    setClientStDeposited(next);
+                                    recalcSuggestedCash(selectedInvoice, whtDeducted, next, companyStDeposited);
+                                  }}
+                                />
+                                <span>Client {Number(selectedInvoice.client_st_share_pct ?? 20).toFixed(0)}% Sales Tax Paid / Settled?</span>
+                              </span>
+                              <span style={{ color: '#0284c7' }}>
+                                Rs {Number(selectedInvoice.client_st_amount || 0).toLocaleString()}
+                              </span>
+                            </label>
+                            {clientStDeposited && (
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px', marginTop: '8px' }}>
+                                <input
+                                  type="text"
+                                  placeholder="Challan # (Optional)"
+                                  value={clientStChallanNo}
+                                  onChange={(e) => setClientStChallanNo(e.target.value)}
+                                  style={{ padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-text)', fontSize: '11.5px' }}
+                                />
+                                <input
+                                  type="date"
+                                  value={clientStChallanDate}
+                                  onChange={(e) => setClientStChallanDate(e.target.value)}
+                                  style={{ padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-text)', fontSize: '11.5px' }}
+                                />
+                                <input
+                                  type="text"
+                                  placeholder="Bank / FBR / SRB"
+                                  value={clientStBankName}
+                                  onChange={(e) => setClientStBankName(e.target.value)}
+                                  style={{ padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-text)', fontSize: '11.5px' }}
+                                />
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+
+                      <div style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--color-border)', background: companyStDeposited ? 'rgba(22, 163, 74, 0.08)' : 'transparent' }}>
+                        {selectedInvoice.company_st_deposited ? (
+                          <div style={{ fontSize: '12px', color: '#15803d', fontWeight: 600 }}>
+                            Company {Number(selectedInvoice.company_st_share_pct ?? 80).toFixed(0)}% Sales Tax (Rs {Number(selectedInvoice.company_st_settled_amount || 0).toLocaleString()}) already settled / removed from Outstanding (locked).
+                          </div>
+                        ) : (
+                          <>
+                            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', fontSize: '12.5px', fontWeight: 600 }}>
+                              <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={companyStDeposited}
+                                  onChange={(e) => {
+                                    const next = e.target.checked;
+                                    setCompanyStDeposited(next);
+                                    recalcSuggestedCash(selectedInvoice, whtDeducted, clientStDeposited, next);
+                                  }}
+                                />
+                                <span>Settle / Remove Company {Number(selectedInvoice.company_st_share_pct ?? 80).toFixed(0)}% Sales Tax from Outstanding?</span>
+                              </span>
+                              <span style={{ color: '#16a34a' }}>
+                                Rs {Number(selectedInvoice.company_st_amount || 0).toLocaleString()}
+                              </span>
+                            </label>
+                            {companyStDeposited ? (
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px', marginTop: '8px' }}>
+                                <input
+                                  type="text"
+                                  placeholder="Challan # (Optional)"
+                                  value={companyStChallanNo}
+                                  onChange={(e) => setCompanyStChallanNo(e.target.value)}
+                                  style={{ padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-text)', fontSize: '11.5px' }}
+                                />
+                                <input
+                                  type="date"
+                                  value={companyStChallanDate}
+                                  onChange={(e) => setCompanyStChallanDate(e.target.value)}
+                                  style={{ padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-text)', fontSize: '11.5px' }}
+                                />
+                                <input
+                                  type="text"
+                                  placeholder="Bank / FBR / SRB"
+                                  value={companyStBankName}
+                                  onChange={(e) => setCompanyStBankName(e.target.value)}
+                                  style={{ padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-text)', fontSize: '11.5px' }}
+                                />
+                              </div>
+                            ) : (
+                              <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '4px' }}>
+                                Check this along with {Number(selectedInvoice.client_st_share_pct ?? 20).toFixed(0)}% ST to remove 100% Sales Tax from Remaining Balance.
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
-                  Amount Received (PKR) <span style={{ color: '#ef4444' }}>*</span>
+                  Net Cash / Bank Amount Received (PKR) <span style={{ color: '#ef4444' }}>*</span>
                 </label>
                 <input
                   type="number"
                   step="any"
+                  min="0"
                   value={paymentAmount}
                   onChange={(e) => setPaymentAmount(e.target.value)}
                   required
@@ -823,7 +1151,10 @@ export const RecoveryCollectionsTab: React.FC = () => {
                     padding: '8px 12px',
                     borderRadius: '6px',
                     border: '1px solid var(--color-border, #cbd5e1)',
-                    fontSize: '13px'
+                    background: 'var(--color-surface)',
+                    color: 'var(--color-text)',
+                    fontSize: '13px',
+                    fontWeight: 600,
                   }}
                 />
               </div>
@@ -841,6 +1172,8 @@ export const RecoveryCollectionsTab: React.FC = () => {
                       padding: '8px 12px',
                       borderRadius: '6px',
                       border: '1px solid var(--color-border, #cbd5e1)',
+                      background: 'var(--color-surface)',
+                      color: 'var(--color-text)',
                       fontSize: '13px'
                     }}
                   >
@@ -865,6 +1198,8 @@ export const RecoveryCollectionsTab: React.FC = () => {
                       padding: '8px 12px',
                       borderRadius: '6px',
                       border: '1px solid var(--color-border, #cbd5e1)',
+                      background: 'var(--color-surface)',
+                      color: 'var(--color-text)',
                       fontSize: '13px'
                     }}
                   />
@@ -883,6 +1218,8 @@ export const RecoveryCollectionsTab: React.FC = () => {
                     padding: '8px 12px',
                     borderRadius: '6px',
                     border: '1px solid var(--color-border, #cbd5e1)',
+                    background: 'var(--color-surface)',
+                    color: 'var(--color-text)',
                     fontSize: '13px'
                   }}
                 >
@@ -909,6 +1246,8 @@ export const RecoveryCollectionsTab: React.FC = () => {
                       padding: '8px 12px',
                       borderRadius: '6px',
                       border: '1px solid var(--color-border, #cbd5e1)',
+                      background: 'var(--color-surface)',
+                      color: 'var(--color-text)',
                       fontSize: '13px'
                     }}
                   />
@@ -928,6 +1267,8 @@ export const RecoveryCollectionsTab: React.FC = () => {
                       padding: '8px 12px',
                       borderRadius: '6px',
                       border: '1px solid var(--color-border, #cbd5e1)',
+                      background: 'var(--color-surface)',
+                      color: 'var(--color-text)',
                       fontSize: '13px'
                     }}
                   />
@@ -948,6 +1289,8 @@ export const RecoveryCollectionsTab: React.FC = () => {
                     padding: '8px 12px',
                     borderRadius: '6px',
                     border: '1px solid var(--color-border, #cbd5e1)',
+                    background: 'var(--color-surface)',
+                    color: 'var(--color-text)',
                     fontSize: '13px',
                     resize: 'none'
                   }}
@@ -963,6 +1306,7 @@ export const RecoveryCollectionsTab: React.FC = () => {
                     borderRadius: '6px',
                     border: '1px solid var(--color-border)',
                     background: 'var(--color-surface)',
+                    color: 'var(--color-text)',
                     fontSize: '13px',
                     cursor: 'pointer'
                   }}

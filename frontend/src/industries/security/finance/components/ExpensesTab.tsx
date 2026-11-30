@@ -285,10 +285,10 @@ export const ExpensesTab: React.FC = () => {
         gap: '12px'
       }}>
         <div>
-          <h2 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 700, color: 'var(--color-text, #fff)' }}>
+          <h2 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 700, color: 'var(--color-text)' }}>
             Expense & Petty Cash Management
           </h2>
-          <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--color-text-secondary, #94a3b8)' }}>
+          <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
             Company operating expenses, employee reimbursement claims, petty cash floats & staff advances.
           </p>
         </div>
@@ -378,9 +378,9 @@ export const ExpensesTab: React.FC = () => {
           <button
             onClick={loadData}
             style={{
-              background: 'rgba(255,255,255,0.06)',
-              border: '1px solid var(--color-border, #333a48)',
-              color: 'var(--color-text, #fff)',
+              background: 'var(--color-surface-secondary)',
+              border: '1px solid var(--color-border)',
+              color: 'var(--color-text)',
               padding: '9px 14px',
               borderRadius: '6px',
               cursor: 'pointer',
@@ -400,13 +400,13 @@ export const ExpensesTab: React.FC = () => {
       }}>
         <div style={{
           background: 'var(--color-surface, #1e222b)',
-          border: '1px solid var(--color-border, #333a48)',
+          border: '1px solid var(--color-border)',
           borderRadius: '10px',
           padding: '16px',
           display: 'flex',
           flexDirection: 'column'
         }}>
-          <span style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary, #94a3b8)' }}>Total Expenses Paid</span>
+          <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>Total Expenses Paid</span>
           <span style={{ fontSize: '1.35rem', fontWeight: 700, color: '#38bdf8', marginTop: '4px' }}>
             PKR {(metrics?.total_spent || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
           </span>
@@ -414,13 +414,13 @@ export const ExpensesTab: React.FC = () => {
 
         <div style={{
           background: 'var(--color-surface, #1e222b)',
-          border: '1px solid var(--color-border, #333a48)',
+          border: '1px solid var(--color-border)',
           borderRadius: '10px',
           padding: '16px',
           display: 'flex',
           flexDirection: 'column'
         }}>
-          <span style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary, #94a3b8)' }}>Pending Approval</span>
+          <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>Pending Approval</span>
           <span style={{ fontSize: '1.35rem', fontWeight: 700, color: '#f59e0b', marginTop: '4px' }}>
             PKR {(metrics?.pending_approval || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
           </span>
@@ -428,13 +428,13 @@ export const ExpensesTab: React.FC = () => {
 
         <div style={{
           background: 'var(--color-surface, #1e222b)',
-          border: '1px solid var(--color-border, #333a48)',
+          border: '1px solid var(--color-border)',
           borderRadius: '10px',
           padding: '16px',
           display: 'flex',
           flexDirection: 'column'
         }}>
-          <span style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary, #94a3b8)' }}>Approved (Awaiting Payment)</span>
+          <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>Approved (Awaiting Payment)</span>
           <span style={{ fontSize: '1.35rem', fontWeight: 700, color: '#3b82f6', marginTop: '4px' }}>
             PKR {(metrics?.approved_unpaid || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
           </span>
@@ -442,13 +442,13 @@ export const ExpensesTab: React.FC = () => {
 
         <div style={{
           background: 'var(--color-surface, #1e222b)',
-          border: '1px solid var(--color-border, #333a48)',
+          border: '1px solid var(--color-border)',
           borderRadius: '10px',
           padding: '16px',
           display: 'flex',
           flexDirection: 'column'
         }}>
-          <span style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary, #94a3b8)' }}>Petty Cash Outflows</span>
+          <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>Petty Cash Outflows</span>
           <span style={{ fontSize: '1.35rem', fontWeight: 700, color: '#10b981', marginTop: '4px' }}>
             PKR {(metrics?.petty_cash_spent || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
           </span>
@@ -456,13 +456,13 @@ export const ExpensesTab: React.FC = () => {
 
         <div style={{
           background: 'var(--color-surface, #1e222b)',
-          border: '1px solid var(--color-border, #333a48)',
+          border: '1px solid var(--color-border)',
           borderRadius: '10px',
           padding: '16px',
           display: 'flex',
           flexDirection: 'column'
         }}>
-          <span style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary, #94a3b8)' }}>Pending Claims Count</span>
+          <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>Pending Claims Count</span>
           <span style={{ fontSize: '1.35rem', fontWeight: 700, color: '#a855f7', marginTop: '4px' }}>
             {metrics?.pending_claims_count || 0} claims
           </span>
@@ -472,7 +472,7 @@ export const ExpensesTab: React.FC = () => {
       {/* Sub-view Navigation Bar */}
       <div style={{
         display: 'flex',
-        borderBottom: '1px solid var(--color-border, #333a48)',
+        borderBottom: '1px solid var(--color-border)',
         gap: '8px'
       }}>
         {[
@@ -489,7 +489,7 @@ export const ExpensesTab: React.FC = () => {
               background: 'transparent',
               border: 'none',
               borderBottom: subView === tab.key ? '2px solid var(--color-primary, #3b82f6)' : '2px solid transparent',
-              color: subView === tab.key ? '#fff' : 'var(--color-text-secondary, #94a3b8)',
+              color: subView === tab.key ? '#fff' : 'var(--color-text-muted)',
               fontWeight: subView === tab.key ? 600 : 400,
               padding: '10px 16px',
               fontSize: '0.9rem',
@@ -514,7 +514,7 @@ export const ExpensesTab: React.FC = () => {
           backgroundColor: 'var(--color-surface, #1e222b)',
           padding: '12px 16px',
           borderRadius: '8px',
-          border: '1px solid var(--color-border, #333a48)'
+          border: '1px solid var(--color-border)'
         }}>
           <input
             type="text"
@@ -525,9 +525,9 @@ export const ExpensesTab: React.FC = () => {
               flex: '1 1 200px',
               padding: '8px 12px',
               borderRadius: '6px',
-              border: '1px solid var(--color-border, #333a48)',
-              background: 'var(--color-background, #14171f)',
-              color: '#fff',
+              border: '1px solid var(--color-border)',
+              background: 'var(--color-background)',
+              color: 'var(--color-text)',
               fontSize: '0.85rem'
             }}
           />
@@ -538,9 +538,9 @@ export const ExpensesTab: React.FC = () => {
             style={{
               padding: '8px 12px',
               borderRadius: '6px',
-              border: '1px solid var(--color-border, #333a48)',
-              background: 'var(--color-background, #14171f)',
-              color: '#fff',
+              border: '1px solid var(--color-border)',
+              background: 'var(--color-background)',
+              color: 'var(--color-text)',
               fontSize: '0.85rem'
             }}
           >
@@ -560,9 +560,9 @@ export const ExpensesTab: React.FC = () => {
               style={{
                 padding: '8px 12px',
                 borderRadius: '6px',
-                border: '1px solid var(--color-border, #333a48)',
-                background: 'var(--color-background, #14171f)',
-                color: '#fff',
+                border: '1px solid var(--color-border)',
+                background: 'var(--color-background)',
+                color: 'var(--color-text)',
                 fontSize: '0.85rem'
               }}
             >
@@ -579,9 +579,9 @@ export const ExpensesTab: React.FC = () => {
             style={{
               padding: '8px 12px',
               borderRadius: '6px',
-              border: '1px solid var(--color-border, #333a48)',
-              background: 'var(--color-background, #14171f)',
-              color: '#fff',
+              border: '1px solid var(--color-border)',
+              background: 'var(--color-background)',
+              color: 'var(--color-text)',
               fontSize: '0.85rem'
             }}
           >
@@ -625,14 +625,14 @@ export const ExpensesTab: React.FC = () => {
             <div style={{
               background: 'var(--color-surface, #1e222b)',
               borderRadius: '10px',
-              border: '1px solid var(--color-border, #333a48)',
+              border: '1px solid var(--color-border)',
               overflow: 'hidden'
             }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
                 <thead>
                   <tr style={{
-                    backgroundColor: 'rgba(255,255,255,0.02)',
-                    borderBottom: '1px solid var(--color-border, #333a48)',
+                    backgroundColor: 'var(--color-surface-secondary)',
+                    borderBottom: '1px solid var(--color-border)',
                     color: '#94a3b8',
                     textAlign: 'left'
                   }}>
@@ -659,7 +659,7 @@ export const ExpensesTab: React.FC = () => {
                         key={exp.id}
                         onClick={() => setSelectedExpense(exp)}
                         style={{
-                          borderBottom: '1px solid rgba(255,255,255,0.04)',
+                          borderBottom: '1px solid var(--color-border)',
                           cursor: 'pointer',
                           transition: 'background-color 0.15s'
                         }}
@@ -667,14 +667,14 @@ export const ExpensesTab: React.FC = () => {
                         <td style={{ padding: '12px 16px', fontWeight: 600, color: '#38bdf8' }}>
                           {exp.expense_number}
                         </td>
-                        <td style={{ padding: '12px 16px', color: '#cbd5e1' }}>{exp.expense_date}</td>
+                        <td style={{ padding: '12px 16px', color: 'var(--color-text-muted)' }}>{exp.expense_date}</td>
                         <td style={{ padding: '12px 16px' }}>
-                          <div style={{ fontWeight: 600, color: '#f8fafc' }}>{exp.title}</div>
+                          <div style={{ fontWeight: 600, color: 'var(--color-text)' }}>{exp.title}</div>
                           <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
                             {exp.payee ? `Payee: ${exp.payee}` : (exp.vendor_name ? `Vendor: ${exp.vendor_name}` : '')}
                           </div>
                         </td>
-                        <td style={{ padding: '12px 16px', color: '#cbd5e1' }}>
+                        <td style={{ padding: '12px 16px', color: 'var(--color-text-muted)' }}>
                           {exp.category_name || '-'}
                         </td>
                         <td style={{ padding: '12px 16px', color: '#94a3b8' }}>
@@ -684,7 +684,7 @@ export const ExpensesTab: React.FC = () => {
                             exp.cost_center_name || exp.site_name || 'Company Wide'
                           )}
                         </td>
-                        <td style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 700, color: '#f8fafc' }}>
+                        <td style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 700, color: 'var(--color-text)' }}>
                           {parseFloat(exp.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                         </td>
                         <td style={{ padding: '12px 16px' }}>{getStatusBadge(exp.status)}</td>
@@ -695,8 +695,8 @@ export const ExpensesTab: React.FC = () => {
                               setSelectedExpense(exp);
                             }}
                             style={{
-                              background: 'rgba(255,255,255,0.06)',
-                              border: '1px solid var(--color-border, #333a48)',
+                              background: 'var(--color-surface-secondary)',
+                              border: '1px solid var(--color-border)',
                               borderRadius: '4px',
                               color: '#38bdf8',
                               padding: '4px 10px',
@@ -720,14 +720,14 @@ export const ExpensesTab: React.FC = () => {
             <div style={{
               background: 'var(--color-surface, #1e222b)',
               borderRadius: '10px',
-              border: '1px solid var(--color-border, #333a48)',
+              border: '1px solid var(--color-border)',
               overflow: 'hidden'
             }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
                 <thead>
                   <tr style={{
-                    backgroundColor: 'rgba(255,255,255,0.02)',
-                    borderBottom: '1px solid var(--color-border, #333a48)',
+                    backgroundColor: 'var(--color-surface-secondary)',
+                    borderBottom: '1px solid var(--color-border)',
                     color: '#94a3b8',
                     textAlign: 'left'
                   }}>
@@ -754,7 +754,7 @@ export const ExpensesTab: React.FC = () => {
                         key={claim.id}
                         onClick={() => setSelectedExpense(claim)}
                         style={{
-                          borderBottom: '1px solid rgba(255,255,255,0.04)',
+                          borderBottom: '1px solid var(--color-border)',
                           cursor: 'pointer',
                           transition: 'background-color 0.15s'
                         }}
@@ -762,8 +762,8 @@ export const ExpensesTab: React.FC = () => {
                         <td style={{ padding: '12px 16px', fontWeight: 600, color: '#10b981' }}>
                           {claim.expense_number}
                         </td>
-                        <td style={{ padding: '12px 16px', color: '#cbd5e1' }}>{claim.expense_date}</td>
-                        <td style={{ padding: '12px 16px', fontWeight: 600, color: '#f8fafc' }}>
+                        <td style={{ padding: '12px 16px', color: 'var(--color-text-muted)' }}>{claim.expense_date}</td>
+                        <td style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text)' }}>
                           {claim.employee_name || claim.payee}
                         </td>
                         <td style={{ padding: '12px 16px' }}>
@@ -777,7 +777,7 @@ export const ExpensesTab: React.FC = () => {
                         <td style={{ padding: '12px 16px', color: '#94a3b8' }}>
                           {claim.cost_center_name || 'General'}
                         </td>
-                        <td style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 700, color: '#f8fafc' }}>
+                        <td style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 700, color: 'var(--color-text)' }}>
                           {parseFloat(claim.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                         </td>
                         <td style={{ padding: '12px 16px' }}>{getStatusBadge(claim.status)}</td>
@@ -788,8 +788,8 @@ export const ExpensesTab: React.FC = () => {
                               setSelectedExpense(claim);
                             }}
                             style={{
-                              background: 'rgba(255,255,255,0.06)',
-                              border: '1px solid var(--color-border, #333a48)',
+                              background: 'var(--color-border)',
+                              border: '1px solid var(--color-border)',
                               borderRadius: '4px',
                               color: '#10b981',
                               padding: '4px 10px',
@@ -824,7 +824,7 @@ export const ExpensesTab: React.FC = () => {
                     gridColumn: '1 / -1',
                     background: 'var(--color-surface, #1e222b)',
                     borderRadius: '10px',
-                    border: '1px solid var(--color-border, #333a48)'
+                    border: '1px solid var(--color-border)'
                   }}>
                     No Petty Cash treasury accounts configured yet.
                   </div>
@@ -834,7 +834,7 @@ export const ExpensesTab: React.FC = () => {
                       key={pc.id}
                       style={{
                         background: 'var(--color-surface, #1e222b)',
-                        border: '1px solid var(--color-border, #333a48)',
+                        border: '1px solid var(--color-border)',
                         borderRadius: '10px',
                         padding: '20px',
                         display: 'flex',
@@ -867,7 +867,7 @@ export const ExpensesTab: React.FC = () => {
                         display: 'grid',
                         gridTemplateColumns: '1fr 1fr',
                         gap: '10px',
-                        backgroundColor: 'rgba(255,255,255,0.02)',
+                        backgroundColor: 'var(--color-surface-secondary)',
                         padding: '12px',
                         borderRadius: '6px'
                       }}>
@@ -887,7 +887,7 @@ export const ExpensesTab: React.FC = () => {
                       </div>
 
                       <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
-                        Custodian: <strong style={{ color: '#fff' }}>{pc.custodian_name || 'Unassigned'}</strong>
+                        Custodian: <strong style={{ color: 'var(--color-text)' }}>{pc.custodian_name || 'Unassigned'}</strong>
                       </div>
 
                       <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
@@ -911,9 +911,9 @@ export const ExpensesTab: React.FC = () => {
                           onClick={() => setPettyCashModalData({ account: pc, mode: 'EXPENSE' })}
                           style={{
                             flex: 1,
-                            background: 'rgba(255,255,255,0.06)',
-                            border: '1px solid var(--color-border, #333a48)',
-                            color: '#fff',
+                            background: 'var(--color-surface-secondary)',
+                            border: '1px solid var(--color-border)',
+                            color: 'var(--color-text)',
                             padding: '8px 12px',
                             borderRadius: '6px',
                             fontWeight: 500,
@@ -936,14 +936,14 @@ export const ExpensesTab: React.FC = () => {
             <div style={{
               background: 'var(--color-surface, #1e222b)',
               borderRadius: '10px',
-              border: '1px solid var(--color-border, #333a48)',
+              border: '1px solid var(--color-border)',
               overflow: 'hidden'
             }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
                 <thead>
                   <tr style={{
-                    backgroundColor: 'rgba(255,255,255,0.02)',
-                    borderBottom: '1px solid var(--color-border, #333a48)',
+                    backgroundColor: 'var(--color-surface-secondary)',
+                    borderBottom: '1px solid var(--color-border)',
                     color: '#94a3b8',
                     textAlign: 'left'
                   }}>
@@ -969,14 +969,14 @@ export const ExpensesTab: React.FC = () => {
                       <tr
                         key={adv.id}
                         style={{
-                          borderBottom: '1px solid rgba(255,255,255,0.04)'
+                          borderBottom: '1px solid var(--color-border)'
                         }}
                       >
                         <td style={{ padding: '12px 16px', fontWeight: 600, color: '#38bdf8' }}>
                           {adv.advance_number}
                         </td>
-                        <td style={{ padding: '12px 16px', color: '#cbd5e1' }}>{adv.advance_date}</td>
-                        <td style={{ padding: '12px 16px', fontWeight: 600, color: '#f8fafc' }}>
+                        <td style={{ padding: '12px 16px', color: 'var(--color-text-muted)' }}>{adv.advance_date}</td>
+                        <td style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text)' }}>
                           {adv.employee_name}
                         </td>
                         <td style={{ padding: '12px 16px' }}>
@@ -1118,14 +1118,14 @@ export const ExpensesTab: React.FC = () => {
             <div style={{
               background: 'var(--color-surface, #1e222b)',
               borderRadius: '10px',
-              border: '1px solid var(--color-border, #333a48)',
+              border: '1px solid var(--color-border)',
               overflow: 'hidden'
             }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
                 <thead>
                   <tr style={{
-                    backgroundColor: 'rgba(255,255,255,0.02)',
-                    borderBottom: '1px solid var(--color-border, #333a48)',
+                    backgroundColor: 'var(--color-surface-secondary)',
+                    borderBottom: '1px solid var(--color-border)',
                     color: '#94a3b8',
                     textAlign: 'left'
                   }}>
@@ -1138,11 +1138,11 @@ export const ExpensesTab: React.FC = () => {
                 </thead>
                 <tbody>
                   {categories.map(cat => (
-                    <tr key={cat.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                      <td style={{ padding: '12px 16px', fontWeight: 600, color: '#f8fafc' }}>{cat.name}</td>
+                    <tr key={cat.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
+                      <td style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text)' }}>{cat.name}</td>
                       <td style={{ padding: '12px 16px', color: '#38bdf8' }}>{cat.code || '-'}</td>
                       <td style={{ padding: '12px 16px', color: '#94a3b8' }}>{cat.description || '-'}</td>
-                      <td style={{ padding: '12px 16px', color: '#cbd5e1' }}>
+                      <td style={{ padding: '12px 16px', color: 'var(--color-text-muted)' }}>
                         {cat.default_expense_account_name ? `${cat.default_expense_account_name} (${cat.default_expense_account_code})` : 'Auto-mapped'}
                       </td>
                       <td style={{ padding: '12px 16px' }}>
@@ -1260,12 +1260,12 @@ export const ExpensesTab: React.FC = () => {
         }}>
           <div style={{
             background: 'var(--color-surface, #1e222b)',
-            border: '1px solid var(--color-border, #333a48)',
+            border: '1px solid var(--color-border)',
             borderRadius: '10px',
             width: '100%',
             maxWidth: '480px',
             padding: '20px',
-            color: '#fff'
+            color: 'var(--color-text)'
           }}>
             <h4 style={{ margin: '0 0 6px', fontSize: '1.1rem' }}>Disburse Employee Advance</h4>
             <p style={{ margin: '0 0 16px', fontSize: '0.85rem', color: '#94a3b8' }}>
@@ -1283,9 +1283,9 @@ export const ExpensesTab: React.FC = () => {
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.85rem'
                   }}
                 >
@@ -1306,9 +1306,9 @@ export const ExpensesTab: React.FC = () => {
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.85rem'
                   }}
                 >
@@ -1330,9 +1330,9 @@ export const ExpensesTab: React.FC = () => {
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.85rem'
                   }}
                 />
@@ -1344,8 +1344,8 @@ export const ExpensesTab: React.FC = () => {
                   onClick={() => setPayingAdvance(null)}
                   style={{
                     background: 'transparent',
-                    border: '1px solid var(--color-border, #333a48)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    color: 'var(--color-text)',
                     borderRadius: '6px',
                     padding: '8px 14px',
                     fontSize: '0.85rem',
@@ -1393,12 +1393,12 @@ export const ExpensesTab: React.FC = () => {
         }}>
           <div style={{
             background: 'var(--color-surface, #1e222b)',
-            border: '1px solid var(--color-border, #333a48)',
+            border: '1px solid var(--color-border)',
             borderRadius: '10px',
             width: '100%',
             maxWidth: '440px',
             padding: '20px',
-            color: '#fff'
+            color: 'var(--color-text)'
           }}>
             <h4 style={{ margin: '0 0 14px', fontSize: '1.1rem' }}>Create Expense Category</h4>
 
@@ -1415,9 +1415,9 @@ export const ExpensesTab: React.FC = () => {
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.85rem'
                   }}
                 />
@@ -1434,9 +1434,9 @@ export const ExpensesTab: React.FC = () => {
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.85rem'
                   }}
                 />
@@ -1453,9 +1453,9 @@ export const ExpensesTab: React.FC = () => {
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.85rem'
                   }}
                 />
@@ -1467,8 +1467,8 @@ export const ExpensesTab: React.FC = () => {
                   onClick={() => setShowNewCategoryModal(false)}
                   style={{
                     background: 'transparent',
-                    border: '1px solid var(--color-border, #333a48)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    color: 'var(--color-text)',
                     borderRadius: '6px',
                     padding: '8px 14px',
                     fontSize: '0.85rem',

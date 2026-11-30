@@ -146,7 +146,7 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
     >
       <div
         style={{
-          backgroundColor: 'var(--color-surface, #1e293b)',
+          backgroundColor: 'var(--color-surface)',
           borderRadius: '12px',
           width: '950px',
           maxWidth: '95vw',
@@ -154,15 +154,15 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
           display: 'flex',
           flexDirection: 'column',
           boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)',
-          border: '1px solid var(--color-border, #334155)',
-          color: 'var(--color-text, #f8fafc)',
+          border: '1px solid var(--color-border)',
+          color: 'var(--color-text)',
         }}
       >
         {/* Header */}
         <div
           style={{
             padding: '20px 24px',
-            borderBottom: '1px solid var(--color-border, #334155)',
+            borderBottom: '1px solid var(--color-border)',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
@@ -170,7 +170,7 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
         >
           <div>
             <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600 }}>Purchasing Item & Category Account Mappings</h2>
-            <p style={{ margin: '4px 0 0', fontSize: '12px', color: 'var(--color-text-secondary, #94a3b8)' }}>
+            <p style={{ margin: '4px 0 0', fontSize: '12px', color: 'var(--color-text-muted)' }}>
               Configure deterministic debit account rules by Specific Item, Inventory Category, or Expense Category.
             </p>
           </div>
@@ -181,7 +181,7 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
               border: 'none',
               fontSize: '20px',
               cursor: 'pointer',
-              color: 'var(--color-text-secondary, #94a3b8)',
+              color: 'var(--color-text-muted)',
             }}
           >
             ✕
@@ -210,8 +210,8 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
             style={{
               padding: '16px',
               borderRadius: '8px',
-              backgroundColor: 'var(--color-surface-sunken, #0f172a)',
-              border: '1px solid var(--color-border, #334155)',
+              backgroundColor: 'var(--color-background)',
+              border: '1px solid var(--color-border)',
               display: 'flex',
               flexDirection: 'column',
               gap: '12px',
@@ -230,9 +230,9 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
                     width: '100%',
                     padding: '6px 10px',
                     borderRadius: '6px',
-                    backgroundColor: 'var(--color-surface, #1e293b)',
-                    border: '1px solid var(--color-border, #334155)',
-                    color: 'var(--color-text, #f8fafc)',
+                    backgroundColor: 'var(--color-surface)',
+                    border: '1px solid var(--color-border)',
+                    color: 'var(--color-text)',
                     fontSize: '12px',
                   }}
                 >
@@ -254,9 +254,9 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
                       width: '100%',
                       padding: '6px 10px',
                       borderRadius: '6px',
-                      backgroundColor: 'var(--color-surface, #1e293b)',
-                      border: '1px solid var(--color-border, #334155)',
-                      color: 'var(--color-text, #f8fafc)',
+                      backgroundColor: 'var(--color-surface)',
+                      border: '1px solid var(--color-border)',
+                      color: 'var(--color-text)',
                       fontSize: '12px',
                     }}
                   >
@@ -281,9 +281,9 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
                       width: '100%',
                       padding: '6px 10px',
                       borderRadius: '6px',
-                      backgroundColor: 'var(--color-surface, #1e293b)',
-                      border: '1px solid var(--color-border, #334155)',
-                      color: 'var(--color-text, #f8fafc)',
+                      backgroundColor: 'var(--color-surface)',
+                      border: '1px solid var(--color-border)',
+                      color: 'var(--color-text)',
                       fontSize: '12px',
                     }}
                   >
@@ -308,9 +308,9 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
                       width: '100%',
                       padding: '6px 10px',
                       borderRadius: '6px',
-                      backgroundColor: 'var(--color-surface, #1e293b)',
-                      border: '1px solid var(--color-border, #334155)',
-                      color: 'var(--color-text, #f8fafc)',
+                      backgroundColor: 'var(--color-surface)',
+                      border: '1px solid var(--color-border)',
+                      color: 'var(--color-text)',
                       fontSize: '12px',
                     }}
                   >
@@ -334,9 +334,9 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
                     width: '100%',
                     padding: '6px 10px',
                     borderRadius: '6px',
-                    backgroundColor: 'var(--color-surface, #1e293b)',
-                    border: '1px solid var(--color-border, #334155)',
-                    color: 'var(--color-text, #f8fafc)',
+                    backgroundColor: 'var(--color-surface)',
+                    border: '1px solid var(--color-border)',
+                    color: 'var(--color-text)',
                     fontSize: '12px',
                   }}
                 >
@@ -359,9 +359,9 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
                     width: '100%',
                     padding: '6px 10px',
                     borderRadius: '6px',
-                    backgroundColor: 'var(--color-surface, #1e293b)',
-                    border: '1px solid var(--color-border, #334155)',
-                    color: 'var(--color-text, #f8fafc)',
+                    backgroundColor: 'var(--color-surface)',
+                    border: '1px solid var(--color-border)',
+                    color: 'var(--color-text)',
                     fontSize: '12px',
                   }}
                 >
@@ -385,9 +385,9 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
                   flex: 1,
                   padding: '6px 10px',
                   borderRadius: '6px',
-                  backgroundColor: 'var(--color-surface, #1e293b)',
-                  border: '1px solid var(--color-border, #334155)',
-                  color: 'var(--color-text, #f8fafc)',
+                  backgroundColor: 'var(--color-surface)',
+                  border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)',
                   fontSize: '12px',
                 }}
               />
@@ -418,7 +418,7 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
             </div>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
               <thead>
-                <tr style={{ borderBottom: '1px solid var(--color-border, #334155)', color: 'var(--color-text-secondary, #94a3b8)' }}>
+                <tr style={{ borderBottom: '1px solid var(--color-border)', color: 'var(--color-text-muted)' }}>
                   <th style={{ textAlign: 'left', padding: '8px' }}>Precedence / Target</th>
                   <th style={{ textAlign: 'left', padding: '8px' }}>Classification</th>
                   <th style={{ textAlign: 'left', padding: '8px' }}>Target Debit GL Account</th>
@@ -433,13 +433,13 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
                   </tr>
                 ) : mappings.length === 0 ? (
                   <tr>
-                    <td colSpan={5} style={{ textAlign: 'center', padding: '16px', color: 'var(--color-text-secondary, #94a3b8)' }}>
+                    <td colSpan={5} style={{ textAlign: 'center', padding: '16px', color: 'var(--color-text-muted)' }}>
                       No custom mapping rules configured. Defaulting to Company Configuration settings.
                     </td>
                   </tr>
                 ) : (
                   mappings.map((m) => (
-                    <tr key={m.id} style={{ borderBottom: '1px solid var(--color-border, #334155)' }}>
+                    <tr key={m.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                       <td style={{ padding: '8px' }}>
                         {m.item_name ? (
                           <div>
@@ -464,13 +464,13 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
                           </div>
                         )}
                       </td>
-                      <td style={{ padding: '8px', color: 'var(--color-text-secondary, #94a3b8)' }}>
+                      <td style={{ padding: '8px', color: 'var(--color-text-muted)' }}>
                         {m.account_classification}
                       </td>
                       <td style={{ padding: '8px' }}>
                         <span style={{ fontWeight: 600, color: '#38bdf8' }}>{m.debit_account_code}</span> — {m.debit_account_name}
                       </td>
-                      <td style={{ padding: '8px', color: 'var(--color-text-secondary, #94a3b8)' }}>{m.notes || '—'}</td>
+                      <td style={{ padding: '8px', color: 'var(--color-text-muted)' }}>{m.notes || '—'}</td>
                       <td style={{ padding: '8px', textAlign: 'center' }}>
                         <button
                           onClick={() => handleDelete(m.id)}
@@ -499,7 +499,7 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
         <div
           style={{
             padding: '14px 24px',
-            borderTop: '1px solid var(--color-border, #334155)',
+            borderTop: '1px solid var(--color-border)',
             display: 'flex',
             justifyContent: 'flex-end',
           }}
@@ -509,9 +509,9 @@ export const PurchasingMappingsModal: React.FC<PurchasingMappingsModalProps> = (
             style={{
               padding: '6px 16px',
               borderRadius: '6px',
-              backgroundColor: 'var(--color-surface-hover, #334155)',
+              backgroundColor: 'var(--color-surface-secondary)',
               border: '1px solid var(--color-border, #475569)',
-              color: 'var(--color-text, #f8fafc)',
+              color: 'var(--color-text)',
               fontSize: '13px',
               cursor: 'pointer',
             }}

@@ -31,12 +31,17 @@ export const AddServiceLineModal: React.FC<AddServiceLineModalProps> = ({
     const [shiftHours, setShiftHours] = useState<string>('12_HOURS');
     const [otRate, setOtRate] = useState<number | string>(0);
     const [notes, setNotes] = useState<string>('');
+    const [effectiveFrom, setEffectiveFrom] = useState<string>('');
+    const [changeSummary, setChangeSummary] = useState<string>('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
     // Synchronize form state whenever editingLine changes or modal opens
     useEffect(() => {
         if (!isOpen) return;
+        const todayStr = new Date().toISOString().slice(0, 10);
+        setEffectiveFrom(todayStr);
+        setChangeSummary('');
 
         if (editingLine) {
             const locId = (editingLine.location as any)?.id || editingLine.location || (locations[0]?.id || '');
@@ -77,6 +82,10 @@ export const AddServiceLineModal: React.FC<AddServiceLineModalProps> = ({
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (!effectiveFrom) {
+            setError('Effective From Date is compulsory for adding or updating requirements.');
+            return;
+        }
         setLoading(true);
         setError(null);
         try {
@@ -93,11 +102,15 @@ export const AddServiceLineModal: React.FC<AddServiceLineModalProps> = ({
                 single_ot_rate: Number(otRate) || 0,
                 double_ot_rate: Number(otRate) || 0,
                 ot_rate: Number(otRate) || 0,
-                notes
-            });
+                notes,
+                effective_from: effectiveFrom,
+                change_summary: changeSummary.trim() || undefined,
+            } as any);
             onClose();
         } catch (err: any) {
-            setError(err?.response?.data?.error || err?.response?.data?.detail || err?.message || 'Failed to save service line.');
+            const d = err?.response?.data;
+            const effErr = Array.isArray(d?.effective_from) ? d.effective_from[0] : d?.effective_from;
+            setError(effErr || d?.error || d?.detail || err?.message || 'Failed to save service line.');
         } finally {
             setLoading(false);
         }
@@ -633,6 +646,69 @@ export const AddServiceLineModal: React.FC<AddServiceLineModalProps> = ({
                                                 PKR {Math.round(grossMargin).toLocaleString()}
                                             </div>
                                         </div>
+                                    </div>
+                                </div>
+
+                                {/* Compulsory Effective Date Panel */}
+                                <div style={{
+                                    padding: '12px 14px',
+                                    borderRadius: '10px',
+                                    background: 'rgba(245, 158, 11, 0.08)',
+                                    border: '1px solid rgba(245, 158, 11, 0.35)',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '8px'
+                                }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+                                        <label style={{ fontSize: '12px', fontWeight: 700, color: '#92400e' }}>
+                                            Effective From Date * (Compulsory)
+                                        </label>
+                                        <div style={{ display: 'flex', gap: '4px' }}>
+                                            {[
+                                                { label: 'Today', val: new Date().toISOString().slice(0, 10) },
+                                                { label: '1st of Month', val: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-01` },
+                                                { label: '1st Next Mo', val: (() => { const d = new Date(); d.setMonth(d.getMonth() + 1, 1); return d.toISOString().slice(0, 10); })() },
+                                            ].map(opt => (
+                                                <button
+                                                    key={opt.label}
+                                                    type="button"
+                                                    onClick={() => setEffectiveFrom(opt.val)}
+                                                    style={{
+                                                        fontSize: '10px', fontWeight: 700, padding: '2px 7px', borderRadius: '5px',
+                                                        border: '1px solid rgba(217, 119, 6, 0.4)', cursor: 'pointer',
+                                                        background: effectiveFrom === opt.val ? '#d97706' : '#ffffff',
+                                                        color: effectiveFrom === opt.val ? '#ffffff' : '#92400e',
+                                                    }}
+                                                >
+                                                    {opt.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: '8px' }}>
+                                        <input
+                                            type="date"
+                                            required
+                                            value={effectiveFrom}
+                                            onChange={(e) => setEffectiveFrom(e.target.value)}
+                                            style={{
+                                                padding: '7px 10px', borderRadius: '6px',
+                                                border: '1px solid rgba(217, 119, 6, 0.5)', background: '#ffffff', fontSize: '12.5px', fontWeight: 600
+                                            }}
+                                        />
+                                        <input
+                                            type="text"
+                                            placeholder="Reason / note (optional)"
+                                            value={changeSummary}
+                                            onChange={(e) => setChangeSummary(e.target.value)}
+                                            style={{
+                                                padding: '7px 10px', borderRadius: '6px',
+                                                border: '1px solid var(--color-border)', background: '#ffffff', fontSize: '12px'
+                                            }}
+                                        />
+                                    </div>
+                                    <div style={{ fontSize: '11px', color: '#92400e', lineHeight: 1.35 }}>
+                                        Changes apply strictly from this date onward across Monthly Muster, Finance Invoices & Operations. Dates before keep old values.
                                     </div>
                                 </div>
                             </div>

@@ -105,13 +105,13 @@ export const SettleAdvanceModal: React.FC<SettleAdvanceModalProps> = ({
     }}>
       <div style={{
         background: 'var(--color-surface, #1e222b)',
-        border: '1px solid var(--color-border, #333a48)',
+        border: '1px solid var(--color-border)',
         borderRadius: '12px',
         width: '100%',
         maxWidth: '680px',
         maxHeight: '90vh',
         overflowY: 'auto',
-        color: 'var(--color-text, #fff)',
+        color: 'var(--color-text)',
         boxShadow: '0 20px 40px rgba(0,0,0,0.5)',
         display: 'flex',
         flexDirection: 'column'
@@ -119,7 +119,7 @@ export const SettleAdvanceModal: React.FC<SettleAdvanceModalProps> = ({
         {/* Header */}
         <div style={{
           padding: '20px 24px',
-          borderBottom: '1px solid var(--color-border, #333a48)',
+          borderBottom: '1px solid var(--color-border)',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center'
@@ -128,7 +128,7 @@ export const SettleAdvanceModal: React.FC<SettleAdvanceModalProps> = ({
             <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 600 }}>
               Settle Advance: {advance.advance_number}
             </h3>
-            <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--color-text-secondary, #94a3b8)' }}>
+            <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
               Employee: <strong>{advance.employee_name}</strong> | Outstanding Balance: <strong style={{ color: '#38bdf8' }}>PKR {outstanding.toLocaleString()}</strong>
             </p>
           </div>
@@ -137,7 +137,7 @@ export const SettleAdvanceModal: React.FC<SettleAdvanceModalProps> = ({
             style={{
               background: 'transparent',
               border: 'none',
-              color: 'var(--color-text-secondary, #94a3b8)',
+              color: 'var(--color-text-muted)',
               fontSize: '1.5rem',
               cursor: 'pointer',
               lineHeight: 1
@@ -175,8 +175,8 @@ export const SettleAdvanceModal: React.FC<SettleAdvanceModalProps> = ({
               <div style={{
                 padding: '14px',
                 borderRadius: '6px',
-                background: 'rgba(255,255,255,0.02)',
-                border: '1px dashed var(--color-border, #333a48)',
+                background: 'var(--color-surface-secondary)',
+                border: '1px dashed var(--color-border)',
                 textAlign: 'center',
                 color: '#94a3b8',
                 fontSize: '0.85rem'
@@ -187,7 +187,7 @@ export const SettleAdvanceModal: React.FC<SettleAdvanceModalProps> = ({
               <div style={{
                 maxHeight: '180px',
                 overflowY: 'auto',
-                border: '1px solid var(--color-border, #333a48)',
+                border: '1px solid var(--color-border)',
                 borderRadius: '6px'
               }}>
                 {candidateExpenses.map(exp => {
@@ -201,7 +201,7 @@ export const SettleAdvanceModal: React.FC<SettleAdvanceModalProps> = ({
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         padding: '10px 14px',
-                        borderBottom: '1px solid rgba(255,255,255,0.04)',
+                        borderBottom: '1px solid var(--color-border)',
                         backgroundColor: isSelected ? 'rgba(59, 130, 246, 0.15)' : 'transparent',
                         cursor: 'pointer'
                       }}
@@ -233,8 +233,8 @@ export const SettleAdvanceModal: React.FC<SettleAdvanceModalProps> = ({
           <div style={{
             padding: '14px',
             borderRadius: '8px',
-            background: 'rgba(255,255,255,0.02)',
-            border: '1px solid var(--color-border, #333a48)'
+            background: 'var(--color-surface-secondary)',
+            border: '1px solid var(--color-border)'
           }}>
             <h4 style={{ margin: '0 0 10px', fontSize: '0.95rem', fontWeight: 600 }}>
               2. Unspent Cash Returned to Treasury (Optional)
@@ -255,9 +255,9 @@ export const SettleAdvanceModal: React.FC<SettleAdvanceModalProps> = ({
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.85rem'
                   }}
                 />
@@ -275,9 +275,9 @@ export const SettleAdvanceModal: React.FC<SettleAdvanceModalProps> = ({
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.85rem'
                   }}
                 >
@@ -326,16 +326,16 @@ export const SettleAdvanceModal: React.FC<SettleAdvanceModalProps> = ({
             gap: '12px',
             marginTop: '8px',
             paddingTop: '16px',
-            borderTop: '1px solid var(--color-border, #333a48)'
+            borderTop: '1px solid var(--color-border)'
           }}>
             <button
               type="button"
               onClick={onClose}
               style={{
                 background: 'transparent',
-                border: '1px solid var(--color-border, #333a48)',
+                border: '1px solid var(--color-border)',
                 borderRadius: '6px',
-                color: 'var(--color-text, #fff)',
+                color: 'var(--color-text)',
                 padding: '10px 18px',
                 fontSize: '0.9rem',
                 cursor: 'pointer'

@@ -141,7 +141,7 @@ export interface Employee {
     education?: string;
     marital_status?: 'SINGLE' | 'MARRIED' | 'DIVORCED' | 'WIDOWED';
     background_type?: 'CIVILIAN' | 'EX_ARMY' | string;
-    employment_status: 'ACTIVE' | 'INACTIVE' | 'SUSPENDED' | 'RESIGNED' | 'TERMINATED' | 'JUMP' | 'OSL' | 'OSL_CONFIRMED';
+    employment_status: 'ACTIVE' | 'INACTIVE' | 'SUSPENDED' | 'RESIGNED' | 'TERMINATED' | 'DISCHARGED' | 'JUMP' | 'OSL' | 'OSL_CONFIRMED';
     is_active: boolean;
     phone_number?: string;
     is_blacklisted?: boolean;

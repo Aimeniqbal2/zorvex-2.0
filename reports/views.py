@@ -18,6 +18,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from platform_core.permissions import ModulePermission
 from reports.services import (
     DashboardReportingService,
+    FinancialReportingService,
     FinancialStatementsReportingService,
     HRAnalyticsReportingService,
     OperationsMetricsReportingService,

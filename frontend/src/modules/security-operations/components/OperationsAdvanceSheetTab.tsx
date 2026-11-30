@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../../../components/ui/Button';
 import { useToastStore } from '../../../stores/toastStore';
 import type {
   OpsAdvanceBuilderResponse,
   OpsAdvanceBuilderRow,
+  OpsAdvanceImportResult,
   OpsAdvanceSheetItem,
 } from '../api';
 import {
@@ -11,6 +12,7 @@ import {
   fetchOpsAdvanceBuilder,
   fetchOpsAdvanceSheetDetail,
   fetchOpsAdvanceSheets,
+  importOpsAdvanceExcel,
   makeOpsAdvanceSheet,
   updateOpsAdvanceDraft,
 } from '../api';
@@ -134,6 +136,9 @@ export const OperationsAdvanceSheetTab: React.FC = () => {
   const [rows, setRows] = useState<OpsAdvanceBuilderRow[]>([]);
   const [loadingBuilder, setLoadingBuilder] = useState(false);
   const [makingSheet, setMakingSheet] = useState(false);
+  const [importingExcel, setImportingExcel] = useState(false);
+  const [importSummary, setImportSummary] = useState<OpsAdvanceImportResult | null>(null);
+  const excelInputRef = useRef<HTMLInputElement>(null);
 
   const [sheets, setSheets] = useState<OpsAdvanceSheetItem[]>([]);
   const [loadingSheets, setLoadingSheets] = useState(false);
@@ -176,7 +181,28 @@ export const OperationsAdvanceSheetTab: React.FC = () => {
 
   const handleMonthChange = (m: string) => {
     setSelectedMonth(m);
+    setImportSummary(null);
     loadBuilder(m);
+  };
+
+  const handleExcelFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const targetMonth = builderData?.month || (selectedMonth === 'AUTO' ? '' : selectedMonth);
+    setImportingExcel(true);
+    try {
+      const res = await importOpsAdvanceExcel(targetMonth, file);
+      setImportSummary(res);
+      useToastStore.getState().success(res.message);
+      await loadBuilder(res.month || targetMonth || 'AUTO');
+    } catch (err: any) {
+      useToastStore.getState().error(
+        err?.response?.data?.detail || 'Failed to import advances from Excel file.'
+      );
+    } finally {
+      setImportingExcel(false);
+    }
   };
 
   const handleAmountChange = (empId: string, valStr: string) => {
@@ -389,6 +415,23 @@ export const OperationsAdvanceSheetTab: React.FC = () => {
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+              <input
+                ref={excelInputRef}
+                type="file"
+                accept=".xlsx,.xlsm"
+                style={{ display: 'none' }}
+                onChange={handleExcelFileSelected}
+              />
+              <Button
+                variant="secondary"
+                onClick={() => excelInputRef.current?.click()}
+                loading={importingExcel}
+                disabled={loadingBuilder || makingSheet}
+                title="Upload Excel file with Employee Code and Advance columns to populate Advance amounts"
+              >
+                <i className="bx bx-upload" style={{ marginRight: '6px' }}></i>
+                Import Advance Excel
+              </Button>
               <div style={{ fontSize: '12.5px', padding: '6px 12px', borderRadius: '6px', background: 'var(--color-surface-secondary)', border: '1px solid var(--color-border)' }}>
                 New Draft: <strong>{draftStats.count}</strong> Emp &bull; <strong>{fmtPkr(draftStats.total)}</strong>
               </div>
@@ -403,6 +446,53 @@ export const OperationsAdvanceSheetTab: React.FC = () => {
               </Button>
             </div>
           </div>
+
+          {importSummary && (
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '12px',
+                flexWrap: 'wrap',
+                padding: '10px 14px',
+                borderRadius: '8px',
+                border: importSummary.unmatched_count > 0 ? '1px solid rgba(245, 158, 11, 0.45)' : '1px solid rgba(16, 185, 129, 0.4)',
+                background: importSummary.unmatched_count > 0 ? 'rgba(245, 158, 11, 0.08)' : 'rgba(16, 185, 129, 0.08)',
+                fontSize: '12.5px',
+              }}
+            >
+              <div>
+                <strong>Excel Imported ({importSummary.month}):</strong>{' '}
+                Matched <strong>{importSummary.matched_count}</strong> employee(s) &bull; Total{' '}
+                <strong>{fmtPkr(importSummary.total_imported_amount)}</strong>. Review amounts below and click{' '}
+                <strong>Make Advance Sheet</strong> when ready.
+                {importSummary.unmatched_count > 0 && (
+                  <div style={{ marginTop: '4px', color: '#b45309', fontSize: '12px' }}>
+                    Unmatched Employee Code(s) ({importSummary.unmatched_count}):{' '}
+                    <span style={{ fontFamily: 'monospace' }}>
+                      {importSummary.unmatched_codes.join(', ')}
+                    </span>
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setImportSummary(null)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  fontSize: '16px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  color: 'var(--color-text-muted)',
+                }}
+                title="Dismiss summary"
+              >
+                ×
+              </button>
+            </div>
+          )}
 
           <div style={{ border: '1px solid var(--color-border)', borderRadius: '10px', overflow: 'auto', maxHeight: '600px', background: 'var(--color-surface)' }}>
             {loadingBuilder ? (

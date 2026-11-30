@@ -204,7 +204,14 @@ class RecoveryService:
         invoices = ClientInvoice.objects.filter(
             company=company,
             is_deleted=False
-        ).exclude(status__in=[ClientInvoiceStatus.PAID, ClientInvoiceStatus.CANCELLED, ClientInvoiceStatus.CREDITED]).select_related('client', 'contract')
+        ).exclude(
+            status__in=[
+                ClientInvoiceStatus.DRAFT,
+                ClientInvoiceStatus.PAID,
+                ClientInvoiceStatus.CANCELLED,
+                ClientInvoiceStatus.CREDITED,
+            ]
+        ).select_related('client', 'contract')
 
         queue = []
         for inv in invoices:

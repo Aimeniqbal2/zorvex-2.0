@@ -14,7 +14,7 @@ from billing.models import ClientInvoice, ClientReceipt
 from hrm.models import Employee, WorkforceAttendance
 from purchasing.models import ProcurementDocument
 
-EXECUTIVE_ROLES = {'owner', 'ceo', 'company_admin', 'super_admin', 'admin'}
+EXECUTIVE_ROLES = {'owner', 'ceo', 'coo', 'company_admin', 'super_admin', 'admin'}
 
 def is_executive_user(user):
     if not user or not user.is_authenticated:
@@ -22,7 +22,15 @@ def is_executive_user(user):
     if user.is_superuser or user.is_staff:
         return True
     user_role = str(getattr(user, 'role', '')).lower()
-    return user_role in EXECUTIVE_ROLES
+    if user_role in EXECUTIVE_ROLES:
+        return True
+    crole = getattr(user, 'company_role', None)
+    if crole:
+        code = str(getattr(crole, 'code', '') or '').strip().lower()
+        name = str(getattr(crole, 'name', '') or '').strip().lower()
+        if code in EXECUTIVE_ROLES or name in {'ceo', 'coo', 'company admin', 'owner', 'super admin'}:
+            return True
+    return False
 
 
 def resolve_company(request):
@@ -349,6 +357,20 @@ class ExecutiveCommandAPIView(APIView):
         retention_health = min(100, max(30, int(100 - (attrition_rate_pct * 5))))
         overall_health = int((fin_health * 0.35) + (ops_health * 0.25) + (cash_health * 0.25) + (retention_health * 0.15))
 
+        # -------------------------------------------------------------
+        # 8. Enterprise Blacklist Governance Summary & List
+        # -------------------------------------------------------------
+        from hrm.models import BlacklistedIndividual
+        from hrm.serializers import BlacklistedIndividualSerializer
+        from hrm.views import is_ceo_coo_or_admin
+
+        bl_qs = BlacklistedIndividual.objects.filter(
+            company=company, is_deleted=False
+        ).select_related('employee', 'employee__designation', 'employee__department', 'blacklisted_by', 'removed_by').order_by('-is_active_blacklist', '-blacklisted_at')
+        bl_active_count = bl_qs.filter(is_active_blacklist=True).count()
+        bl_delisted_count = bl_qs.filter(is_active_blacklist=False).count()
+        blacklisted_employees = BlacklistedIndividualSerializer(bl_qs[:300], many=True).data
+
         return Response({
             'company_profile': {
                 'id': str(company.id),
@@ -394,7 +416,13 @@ class ExecutiveCommandAPIView(APIView):
             'growth_advisor': growth_recommendations,
             'contracts_profitability': contracts_list,
             'trajectory_12m': trajectory_12m,
-            'approvals_queue': approvals_queue
+            'approvals_queue': approvals_queue,
+            'blacklisted_employees': blacklisted_employees,
+            'blacklist_summary': {
+                'active_count': bl_active_count,
+                'delisted_count': bl_delisted_count,
+                'can_manage_blacklist': is_ceo_coo_or_admin(request.user),
+            },
         })
 
 
@@ -448,6 +476,27 @@ class ExecutiveApprovalActionAPIView(APIView):
                 return Response({
                     "status": "success",
                     "message": f"Temporary Service {ts.reference_number} successfully {ts.status.lower()}."
+                })
+
+            elif category == 'BLACKLIST_DELIST':
+                from hrm.views import is_ceo_coo_or_admin
+                from hrm.models import BlacklistedIndividual
+                from hrm.services.lifecycle_service import LifecycleService
+                if not is_ceo_coo_or_admin(request.user):
+                    return Response(
+                        {"error": "Access denied. Only CEO, COO, or Admin can delist blacklisted individuals."},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+                bl = BlacklistedIndividual.objects.filter(id=item_id, company=company, is_deleted=False).first()
+                if not bl:
+                    return Response({"error": "Blacklist entry not found."}, status=status.HTTP_404_NOT_FOUND)
+                reason = (notes or request.data.get('removal_reason') or '').strip()
+                if not reason:
+                    return Response({"error": "A detailed reason for delisting is required."}, status=status.HTTP_400_BAD_REQUEST)
+                LifecycleService.delist_from_blacklist(bl, user=request.user, removal_reason=reason)
+                return Response({
+                    "status": "success",
+                    "message": f"'{bl.full_name}' has been delisted from the Blacklist and is now eligible for rehire."
                 })
 
             else:

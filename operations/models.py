@@ -17,6 +17,10 @@ class OperationalSite(BaseModel):
     longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     geofence_radius_meters = models.PositiveIntegerField(default=100, help_text="Geofence radius in meters around site coordinates")
     is_active = models.BooleanField(default=True)
+    inactive_effective_date = models.DateField(
+        null=True, blank=True,
+        help_text="Date from which this operational site becomes inactive"
+    )
 
     def clean(self):
         super().clean()
@@ -79,7 +83,7 @@ class ServiceContract(BaseModel):
                 self.end_date = date.fromisoformat(self.end_date)
             except Exception:
                 pass
-        if isinstance(self.relieved_date, str):
+        if hasattr(self, 'relieved_date') and isinstance(self.relieved_date, str):
             try:
                 from datetime import date
                 self.relieved_date = date.fromisoformat(self.relieved_date)
@@ -430,7 +434,7 @@ class Deployment(BaseModel):
                 self.end_date = date.fromisoformat(self.end_date)
             except Exception:
                 pass
-        if isinstance(self.relieved_date, str):
+        if hasattr(self, 'relieved_date') and isinstance(self.relieved_date, str):
             try:
                 from datetime import date
                 self.relieved_date = date.fromisoformat(self.relieved_date)

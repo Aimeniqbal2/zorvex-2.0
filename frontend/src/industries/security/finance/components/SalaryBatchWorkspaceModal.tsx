@@ -125,8 +125,8 @@ export const SalaryBatchWorkspaceModal: React.FC<SalaryBatchWorkspaceModalProps>
       backdropFilter: 'blur(4px)',
     }}>
       <div style={{
-        background: 'var(--color-surface, #1e293b)',
-        border: '1px solid var(--color-border, #334155)',
+        background: 'var(--color-surface)',
+        border: '1px solid var(--color-border)',
         borderRadius: '12px',
         width: '1100px',
         maxWidth: '96vw',
@@ -134,12 +134,12 @@ export const SalaryBatchWorkspaceModal: React.FC<SalaryBatchWorkspaceModalProps>
         display: 'flex',
         flexDirection: 'column',
         boxShadow: '0 25px 30px -5px rgba(0, 0, 0, 0.6)',
-        color: 'var(--color-text, #f8fafc)',
+        color: 'var(--color-text)',
       }}>
         {/* Header */}
         <div style={{
           padding: '20px 24px',
-          borderBottom: '1px solid var(--color-border, #334155)',
+          borderBottom: '1px solid var(--color-border)',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
@@ -232,7 +232,7 @@ export const SalaryBatchWorkspaceModal: React.FC<SalaryBatchWorkspaceModalProps>
         <div style={{
           padding: '12px 24px',
           background: 'rgba(0, 0, 0, 0.1)',
-          borderBottom: '1px solid var(--color-border, #334155)',
+          borderBottom: '1px solid var(--color-border)',
           display: 'grid',
           gridTemplateColumns: 'repeat(5, 1fr)',
           gap: '12px',
@@ -240,7 +240,7 @@ export const SalaryBatchWorkspaceModal: React.FC<SalaryBatchWorkspaceModalProps>
         }}>
           <div>
             <div style={{ color: '#94a3b8' }}>Treasury Account</div>
-            <div style={{ fontWeight: 600, color: '#f8fafc' }}>{batch.treasury_account_title}</div>
+            <div style={{ fontWeight: 600, color: 'var(--color-text)' }}>{batch.treasury_account_title}</div>
           </div>
           <div>
             <div style={{ color: '#94a3b8' }}>Total Disbursal</div>
@@ -274,7 +274,7 @@ export const SalaryBatchWorkspaceModal: React.FC<SalaryBatchWorkspaceModalProps>
         <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
             <thead>
-              <tr style={{ background: 'rgba(0, 0, 0, 0.2)', textAlign: 'left', borderBottom: '1px solid var(--color-border, #334155)' }}>
+              <tr style={{ background: 'rgba(0, 0, 0, 0.2)', textAlign: 'left', borderBottom: '1px solid var(--color-border)' }}>
                 <th style={{ padding: '10px 12px', color: '#94a3b8' }}>Employee</th>
                 <th style={{ padding: '10px 12px', color: '#94a3b8' }}>Payment Channel & Destination</th>
                 <th style={{ padding: '10px 12px', color: '#94a3b8', textAlign: 'right' }}>Net Salary (PKR)</th>
@@ -292,16 +292,16 @@ export const SalaryBatchWorkspaceModal: React.FC<SalaryBatchWorkspaceModalProps>
 
                 return (
                   <tr key={line.id} style={{
-                    borderBottom: '1px solid rgba(255, 255, 255, 0.05)',
-                    background: idx % 2 === 0 ? 'transparent' : 'rgba(255, 255, 255, 0.02)',
+                    borderBottom: '1px solid var(--color-border)',
+                    background: idx % 2 === 0 ? 'transparent' : 'var(--color-border)',
                   }}>
                     <td style={{ padding: '10px 12px' }}>
-                      <div style={{ fontWeight: 600, color: '#f8fafc' }}>{line.employee_name || 'Employee'}</div>
+                      <div style={{ fontWeight: 600, color: 'var(--color-text)' }}>{line.employee_name || 'Employee'}</div>
                       <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>{line.employee_code} | Slip: {line.payslip_number}</div>
                     </td>
 
                     <td style={{ padding: '10px 12px' }}>
-                      <div style={{ fontWeight: 500, color: '#cbd5e1' }}>
+                      <div style={{ fontWeight: 500, color: 'var(--color-text-muted)' }}>
                         {line.payment_method === 'BANK_TRANSFER' ? `🏦 ${dest.bank_name || 'Bank Transfer'}` :
                          line.payment_method === 'WALLET' ? `📱 ${dest.wallet_provider || 'Mobile Wallet'}` : '💵 Cash Counter'}
                       </div>
@@ -310,7 +310,7 @@ export const SalaryBatchWorkspaceModal: React.FC<SalaryBatchWorkspaceModalProps>
                       </div>
                     </td>
 
-                    <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 700, color: '#f8fafc' }}>
+                    <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 700, color: 'var(--color-text)' }}>
                       PKR {Number(line.net_salary).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                     </td>
 
@@ -426,15 +426,15 @@ export const SalaryBatchWorkspaceModal: React.FC<SalaryBatchWorkspaceModalProps>
             zIndex: 1100,
           }}>
             <div style={{
-              background: '#1e293b',
-              border: '1px solid #334155',
+              background: 'var(--color-surface)',
+              border: '1px solid var(--color-border)',
               borderRadius: '8px',
               padding: '20px',
               width: '450px',
               maxWidth: '90vw',
             }}>
               <h3 style={{ margin: '0 0 12px', fontSize: '1.1rem' }}>↩ Reverse Salary Payment</h3>
-              <p style={{ fontSize: '0.85rem', color: '#cbd5e1', marginBottom: '16px' }}>
+              <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '16px' }}>
                 You are reversing payment of <strong>PKR {Number(selectedLineForReversal.net_salary).toLocaleString()}</strong> for <strong>{selectedLineForReversal.employee_name}</strong>.
                 This will record a treasury movement refund and restore the company's payroll liability.
               </p>
@@ -451,7 +451,7 @@ export const SalaryBatchWorkspaceModal: React.FC<SalaryBatchWorkspaceModalProps>
                   background: 'rgba(0,0,0,0.3)',
                   border: '1px solid #475569',
                   borderRadius: '4px',
-                  color: '#f8fafc',
+                  color: 'var(--color-text)',
                   padding: '8px',
                   fontSize: '0.85rem',
                   marginBottom: '16px',
@@ -460,14 +460,14 @@ export const SalaryBatchWorkspaceModal: React.FC<SalaryBatchWorkspaceModalProps>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
                 <button
                   onClick={() => setReversalModalOpen(false)}
-                  style={{ padding: '6px 12px', background: 'transparent', border: '1px solid #475569', color: '#cbd5e1', borderRadius: '4px', cursor: 'pointer' }}
+                  style={{ padding: '6px 12px', background: 'transparent', border: '1px solid #475569', color: 'var(--color-text-muted)', borderRadius: '4px', cursor: 'pointer' }}
                 >
                   Cancel
                 </button>
                 <button
                   onClick={handleConfirmReversal}
                   disabled={!reversalReason.trim() || submitting}
-                  style={{ padding: '6px 14px', background: '#a855f7', border: 'none', color: '#ffffff', fontWeight: 600, borderRadius: '4px', cursor: 'pointer' }}
+                  style={{ padding: '6px 14px', background: '#a855f7', border: 'none', color: 'var(--color-text)', fontWeight: 600, borderRadius: '4px', cursor: 'pointer' }}
                 >
                   Confirm Reversal
                 </button>
@@ -479,7 +479,7 @@ export const SalaryBatchWorkspaceModal: React.FC<SalaryBatchWorkspaceModalProps>
         {/* Footer */}
         <div style={{
           padding: '16px 24px',
-          borderTop: '1px solid var(--color-border, #334155)',
+          borderTop: '1px solid var(--color-border)',
           display: 'flex',
           justifyContent: 'flex-end',
           background: 'rgba(0, 0, 0, 0.1)',
@@ -490,8 +490,8 @@ export const SalaryBatchWorkspaceModal: React.FC<SalaryBatchWorkspaceModalProps>
               padding: '8px 20px',
               borderRadius: '6px',
               background: 'rgba(255, 255, 255, 0.1)',
-              border: '1px solid var(--color-border, #334155)',
-              color: '#f8fafc',
+              border: '1px solid var(--color-border)',
+              color: 'var(--color-text)',
               fontWeight: 500,
               cursor: 'pointer',
             }}

@@ -13,7 +13,7 @@ from .views import (
     PayrollDisbursementViewSet, PayslipDisbursementViewSet, CompanyPayrollPolicyViewSet,
     EmployeeNextOfKinViewSet, EmployeeDocumentViewSet, EmployeeTrainingViewSet,
     EmploymentHistoryViewSet, StatutorySchemeRateHistoryViewSet, EmployeeReferenceViewSet,
-    BlacklistedIndividualViewSet
+    BlacklistedIndividualViewSet, FullAndFinalSettlementViewSet
 )
 
 router = DefaultRouter()
@@ -66,6 +66,7 @@ router.register(r'employee-trainings', EmployeeTrainingViewSet, basename='employ
 router.register(r'employment-history', EmploymentHistoryViewSet, basename='employmenthistory')
 router.register(r'statutory-scheme-rate-history', StatutorySchemeRateHistoryViewSet, basename='statutoryschemeratehistory')
 router.register(r'blacklist', BlacklistedIndividualViewSet, basename='blacklistedindividual')
+router.register(r'full-and-final', FullAndFinalSettlementViewSet, basename='fullandfinalsettlement')
 
 urlpatterns = [
     path('', include(router.urls)),

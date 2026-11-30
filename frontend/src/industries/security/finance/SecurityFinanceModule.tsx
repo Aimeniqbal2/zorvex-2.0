@@ -9,6 +9,8 @@ import { ExpensesTab } from './components/ExpensesTab';
 import { FinanceSetupTab } from './components/FinanceSetupTab';
 import { BillingSheetsTab } from './components/BillingSheetsTab';
 import { ClientInvoicesTab } from './components/ClientInvoicesTab';
+import { ClientBillingConfigTab } from './components/ClientBillingConfigTab';
+import { GenerateInvoicesTab } from './components/GenerateInvoicesTab';
 import { RecoveryCollectionsTab } from './components/RecoveryCollectionsTab';
 import { VendorPaymentsTab } from './components/VendorPaymentsTab';
 import { PayrollFinanceTab } from './components/PayrollFinanceTab';
@@ -26,15 +28,16 @@ interface HubConfig {
 
 const HUBS: HubConfig[] = [
   { id: 'overview', label: 'Executive Overview', icon: 'bx-bar-chart-alt-2', description: 'Financial KPIs, Cashflow & Diagnostics' },
-  { id: 'invoicing', label: 'CRM Invoicing & Billing', icon: 'bx-receipt', description: 'Monthly Billing & CRM Generation' },
+  { id: 'invoicing', label: 'CRM Invoicing & Billing', icon: 'bx-receipt', description: 'Generate Invoices, Client Config & Billing' },
   { id: 'recovery', label: 'Recovery & AR Collections', icon: 'bx-target-lock', description: 'Aging Buckets & Payment Receipts' },
+  { id: 'tax_management', label: 'Tax Management', icon: 'bx-pie-chart-alt-2', description: 'Withholding Tax & Sales Tax (Client / Company)' },
   { id: 'payroll', label: 'Payroll & Salaries', icon: 'bx-user-check', description: 'Monthly Salary Sheets & Disbursements' },
   { id: 'advance_sheets', label: 'Advance Sheets', icon: 'bx-wallet', description: 'Approve, Pay or Reject Operations Advance Sheets' },
   { id: 'payslips_report', label: 'Pay Slips Report', icon: 'bx-file', description: 'Employee Pay Slips Preview & Print' },
   { id: 'vendor_payments', label: 'Vendor & PO Payments', icon: 'bx-cart', description: 'Centralized AP & Vendor Disbursements' },
   { id: 'vouchers_treasury', label: 'Vouchers & Treasury', icon: 'bx-landmark', description: 'Bank Accounts, Cheques & Vouchers' },
-  { id: 'profitability', label: 'Profitability & Expenses', icon: 'bx-pie-chart-alt-2', description: 'Site Profitability & Direct Claims' },
-  { id: 'accounting_reports', label: 'General Ledger & Tax', icon: 'bx-book-open', description: 'GL, Statements, Tax & Year-End' },
+  { id: 'profitability', label: 'Profitability & Expenses', icon: 'bx-trending-up', description: 'Site Profitability & Direct Claims' },
+  { id: 'accounting_reports', label: 'General Ledger & Reports', icon: 'bx-book-open', description: 'GL, Statements, Controls & Year-End' },
   { id: 'settings', label: 'Finance Settings', icon: 'bx-cog', description: 'COA Mappings & Payment Modes' },
 ];
 
@@ -43,10 +46,11 @@ export const SecurityFinanceModule: React.FC = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
 
   // Sub-navigation within hubs
-  const [invoicingSubTab, setInvoicingSubTab] = useState<'INVOICES' | 'BILLING_SHEETS'>('INVOICES');
+  const [invoicingSubTab, setInvoicingSubTab] = useState<'INVOICES' | 'GENERATE' | 'CONFIG' | 'BILLING_SHEETS'>('INVOICES');
   const [vouchersSubTab, setVouchersSubTab] = useState<'TREASURY' | 'VOUCHERS'>('TREASURY');
   const [profitabilitySubTab, setProfitabilitySubTab] = useState<'PROFITABILITY' | 'EXPENSES'>('PROFITABILITY');
-  const [accountingSubTab, setAccountingSubTab] = useState<'GL' | 'STATEMENTS' | 'TAX' | 'CONTROLS' | 'SETUP'>('GL');
+  const [accountingSubTab, setAccountingSubTab] = useState<'GL' | 'STATEMENTS' | 'CONTROLS' | 'SETUP'>('GL');
+  const [invoicesRefreshKey, setInvoicesRefreshKey] = useState<number>(0);
 
   // Keep visited hubs & sub-tabs mounted for instant 0ms tab switching with zero redundant API re-fetches
   const [visitedTabs, setVisitedTabs] = useState<Record<string, boolean>>({ overview: true });
@@ -112,8 +116,7 @@ export const SecurityFinanceModule: React.FC = () => {
         setAccountingSubTab('GL');
         break;
       case 'tax_management':
-        setActiveTab('accounting_reports');
-        setAccountingSubTab('TAX');
+        setActiveTab('tax_management');
         break;
       case 'financial_statements':
         setActiveTab('accounting_reports');
@@ -188,7 +191,7 @@ export const SecurityFinanceModule: React.FC = () => {
                   gap: '8px',
                 }}
               >
-                <div style={{ display: 'flex', gap: '8px' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   <button
                     onClick={() => setInvoicingSubTab('INVOICES')}
                     style={{
@@ -207,6 +210,44 @@ export const SecurityFinanceModule: React.FC = () => {
                   >
                     <i className="bx bx-receipt"></i>
                     <span>Client Invoices Register</span>
+                  </button>
+                  <button
+                    onClick={() => setInvoicingSubTab('GENERATE')}
+                    style={{
+                      padding: '6px 14px',
+                      borderRadius: '6px',
+                      border: invoicingSubTab === 'GENERATE' ? '1px solid #0284c7' : '1px solid var(--color-border)',
+                      background: invoicingSubTab === 'GENERATE' ? '#0284c7' : 'var(--color-surface)',
+                      color: invoicingSubTab === 'GENERATE' ? '#ffffff' : 'var(--color-text)',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                    }}
+                  >
+                    <i className="bx bx-layer-plus"></i>
+                    <span>Generate Invoices</span>
+                  </button>
+                  <button
+                    onClick={() => setInvoicingSubTab('CONFIG')}
+                    style={{
+                      padding: '6px 14px',
+                      borderRadius: '6px',
+                      border: invoicingSubTab === 'CONFIG' ? '1px solid #0284c7' : '1px solid var(--color-border)',
+                      background: invoicingSubTab === 'CONFIG' ? '#0284c7' : 'var(--color-surface)',
+                      color: invoicingSubTab === 'CONFIG' ? '#ffffff' : 'var(--color-text)',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                    }}
+                  >
+                    <i className="bx bx-sliders"></i>
+                    <span>Client Configuration</span>
                   </button>
                   <button
                     onClick={() => setInvoicingSubTab('BILLING_SHEETS')}
@@ -229,7 +270,7 @@ export const SecurityFinanceModule: React.FC = () => {
                   </button>
                 </div>
                 <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
-                  Invoices support both <strong>CRM Contract Rate</strong> and <strong>Attendance Wise</strong> billing.
+                  Supports <strong>CRM Rate-Based</strong> &amp; <strong>Attendance-Based</strong> (Cheque / Cash) generation.
                 </span>
               </div>
             )}
@@ -372,7 +413,6 @@ export const SecurityFinanceModule: React.FC = () => {
                   {[
                     { id: 'GL', label: 'General Ledger', icon: 'bx bx-book-open' },
                     { id: 'STATEMENTS', label: 'Financial Statements', icon: 'bx bx-line-chart' },
-                    { id: 'TAX', label: 'Taxes & Withholding', icon: 'bx bx-pie-chart-alt-2' },
                     { id: 'CONTROLS', label: 'Financial Controls', icon: 'bx bx-shield-quarter' },
                     { id: 'SETUP', label: 'Chart of Accounts & Setup', icon: 'bx bx-cog' },
                   ].map((sub) => (
@@ -413,7 +453,19 @@ export const SecurityFinanceModule: React.FC = () => {
                 <div style={{ display: activeTab === 'invoicing' ? 'block' : 'none' }}>
                   {visitedInvoicingSubs.INVOICES && (
                     <div style={{ display: invoicingSubTab === 'INVOICES' ? 'block' : 'none' }}>
-                      <ClientInvoicesTab />
+                      <ClientInvoicesTab key={invoicesRefreshKey} />
+                    </div>
+                  )}
+                  {visitedInvoicingSubs.GENERATE && (
+                    <div style={{ display: invoicingSubTab === 'GENERATE' ? 'block' : 'none' }}>
+                      <GenerateInvoicesTab
+                        onGenerated={() => setInvoicesRefreshKey((k) => k + 1)}
+                      />
+                    </div>
+                  )}
+                  {visitedInvoicingSubs.CONFIG && (
+                    <div style={{ display: invoicingSubTab === 'CONFIG' ? 'block' : 'none' }}>
+                      <ClientBillingConfigTab />
                     </div>
                   )}
                   {visitedInvoicingSubs.BILLING_SHEETS && (
@@ -427,6 +479,12 @@ export const SecurityFinanceModule: React.FC = () => {
               {visitedTabs.recovery && (
                 <div style={{ display: activeTab === 'recovery' ? 'block' : 'none' }}>
                   <RecoveryCollectionsTab />
+                </div>
+              )}
+
+              {visitedTabs.tax_management && (
+                <div style={{ display: activeTab === 'tax_management' ? 'block' : 'none' }}>
+                  <TaxManagementTab />
                 </div>
               )}
 
@@ -497,11 +555,6 @@ export const SecurityFinanceModule: React.FC = () => {
                   {visitedAcctSubs.STATEMENTS && (
                     <div style={{ display: accountingSubTab === 'STATEMENTS' ? 'block' : 'none' }}>
                       <FinancialStatementsTab />
-                    </div>
-                  )}
-                  {visitedAcctSubs.TAX && (
-                    <div style={{ display: accountingSubTab === 'TAX' ? 'block' : 'none' }}>
-                      <TaxManagementTab />
                     </div>
                   )}
                   {visitedAcctSubs.CONTROLS && (

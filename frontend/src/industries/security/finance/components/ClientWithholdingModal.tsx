@@ -76,19 +76,19 @@ export const ClientWithholdingModal: React.FC<Props> = ({
       padding: '20px'
     }}>
       <div style={{
-        background: 'var(--color-surface, #1e293b)',
-        border: '1px solid var(--color-border, #334155)',
+        background: 'var(--color-surface)',
+        border: '1px solid var(--color-border)',
         borderRadius: '12px',
         width: '100%',
         maxWidth: '540px',
         maxHeight: '90vh',
         overflowY: 'auto',
-        color: 'var(--color-text, #f8fafc)',
+        color: 'var(--color-text)',
         boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)'
       }}>
         <div style={{
           padding: '18px 24px',
-          borderBottom: '1px solid var(--color-border, #334155)',
+          borderBottom: '1px solid var(--color-border)',
           display: 'flex', justifyContent: 'space-between', alignItems: 'center'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -97,7 +97,7 @@ export const ClientWithholdingModal: React.FC<Props> = ({
               <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 600 }}>
                 {isVerifying ? 'Verify Client WHT Certificate' : 'Record Client WHT Certificate'}
               </h3>
-              <p style={{ margin: 0, fontSize: '12px', color: 'var(--color-text-secondary, #94a3b8)' }}>
+              <p style={{ margin: 0, fontSize: '12px', color: 'var(--color-text-muted)' }}>
                 {isVerifying ? 'Confirm authenticity with Tax Authority' : 'Record Tax Deducted at Source by client'}
               </p>
             </div>
@@ -105,7 +105,7 @@ export const ClientWithholdingModal: React.FC<Props> = ({
           <button
             onClick={onClose}
             style={{
-              background: 'none', border: 'none', color: 'var(--color-text-secondary, #94a3b8)',
+              background: 'none', border: 'none', color: 'var(--color-text-muted)',
               fontSize: '20px', cursor: 'pointer'
             }}
           >×</button>
@@ -130,8 +130,8 @@ export const ClientWithholdingModal: React.FC<Props> = ({
               required
               style={{
                 width: '100%', padding: '10px', borderRadius: '8px',
-                background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                color: '#fff', fontSize: '13px'
+                background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                color: 'var(--color-text)', fontSize: '13px'
               }}
             >
               {clients.map(c => (
@@ -152,8 +152,8 @@ export const ClientWithholdingModal: React.FC<Props> = ({
                 required
                 style={{
                   width: '100%', padding: '10px', borderRadius: '8px',
-                  background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                  color: '#fff', fontSize: '13px'
+                  background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)', fontSize: '13px'
                 }}
               />
             </div>
@@ -168,8 +168,8 @@ export const ClientWithholdingModal: React.FC<Props> = ({
                 required
                 style={{
                   width: '100%', padding: '10px', borderRadius: '8px',
-                  background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                  color: '#fff', fontSize: '13px'
+                  background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)', fontSize: '13px'
                 }}
               />
             </div>
@@ -185,8 +185,8 @@ export const ClientWithholdingModal: React.FC<Props> = ({
                 required
                 style={{
                   width: '100%', padding: '10px', borderRadius: '8px',
-                  background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                  color: '#fff', fontSize: '13px'
+                  background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)', fontSize: '13px'
                 }}
               >
                 {taxCodes.map(t => (
@@ -207,8 +207,8 @@ export const ClientWithholdingModal: React.FC<Props> = ({
                 required
                 style={{
                   width: '100%', padding: '10px', borderRadius: '8px',
-                  background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                  color: '#fff', fontSize: '13px', fontWeight: 600
+                  background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)', fontSize: '13px', fontWeight: 600
                 }}
               />
             </div>
@@ -226,8 +226,8 @@ export const ClientWithholdingModal: React.FC<Props> = ({
                 disabled={isVerifying}
                 style={{
                   width: '100%', padding: '10px', borderRadius: '8px',
-                  background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                  color: '#fff', fontSize: '13px'
+                  background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)', fontSize: '13px'
                 }}
               />
             </div>
@@ -241,8 +241,8 @@ export const ClientWithholdingModal: React.FC<Props> = ({
                 onChange={e => setCprNumber(e.target.value)}
                 style={{
                   width: '100%', padding: '10px', borderRadius: '8px',
-                  background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                  color: '#fff', fontSize: '13px'
+                  background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)', fontSize: '13px'
                 }}
               />
             </div>
@@ -257,8 +257,8 @@ export const ClientWithholdingModal: React.FC<Props> = ({
               onChange={e => setNotes(e.target.value)}
               style={{
                 width: '100%', padding: '10px', borderRadius: '8px',
-                background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                color: '#fff', fontSize: '13px', resize: 'vertical'
+                background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                color: 'var(--color-text)', fontSize: '13px', resize: 'vertical'
               }}
             />
           </div>
@@ -269,8 +269,8 @@ export const ClientWithholdingModal: React.FC<Props> = ({
               onClick={onClose}
               style={{
                 padding: '9px 16px', borderRadius: '8px',
-                background: 'transparent', border: '1px solid var(--color-border, #334155)',
-                color: 'var(--color-text-secondary, #94a3b8)', fontSize: '13px', cursor: 'pointer'
+                background: 'transparent', border: '1px solid var(--color-border)',
+                color: 'var(--color-text-muted)', fontSize: '13px', cursor: 'pointer'
               }}
             >Cancel</button>
             <button

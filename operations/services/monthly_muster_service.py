@@ -64,10 +64,10 @@ class MonthlyMusterService:
             return 'GD'
 
     @staticmethod
-    def get_site_guard_daily_rate(site, desig=None, days_in_month=30, prefetched_lines=None, prefetched_posts=None, fallback_monthly_salary=None):
+    def get_site_guard_daily_rate(site, desig=None, days_in_month=30, prefetched_lines=None, prefetched_posts=None, fallback_monthly_salary=None, target_date=None, prefetched_revs=None):
         """
         Dynamically resolve base daily rate for a guard at this site & designation,
-        prioritizing CRM ProposalServiceLine (Location Guard Salary / days_in_month).
+        prioritizing date-effective LocationEffectiveRevision -> CRM ProposalServiceLine (Location Guard Salary / days_in_month).
         """
         return MonthlyMusterService.get_site_overtime_rate(
             site=site,
@@ -75,7 +75,9 @@ class MonthlyMusterService:
             days_in_month=days_in_month,
             prefetched_lines=prefetched_lines,
             prefetched_posts=prefetched_posts,
-            fallback_monthly_salary=fallback_monthly_salary
+            fallback_monthly_salary=fallback_monthly_salary,
+            target_date=target_date,
+            prefetched_revs=prefetched_revs,
         )
 
     @staticmethod
@@ -112,6 +114,18 @@ class MonthlyMusterService:
         dozing_rate_cache = {}
         duties_to_update = []
 
+        from security_crm.models import LocationEffectiveRevision
+        site_revs = []
+        if site.crm_entity_id:
+            site_revs = list(
+                LocationEffectiveRevision.objects.filter(
+                    company=site.company,
+                    customer=site.crm_entity,
+                    location__name__iexact=site.name,
+                    is_deleted=False,
+                ).order_by('effective_from', 'revision_number', 'created_at')
+            )
+
         for ddp in qs:
             target_date = ddp.duty_date
             emp = ddp.employee
@@ -124,7 +138,7 @@ class MonthlyMusterService:
             fallback_sal = (guard_dep.location_monthly_salary if guard_dep and guard_dep.location_monthly_salary else (guard_dep.post.monthly_pay_rate if guard_dep and guard_dep.post and guard_dep.post.monthly_pay_rate else None))
             fallback_key = str(fallback_sal) if fallback_sal is not None else 'none'
 
-            rate_key = (desig_id, days_in_month, fallback_key)
+            rate_key = (target_date if site_revs else None, desig_id, days_in_month, fallback_key)
             if rate_key in daily_rate_cache:
                 daily_rate = daily_rate_cache[rate_key]
             else:
@@ -132,15 +146,19 @@ class MonthlyMusterService:
                     site=site,
                     desig=effective_desig,
                     days_in_month=days_in_month,
-                    fallback_monthly_salary=fallback_sal
+                    fallback_monthly_salary=fallback_sal,
+                    target_date=target_date,
+                    prefetched_revs=site_revs,
                 )
                 daily_rate_cache[rate_key] = daily_rate
 
-            dozing_key = desig_id
+            dozing_key = (target_date if site_revs else None, desig_id)
             if dozing_key in dozing_rate_cache:
                 dozing_rate = dozing_rate_cache[dozing_key]
             else:
-                dozing_rate = MonthlyMusterService.get_site_dozing_overtime_rate(site=site, desig=effective_desig)
+                dozing_rate = MonthlyMusterService.get_site_dozing_overtime_rate(
+                    site=site, desig=effective_desig, target_date=target_date, prefetched_revs=site_revs
+                )
                 dozing_rate_cache[dozing_key] = dozing_rate
 
             # Update according to attendance status and duty type
@@ -185,11 +203,39 @@ class MonthlyMusterService:
         return len(duties_to_update)
 
     @staticmethod
-    def get_site_overtime_rate(site, desig=None, days_in_month=30, prefetched_lines=None, prefetched_posts=None, fallback_monthly_salary=None):
+    def _resolve_revision_lines_for_site(site, target_date=None, prefetched_revs=None):
+        if target_date is None and not prefetched_revs:
+            return None
+        from security_crm.models import LocationEffectiveRevision
+        revs = prefetched_revs
+        if revs is None and site and site.crm_entity_id:
+            revs = list(
+                LocationEffectiveRevision.objects.filter(
+                    company=site.company,
+                    customer=site.crm_entity,
+                    location__name__iexact=site.name,
+                    is_deleted=False,
+                ).order_by('effective_from', 'revision_number', 'created_at')
+            )
+        if not revs:
+            return None
+        eff_dt = target_date or timezone.now().date()
+        chosen = None
+        for r in revs:
+            if r.effective_from <= eff_dt:
+                chosen = r
+            else:
+                break
+        if chosen is None:
+            chosen = revs[0]
+        return list(chosen.service_lines_snapshot or [])
+
+    @staticmethod
+    def get_site_overtime_rate(site, desig=None, days_in_month=30, prefetched_lines=None, prefetched_posts=None, fallback_monthly_salary=None, target_date=None, prefetched_revs=None):
         """
         Active Overtime (O) rate.
         Strictly equals 1 full day's base salary for this requirement/deployment (monthly_pay_rate / days_in_month),
-        identical to Present (P).
+        identical to Present (P). Resolves date-effective revision when `target_date` is provided.
         """
         div = Decimal(str(days_in_month if days_in_month else 30))
 
@@ -204,6 +250,23 @@ class MonthlyMusterService:
         company = site.company
         from security_crm.models import ProposalServiceLine
         from operations.models import SecurityPost
+
+        # 0. Check date-effective revision snapshot first if target_date is provided
+        rev_lines = MonthlyMusterService._resolve_revision_lines_for_site(
+            site, target_date=target_date, prefetched_revs=prefetched_revs
+        )
+        if rev_lines:
+            if desig:
+                desig_name = (desig.name if hasattr(desig, 'name') else str(desig)).lower()
+                for rl in rev_lines:
+                    st_name = str(rl.get('service_type_name') or '').lower()
+                    gs = Decimal(str(rl.get('guard_salary') or 0))
+                    if (desig_name in st_name or st_name in desig_name) and gs > Decimal('0.00'):
+                        return (gs / div).quantize(Decimal('0.01'))
+            for rl in rev_lines:
+                gs = Decimal(str(rl.get('guard_salary') or 0))
+                if gs > Decimal('0.00'):
+                    return (gs / div).quantize(Decimal('0.01'))
 
         # 1. Match lines by location to get guard_salary
         if prefetched_lines is not None:
@@ -254,16 +317,32 @@ class MonthlyMusterService:
         return (fallback_sal / div).quantize(Decimal('0.01'))
 
     @staticmethod
-    def get_site_dozing_overtime_rate(site, desig=None, prefetched_lines=None, prefetched_posts=None):
+    def get_site_dozing_overtime_rate(site, desig=None, prefetched_lines=None, prefetched_posts=None, target_date=None, prefetched_revs=None):
         """
         Overtime Dozing (OD) rate.
-        Pulls the manual overtime rate configured for this site and requirement in CRM ProposalServiceLine (single_ot_rate or double_ot_rate).
+        Pulls the manual overtime rate configured for this site and requirement in CRM LocationEffectiveRevision / ProposalServiceLine.
         Kept strictly manual as dozing shifts have customized rates.
         """
         if not site:
             return Decimal('0.00')
         company = site.company
         from security_crm.models import ProposalServiceLine
+
+        rev_lines = MonthlyMusterService._resolve_revision_lines_for_site(
+            site, target_date=target_date, prefetched_revs=prefetched_revs
+        )
+        if rev_lines:
+            if desig:
+                desig_name = (desig.name if hasattr(desig, 'name') else str(desig)).lower()
+                for rl in rev_lines:
+                    st_name = str(rl.get('service_type_name') or '').lower()
+                    ot = Decimal(str(rl.get('single_ot_rate') or rl.get('double_ot_rate') or 0))
+                    if (desig_name in st_name or st_name in desig_name) and ot > Decimal('0.00'):
+                        return ot
+            for rl in rev_lines:
+                ot = Decimal(str(rl.get('single_ot_rate') or rl.get('double_ot_rate') or 0))
+                if ot > Decimal('0.00'):
+                    return ot
 
         if prefetched_lines is not None:
             lines = prefetched_lines
@@ -311,12 +390,17 @@ class MonthlyMusterService:
         except Exception:
             pass
 
-        # 1. Fetch active operational sites strictly mirroring active CRM entities and active locations
+        # 1. Fetch active operational sites (plus sites inactivated in or after this month)
         from security_crm.models import ClientLocation, ProposalServiceLine
+        from security_crm.services.location_lifecycle import sync_scheduled_location_inactivations
         from operations.models import TemporaryServiceRequest, DeploymentAssignmentType
 
+        sync_scheduled_location_inactivations(company)
+
         sites_qs = list(OperationalSite.objects.filter(
-            company=company, is_active=True, is_deleted=False
+            company=company, is_deleted=False
+        ).filter(
+            Q(is_active=True) | Q(inactive_effective_date__gte=start_date)
         ).select_related('crm_entity').order_by('name'))
 
         # Identify pure temporary service site IDs (associated with TSR and without permanent guard deployments)
@@ -332,15 +416,25 @@ class MonthlyMusterService:
         )
         pure_temp_site_ids = temp_service_site_ids - permanent_dep_site_ids
 
-        # Only keep sites belonging to an active CRM customer and matching an active ClientLocation
-        active_locs_qs = list(ClientLocation.objects.filter(
-            company=company, is_deleted=False, is_active=True
-        ).values('customer_id', 'name'))
-        
-        entities_with_locations = set(str(l['customer_id']) for l in active_locs_qs if l.get('customer_id'))
-        active_loc_pairs = {(str(l['customer_id']), l['name'].strip().lower()) for l in active_locs_qs if l.get('customer_id') and l.get('name')}
+        # Only keep sites belonging to an active CRM customer and matching an active or this-month-inactivated ClientLocation
+        eligible_locs_qs = list(ClientLocation.objects.filter(
+            company=company, is_deleted=False
+        ).filter(
+            Q(is_active=True) | Q(inactive_effective_date__gte=start_date)
+        ).values('customer_id', 'name', 'is_active', 'inactive_effective_date'))
+
+        all_loc_customers = set(
+            str(cid) for cid in ClientLocation.objects.filter(
+                company=company, is_deleted=False
+            ).values_list('customer_id', flat=True) if cid
+        )
+        loc_info_by_pair = {
+            (str(l['customer_id']), l['name'].strip().lower()): l
+            for l in eligible_locs_qs if l.get('customer_id') and l.get('name')
+        }
 
         valid_sites = []
+        site_eff_date_map = {}
         for s in sites_qs:
             # Exclude pure temporary service sites
             if s.id in pure_temp_site_ids:
@@ -355,9 +449,13 @@ class MonthlyMusterService:
                 if any(term in crm_name_lower for term in ('temporary service', 'temp service', '-- temporary', '(temporary venue)')):
                     continue
                 c_id_str = str(s.crm_entity_id)
-                if c_id_str in entities_with_locations:
-                    if (c_id_str, name_lower) not in active_loc_pairs:
-                        continue
+                loc_meta = loc_info_by_pair.get((c_id_str, name_lower))
+                if c_id_str in all_loc_customers and not loc_meta:
+                    continue
+                site_eff_date_map[str(s.id)] = (
+                    s.inactive_effective_date
+                    or (loc_meta.get('inactive_effective_date') if loc_meta else None)
+                )
             else:
                 # Discard operational sites with no CRM entity in security operations
                 continue
@@ -391,6 +489,7 @@ class MonthlyMusterService:
         all_deployments = list(Deployment.objects.filter(
             company=company,
             site_id__in=site_ids,
+            status=DeploymentStatus.ACTIVE,
             is_deleted=False,
             start_date__lte=end_date
         ).filter(
@@ -400,7 +499,47 @@ class MonthlyMusterService:
         for dep in all_deployments:
             deployments_by_site[dep.site_id].append(dep)
 
-        # 4. Bulk pre-fetch CRM ProposalServiceLines (only active proposals & active locations)
+        # Also pre-fetch relieved deployments at these sites and current active sites across the company
+        # so historical-duty rows clearly display RELIEVED status & lock post-relief dates instead of looking actively deployed.
+        relieved_dep_by_emp_site = {}
+        for rdep in Deployment.objects.filter(
+            company=company,
+            site_id__in=site_ids,
+            status=DeploymentStatus.RELIEVED,
+            is_deleted=False,
+        ).select_related('designation', 'post', 'post__required_designation').order_by('-relieved_date', '-end_date', '-updated_at'):
+            key_es = (str(rdep.employee_id), str(rdep.site_id))
+            if key_es not in relieved_dep_by_emp_site:
+                relieved_dep_by_emp_site[key_es] = rdep
+
+        active_site_name_by_emp = {}
+        for adep in Deployment.objects.filter(
+            company=company,
+            status=DeploymentStatus.ACTIVE,
+            is_deleted=False,
+        ).select_related('site').order_by('-start_date'):
+            eid = str(adep.employee_id)
+            if eid not in active_site_name_by_emp and adep.site:
+                active_site_name_by_emp[eid] = adep.site.name
+
+        # 4. Bulk pre-fetch CRM ProposalServiceLines and date-effective LocationEffectiveRevisions
+        from security_crm.models import LocationEffectiveRevision
+        from security_crm.services.location_revisions import get_month_segments
+
+        all_revs = list(LocationEffectiveRevision.objects.filter(
+            company=company, is_deleted=False
+        ).select_related('location').order_by('effective_from', 'revision_number', 'created_at'))
+        revs_by_pair = defaultdict(list)
+        for rev in all_revs:
+            if rev.customer_id and rev.location:
+                revs_by_pair[(str(rev.customer_id), (rev.location.name or '').strip().lower())].append(rev)
+
+        client_locs_by_pair = {
+            (str(cl.customer_id), (cl.name or '').strip().lower()): cl
+            for cl in ClientLocation.objects.filter(company=company, is_deleted=False)
+            if cl.customer_id and cl.name
+        }
+
         all_service_lines = list(ProposalServiceLine.objects.filter(
             company=company,
             is_deleted=False,
@@ -488,11 +627,16 @@ class MonthlyMusterService:
                 if dp.notes:
                     entry['notes'] = dp.notes
 
-        # Pre-fetch any extra employees that have duty records outside their current deployment
+        # Pre-fetch any employees that have duty records outside an ACTIVE deployment at that site
+        # (including guards transferred/relieved to another active site mid-month)
+        deployed_emps_dict = {
+            str(dep.employee_id): dep.employee
+            for dep in all_deployments
+            if dep.employee_id and dep.employee and not dep.employee.is_deleted
+        }
         all_site_emp_ids_from_duties = {k[0] for k in duty_by_emp_site_date.keys()}
-        all_deployed_emp_ids = {str(dep.employee_id) for dep in all_deployments if dep.employee_id}
-        extra_emp_ids_needed = all_site_emp_ids_from_duties - all_deployed_emp_ids
-        extra_emps_dict = {}
+        extra_emp_ids_needed = all_site_emp_ids_from_duties - set(deployed_emps_dict.keys())
+        extra_emps_dict = dict(deployed_emps_dict)
         if extra_emp_ids_needed:
             for emp in Employee.objects.filter(id__in=extra_emp_ids_needed, company=company, is_deleted=False).select_related('designation'):
                 extra_emps_dict[str(emp.id)] = emp
@@ -601,7 +745,7 @@ class MonthlyMusterService:
                     }
                 ]
 
-            # Find all employees who belong to this site for this month
+            # Find all employees actively deployed to this site for this month
             employee_dict = {}
             for dep in site_deployments:
                 emp = dep.employee
@@ -610,10 +754,12 @@ class MonthlyMusterService:
                     employee_dict[str(emp.id)] = {
                         'employee': emp,
                         'is_primary': is_perm,
-                        'deployment': dep
+                        'deployment': dep,
+                        'is_relieved': False,
+                        'relieved_date': None,
                     }
 
-            # Plus any employees who have attendance or duty pay recorded at this site
+            # Plus any employees who have earned attendance/duty pay recorded at this site in this month (e.g. relieved mid-month)
             site_emp_ids_from_duties = {
                 k[0] for k in duty_by_emp_site_date.keys() if k[1] == site_id_str
             }
@@ -621,10 +767,14 @@ class MonthlyMusterService:
             for extra_id in extra_emp_ids:
                 emp = extra_emps_dict.get(extra_id)
                 if emp:
+                    rel_dep = relieved_dep_by_emp_site.get((extra_id, site_id_str))
+                    rel_dt = (rel_dep.relieved_date or rel_dep.end_date) if rel_dep else None
                     employee_dict[extra_id] = {
                         'employee': emp,
                         'is_primary': False,
-                        'deployment': None
+                        'deployment': rel_dep,
+                        'is_relieved': bool(rel_dep is not None),
+                        'relieved_date': rel_dt.isoformat() if rel_dt else None,
                     }
 
             # Build guard rows
@@ -754,12 +904,18 @@ class MonthlyMusterService:
 
                     days_map[str(d)] = code
 
+                is_relieved_here = bool(item.get('is_relieved'))
                 guards_data.append({
                     'employee_id': emp_id_str,
                     'employee_code': emp.display_code,
                     'system_id': emp.system_id,
                     'name': f"{emp.first_name} {emp.last_name}".strip(),
                     'is_restricted': bool(getattr(emp, 'is_restricted', False)),
+                    'is_relieved': is_relieved_here,
+                    'relieved_date': item.get('relieved_date'),
+                    'deployment_start_date': dep.start_date.isoformat() if (dep and not is_relieved_here and dep.start_date) else None,
+                    'deployment_status': 'RELIEVED' if is_relieved_here else ('ACTIVE' if dep else 'DUTY_ONLY'),
+                    'current_deployed_site_name': active_site_name_by_emp.get(emp_id_str) if is_relieved_here else None,
                     'designation': desig_code,
                     'designation_full': desig_title,
                     'post_id': str(dep.post_id) if dep and dep.post_id else None,
@@ -780,10 +936,132 @@ class MonthlyMusterService:
                     'payable_days': count_p + count_po + count_pod + count_wo + (count_wp * 2),
                 })
 
+            eff_dt = site_eff_date_map.get(site_id_str) or getattr(site, 'inactive_effective_date', None)
+            loc_pair = (str(site.crm_entity_id), site.name.strip().lower()) if site.crm_entity_id else None
+            cloc = client_locs_by_pair.get(loc_pair) if loc_pair else None
+            site_revs = revs_by_pair.get(loc_pair, []) if loc_pair else []
+
+            daily_required_shifts = {}
+            requirement_periods = []
+            if site_revs:
+                segments = get_month_segments(cloc, year, month, live_lines=site_lines, prefetched_revs=site_revs)
+                # Precompute designation/post lookup for matching requirements entries
+                desig_by_name = {d_title.lower(): (d_id, d_title) for d_id, d_title in designation_map.items() if d_title}
+                post_by_desig_title = {}
+                for p in deduped_posts:
+                    pt = (p.required_designation.name if p.required_designation else p.post_name or '').strip().lower()
+                    post_by_desig_title[pt] = p
+
+                for seg in segments:
+                    seg_start = seg['start_date']
+                    seg_end = seg['end_date']
+                    seg_lines = seg['snapshot'].get('service_lines') or []
+                    seg_reqs = []
+                    seg_sup_req = 0
+                    seg_sup_sal = Decimal('0.00')
+                    seg_gd_req = 0
+                    seg_gd_sal = Decimal('0.00')
+                    seg_total_req = 0
+
+                    for rl in seg_lines:
+                        qty = int(rl.get('quantity') or 0)
+                        if qty <= 0:
+                            continue
+                        seg_total_req += qty
+                        st_name = str(rl.get('service_type_name') or 'Security Guard').strip()
+                        st_code = str(rl.get('service_type_code') or '').strip()
+                        d_code = MonthlyMusterService.normalize_designation_code(st_name, st_code)
+                        sal = Decimal(str(rl.get('guard_salary') or 0))
+                        ot_manual = Decimal(str(rl.get('single_ot_rate') or rl.get('double_ot_rate') or 0))
+                        daily_sal = (sal / Decimal(str(days_in_month))).quantize(Decimal('0.01')) if (sal > 0 and days_in_month > 0) else overtime_rate
+
+                        if d_code == 'SUP':
+                            seg_sup_req += qty
+                            if sal > seg_sup_sal:
+                                seg_sup_sal = sal
+                        elif d_code == 'GD':
+                            seg_gd_req += qty
+                            if sal > seg_gd_sal:
+                                seg_gd_sal = sal
+                        else:
+                            if sal > seg_gd_sal:
+                                seg_gd_sal = sal
+
+                        matched_post = post_by_desig_title.get(st_name.lower())
+                        matched_desig_id = str(matched_post.required_designation_id) if (matched_post and matched_post.required_designation_id) else None
+                        if not matched_desig_id:
+                            for d_id, d_t in designation_map.items():
+                                if d_t and (st_name.lower() in d_t.lower() or d_t.lower() in st_name.lower()):
+                                    matched_desig_id = str(d_id)
+                                    break
+                        seg_reqs.append({
+                            'post_id': str(matched_post.id) if matched_post else None,
+                            'post_name': matched_post.post_name if matched_post else st_name,
+                            'designation_id': matched_desig_id,
+                            'designation_code': d_code,
+                            'designation_name': st_name,
+                            'required_headcount': qty,
+                            'monthly_pay_rate': float(sal if sal > 0 else Decimal('35000.00')),
+                            'overtime_rate': float(daily_sal),
+                            'dozing_overtime_rate': float(ot_manual if ot_manual > 0 else dozing_overtime_rate),
+                        })
+
+                    for d_num in range(seg_start.day, seg_end.day + 1):
+                        cur_dt = date(year, month, d_num)
+                        if eff_dt and cur_dt >= eff_dt:
+                            daily_required_shifts[str(d_num)] = 0
+                        else:
+                            daily_required_shifts[str(d_num)] = seg_total_req
+
+                    code_counts = defaultdict(int)
+                    for sr in seg_reqs:
+                        code_counts[sr['designation_code']] += sr['required_headcount']
+                    summary_parts = [f"{cnt} {cd}" for cd, cnt in code_counts.items() if cnt > 0]
+                    requirement_periods.append({
+                        'start_day': seg_start.day,
+                        'end_day': seg_end.day,
+                        'effective_from': seg['snapshot'].get('effective_from').isoformat() if seg['snapshot'].get('effective_from') else seg_start.isoformat(),
+                        'total_required': seg_total_req,
+                        'summary': ' '.join(summary_parts) if summary_parts else '0 GD',
+                        'requirements': seg_reqs,
+                    })
+
+                if requirement_periods:
+                    # Pick today's period if viewing current month, else latest active period in month
+                    chosen_period = requirement_periods[-1]
+                    if is_current_month:
+                        for rp in requirement_periods:
+                            if rp['start_day'] <= today.day <= rp['end_day']:
+                                chosen_period = rp
+                                break
+                    if chosen_period['requirements']:
+                        site_requirements = chosen_period['requirements']
+                    supervisors_req = sum(r['required_headcount'] for r in site_requirements if r['designation_code'] == 'SUP')
+                    guards_req = sum(r['required_headcount'] for r in site_requirements if r['designation_code'] == 'GD')
+            else:
+                base_daily_req = sum(int(r.get('required_headcount') or 0) for r in site_requirements)
+                for d_num in range(1, days_in_month + 1):
+                    cur_dt = date(year, month, d_num)
+                    daily_required_shifts[str(d_num)] = 0 if (eff_dt and cur_dt >= eff_dt) else base_daily_req
+                code_counts = defaultdict(int)
+                for sr in site_requirements:
+                    code_counts[sr['designation_code']] += int(sr.get('required_headcount') or 0)
+                summary_parts = [f"{cnt} {cd}" for cd, cnt in code_counts.items() if cnt > 0]
+                requirement_periods.append({
+                    'start_day': 1,
+                    'end_day': days_in_month,
+                    'effective_from': start_date.isoformat(),
+                    'total_required': base_daily_req,
+                    'summary': ' '.join(summary_parts) if summary_parts else '0 GD',
+                    'requirements': site_requirements,
+                })
+
             site_blocks.append({
                 'site_id': site_id_str,
                 'site_name': site.name,
                 'customer_name': site.crm_entity.name if site.crm_entity else 'Direct Client',
+                'is_active': bool(site.is_active),
+                'inactive_effective_date': eff_dt.isoformat() if eff_dt else None,
                 'supervisors_req': supervisors_req,
                 'supervisors_sal': float(supervisors_sal),
                 'guards_req': guards_req,
@@ -791,6 +1069,8 @@ class MonthlyMusterService:
                 'overtime_rate': float(overtime_rate),
                 'dozing_overtime_rate': float(dozing_overtime_rate),
                 'requirements': site_requirements,
+                'daily_required_shifts': daily_required_shifts,
+                'requirement_periods': requirement_periods,
                 'guards': guards_data,
                 'daily_totals': {str(k): v for k, v in daily_totals.items()},
                 'daily_vacations': {str(k): v for k, v in daily_vacations.items()},
@@ -832,6 +1112,98 @@ class MonthlyMusterService:
         updates = updates or []
         added_guards = added_guards or []
         removed_guards = removed_guards or []
+
+        from security_crm.services.location_lifecycle import sync_scheduled_location_inactivations
+        from security_crm.models import ClientLocation
+        sync_scheduled_location_inactivations(company)
+
+        # Enforce location inactivation effective date rules before mutating any data
+        referenced_site_ids = (
+            {str(u.get('site_id')) for u in updates if u.get('site_id')}
+            | {str(a.get('site_id')) for a in added_guards if a.get('site_id')}
+            | {str(r.get('site_id')) for r in removed_guards if r.get('site_id')}
+        )
+        if referenced_site_ids:
+            ref_sites = {
+                str(s.id): s
+                for s in OperationalSite.objects.filter(id__in=referenced_site_ids, company=company).select_related('crm_entity')
+            }
+            loc_eff_lookup = {
+                (str(l['customer_id']), (l['name'] or '').strip().lower()): (l['is_active'], l['inactive_effective_date'])
+                for l in ClientLocation.objects.filter(company=company, is_deleted=False).values(
+                    'customer_id', 'name', 'is_active', 'inactive_effective_date'
+                )
+            }
+
+            def _site_eff_meta(site_obj):
+                loc_pair = (str(site_obj.crm_entity_id), (site_obj.name or '').strip().lower()) if site_obj.crm_entity_id else None
+                loc_info = loc_eff_lookup.get(loc_pair) if loc_pair else None
+                eff_active = bool(site_obj.is_active) and (bool(loc_info[0]) if loc_info else True)
+                eff_date = site_obj.inactive_effective_date or (loc_info[1] if loc_info else None)
+                return eff_active, eff_date
+
+            for up in updates:
+                sid = str(up.get('site_id') or '')
+                site_obj = ref_sites.get(sid)
+                if not site_obj:
+                    continue
+                eff_active, eff_date = _site_eff_meta(site_obj)
+                if not eff_active and eff_date is None:
+                    raise ValidationError({
+                        'detail': f"Location '{site_obj.name}' is inactive. Attendance cannot be added, updated, or deleted."
+                    })
+                if eff_date is not None:
+                    day_num = int(up.get('day') or 0)
+                    target_dt = date(year, month, day_num)
+                    if (target_dt.year, target_dt.month) > (eff_date.year, eff_date.month):
+                        raise ValidationError({
+                            'detail': f"Location '{site_obj.name}' became inactive on {eff_date.strftime('%Y-%m-%d')}. Attendance cannot be modified after that month."
+                        })
+                    if target_dt >= eff_date:
+                        raise ValidationError({
+                            'detail': f"Location '{site_obj.name}' is inactive effective {eff_date.strftime('%Y-%m-%d')}. Attendance can only be added, updated, or deleted before {eff_date.strftime('%Y-%m-%d')}."
+                        })
+
+                # Block adding attendance on a site after a guard has been RELIEVED from it (unless they have an ACTIVE deployment there)
+                up_emp_id = up.get('employee_id')
+                up_code = str(up.get('code') or '').strip()
+                if up_emp_id and up_code:
+                    day_num = int(up.get('day') or 0)
+                    target_dt = date(year, month, day_num)
+                    has_active_here = Deployment.objects.filter(
+                        company=company,
+                        site_id=sid,
+                        employee_id=up_emp_id,
+                        status=DeploymentStatus.ACTIVE,
+                        is_deleted=False,
+                    ).exists()
+                    if not has_active_here:
+                        latest_rel = Deployment.objects.filter(
+                            company=company,
+                            site_id=sid,
+                            employee_id=up_emp_id,
+                            status=DeploymentStatus.RELIEVED,
+                            is_deleted=False,
+                        ).order_by('-relieved_date', '-end_date', '-updated_at').first()
+                        if latest_rel:
+                            rel_dt = latest_rel.relieved_date or latest_rel.end_date
+                            if rel_dt and target_dt > rel_dt:
+                                emp_rel = Employee.objects.filter(id=up_emp_id, company=company).first()
+                                emp_lbl = f"{emp_rel.first_name} {emp_rel.last_name}".strip() if emp_rel else str(up_emp_id)
+                                raise ValidationError({
+                                    'detail': f"Guard '{emp_lbl}' was relieved from '{site_obj.name}' on {rel_dt.strftime('%Y-%m-%d')}. Attendance cannot be added after the relief date."
+                                })
+
+            for item in added_guards + removed_guards:
+                sid = str(item.get('site_id') or '')
+                site_obj = ref_sites.get(sid)
+                if not site_obj:
+                    continue
+                eff_active, eff_date = _site_eff_meta(site_obj)
+                if not eff_active and (eff_date is None or (year, month) > (eff_date.year, eff_date.month)):
+                    raise ValidationError({
+                        'detail': f"Location '{site_obj.name}' is inactive for {year}-{month:02d}. Roster changes are not allowed."
+                    })
 
         # 1. Authoritative cross-location validation
         val_res = AttendanceValidationService.validate_monthly_muster_batch(
@@ -1001,17 +1373,20 @@ class MonthlyMusterService:
                 effective_post = guard_dep.post if guard_dep and guard_dep.post else None
                 effective_desig = guard_dep.designation if guard_dep and guard_dep.designation else emp.designation
 
-                # Dynamically resolve daily rate prioritizing CRM ProposalServiceLine (Location Guard Salary)
+                # Dynamically resolve daily rate prioritizing CRM LocationEffectiveRevision / ProposalServiceLine (Location Guard Salary)
                 daily_rate = MonthlyMusterService.get_site_guard_daily_rate(
                     site,
                     desig=effective_desig,
                     fallback_monthly_salary=(guard_dep.location_monthly_salary if guard_dep and guard_dep.location_monthly_salary else (effective_post.monthly_pay_rate if effective_post and effective_post.monthly_pay_rate else None)),
-                    days_in_month=days_in_month
+                    days_in_month=days_in_month,
+                    target_date=target_date,
                 )
                 # Active Overtime (O) rate strictly equals 1 full day base salary, identical to Present (P)
                 ot_rate = daily_rate
-                # Overtime Dozing (OD) rate strictly reads manual amount from CRM ProposalServiceLine
-                dozing_ot_rate = MonthlyMusterService.get_site_dozing_overtime_rate(site, desig=effective_desig)
+                # Overtime Dozing (OD) rate strictly reads manual amount from CRM LocationEffectiveRevision / ProposalServiceLine
+                dozing_ot_rate = MonthlyMusterService.get_site_dozing_overtime_rate(
+                    site, desig=effective_desig, target_date=target_date
+                )
 
                 if code == 'P':
                     # 1. Primary WorkforceAttendance
@@ -1708,16 +2083,26 @@ class MonthlyMusterService:
         associated with deleted, inactive, or unlinked OperationalSites.
         Returns a dict with statistics on purged records.
         """
-        invalid_site_filter = (
+        from django.db.models import F
+        invalid_ddp_filter = (
             Q(site__isnull=True) |
             Q(site__is_deleted=True) |
-            Q(site__is_active=False) |
+            Q(site__is_active=False, site__inactive_effective_date__isnull=True) |
+            Q(site__is_active=False, site__inactive_effective_date__isnull=False, duty_date__gte=F('site__inactive_effective_date')) |
+            Q(site__crm_entity__is_deleted=True) |
+            Q(site__crm_entity__active=False)
+        )
+        invalid_att_filter = (
+            Q(site__isnull=True) |
+            Q(site__is_deleted=True) |
+            Q(site__is_active=False, site__inactive_effective_date__isnull=True) |
+            Q(site__is_active=False, site__inactive_effective_date__isnull=False, date__gte=F('site__inactive_effective_date')) |
             Q(site__crm_entity__is_deleted=True) |
             Q(site__crm_entity__active=False)
         )
 
-        ddp_qs = DailyDutyPay.objects.filter(company=company).filter(invalid_site_filter).exclude(notes__startswith='Temporary Service:')
-        att_qs = WorkforceAttendance.objects.filter(company=company).filter(invalid_site_filter).exclude(notes__startswith='Temporary Service:')
+        ddp_qs = DailyDutyPay.objects.filter(company=company).filter(invalid_ddp_filter).exclude(notes__startswith='Temporary Service:')
+        att_qs = WorkforceAttendance.objects.filter(company=company).filter(invalid_att_filter).exclude(notes__startswith='Temporary Service:')
 
         if year and month:
             days_in_month = calendar.monthrange(year, month)[1]
@@ -2010,11 +2395,20 @@ class MonthlyMusterService:
         total_skipped = 0
         days_processed = []
 
+        from security_crm.services.location_lifecycle import sync_scheduled_location_inactivations
+        sync_scheduled_location_inactivations(company)
+
         sites = list(OperationalSite.objects.filter(company=company, is_active=True, is_deleted=False))
         if not sites:
             return {'status': 'success', 'message': 'No active operational sites found for this company.', 'records_created': 0, 'new_records_created': 0, 'existing_records_skipped': 0}
 
         for d in dates_to_process:
+            eligible_sites_for_day = [
+                s for s in sites
+                if not s.inactive_effective_date or d < s.inactive_effective_date
+            ]
+            if not eligible_sites_for_day:
+                continue
             days_in_m = calendar.monthrange(d.year, d.month)[1]
             m_start = date(d.year, d.month, 1)
             m_end = date(d.year, d.month, days_in_m)
@@ -2031,7 +2425,7 @@ class MonthlyMusterService:
             prev_d = d - timedelta(days=1)
             active_deps = list(Deployment.objects.filter(
                 company=company,
-                site__in=sites,
+                site__in=eligible_sites_for_day,
                 is_deleted=False,
                 status=DeploymentStatus.ACTIVE,
                 start_date__lte=d

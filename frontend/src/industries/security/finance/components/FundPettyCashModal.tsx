@@ -114,13 +114,13 @@ export const FundPettyCashModal: React.FC<FundPettyCashModalProps> = ({
     }}>
       <div style={{
         background: 'var(--color-surface, #1e222b)',
-        border: '1px solid var(--color-border, #333a48)',
+        border: '1px solid var(--color-border)',
         borderRadius: '12px',
         width: '100%',
         maxWidth: '520px',
         maxHeight: '90vh',
         overflowY: 'auto',
-        color: 'var(--color-text, #fff)',
+        color: 'var(--color-text)',
         boxShadow: '0 20px 40px rgba(0,0,0,0.5)',
         display: 'flex',
         flexDirection: 'column'
@@ -128,7 +128,7 @@ export const FundPettyCashModal: React.FC<FundPettyCashModalProps> = ({
         {/* Header */}
         <div style={{
           padding: '20px 24px',
-          borderBottom: '1px solid var(--color-border, #333a48)',
+          borderBottom: '1px solid var(--color-border)',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center'
@@ -137,7 +137,7 @@ export const FundPettyCashModal: React.FC<FundPettyCashModalProps> = ({
             <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 600 }}>
               {mode === 'FUND' ? 'Replenish Petty Cash Float' : 'Record Petty Cash Outflow'}
             </h3>
-            <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--color-text-secondary, #94a3b8)' }}>
+            <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
               Account: <strong>{pettyCashAccount.account_title}</strong> (Balance: PKR {parseFloat(pettyCashAccount.operational_balance || pettyCashAccount.current_balance || 0).toLocaleString()})
             </p>
           </div>
@@ -146,7 +146,7 @@ export const FundPettyCashModal: React.FC<FundPettyCashModalProps> = ({
             style={{
               background: 'transparent',
               border: 'none',
-              color: 'var(--color-text-secondary, #94a3b8)',
+              color: 'var(--color-text-muted)',
               fontSize: '1.5rem',
               cursor: 'pointer',
               lineHeight: 1
@@ -184,9 +184,9 @@ export const FundPettyCashModal: React.FC<FundPettyCashModalProps> = ({
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.9rem'
                 }}
               >
@@ -216,9 +216,9 @@ export const FundPettyCashModal: React.FC<FundPettyCashModalProps> = ({
                     width: '100%',
                     padding: '10px 12px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.9rem'
                   }}
                 />
@@ -237,9 +237,9 @@ export const FundPettyCashModal: React.FC<FundPettyCashModalProps> = ({
                     width: '100%',
                     padding: '10px 12px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.9rem'
                   }}
                 />
@@ -252,16 +252,16 @@ export const FundPettyCashModal: React.FC<FundPettyCashModalProps> = ({
               gap: '12px',
               marginTop: '12px',
               paddingTop: '16px',
-              borderTop: '1px solid var(--color-border, #333a48)'
+              borderTop: '1px solid var(--color-border)'
             }}>
               <button
                 type="button"
                 onClick={onClose}
                 style={{
                   background: 'transparent',
-                  border: '1px solid var(--color-border, #333a48)',
+                  border: '1px solid var(--color-border)',
                   borderRadius: '6px',
-                  color: 'var(--color-text, #fff)',
+                  color: 'var(--color-text)',
                   padding: '10px 18px',
                   fontSize: '0.9rem',
                   cursor: 'pointer'
@@ -304,9 +304,9 @@ export const FundPettyCashModal: React.FC<FundPettyCashModalProps> = ({
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.9rem'
                 }}
               />
@@ -329,9 +329,9 @@ export const FundPettyCashModal: React.FC<FundPettyCashModalProps> = ({
                     width: '100%',
                     padding: '10px 12px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.9rem'
                   }}
                 />
@@ -348,9 +348,9 @@ export const FundPettyCashModal: React.FC<FundPettyCashModalProps> = ({
                     width: '100%',
                     padding: '10px 12px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.9rem'
                   }}
                 >
@@ -376,9 +376,9 @@ export const FundPettyCashModal: React.FC<FundPettyCashModalProps> = ({
                     width: '100%',
                     padding: '10px 12px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.9rem'
                   }}
                 />
@@ -395,9 +395,9 @@ export const FundPettyCashModal: React.FC<FundPettyCashModalProps> = ({
                     width: '100%',
                     padding: '10px 12px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.9rem'
                   }}
                 >
@@ -421,9 +421,9 @@ export const FundPettyCashModal: React.FC<FundPettyCashModalProps> = ({
                     width: '100%',
                     padding: '10px 12px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.9rem'
                   }}
                 />
@@ -436,16 +436,16 @@ export const FundPettyCashModal: React.FC<FundPettyCashModalProps> = ({
               gap: '12px',
               marginTop: '12px',
               paddingTop: '16px',
-              borderTop: '1px solid var(--color-border, #333a48)'
+              borderTop: '1px solid var(--color-border)'
             }}>
               <button
                 type="button"
                 onClick={onClose}
                 style={{
                   background: 'transparent',
-                  border: '1px solid var(--color-border, #333a48)',
+                  border: '1px solid var(--color-border)',
                   borderRadius: '6px',
-                  color: 'var(--color-text, #fff)',
+                  color: 'var(--color-text)',
                   padding: '10px 18px',
                   fontSize: '0.9rem',
                   cursor: 'pointer'

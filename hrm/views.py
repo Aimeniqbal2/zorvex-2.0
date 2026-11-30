@@ -37,6 +37,33 @@ class DesignationViewSet(TenantModelViewSet):
     permission_classes = [IsAuthenticated]
 
 
+def is_ceo_coo_or_admin(user) -> bool:
+    """
+    Strictly grants Blacklist Delist / Blacklisted Rehire access ONLY to
+    CEO, COO, Company Admin / Owner / Super Admin level users.
+    Excludes regular Staff and HR users even if they hold HR/Manager/is_staff flags.
+    """
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+    if getattr(user, 'is_superuser', False):
+        return True
+    role_val = str(getattr(user, 'role', '') or '').strip().lower()
+    if role_val in {'super_admin', 'admin', 'company_admin', 'ceo', 'coo', 'owner'}:
+        return True
+    crole = getattr(user, 'company_role', None)
+    if crole:
+        code = str(getattr(crole, 'code', '') or '').strip().lower()
+        name = str(getattr(crole, 'name', '') or '').strip().lower()
+        allowed_company_roles = {
+            'ceo', 'coo', 'admin', 'company_admin', 'company admin',
+            'super_admin', 'super admin', 'owner',
+            'chief executive officer', 'chief operating officer', 'managing director',
+        }
+        if code in allowed_company_roles or name in allowed_company_roles:
+            return True
+    return False
+
+
 def check_security_workforce_access(request, employee):
     """
     Enforces the 5 security workforce authorization pillars:
@@ -85,13 +112,8 @@ def check_security_workforce_access(request, employee):
     if not request.user.is_superuser:
         if getattr(request.user, 'access_mode', 'FULL_COMPANY') == 'CUSTOM':
             granted = set(request.user.custom_module_access.filter(enabled=True).values_list('module__code', flat=True))
-            if 'hr' not in granted:
-                raise PermissionDenied("User does not have custom module access to HR.")
-            # If the guard is restricted (exclusive HR control lock), HR users with 'hr' module access are authorized to manage deployments.
-            # Otherwise, general deployment records require explicit grant to security operations.
-            is_guard_restricted = bool(getattr(employee, 'is_restricted', False))
-            if not is_guard_restricted and not ({'operations', 'security_ops', 'guards_staff'} & granted):
-                raise PermissionDenied("User does not have custom module access to security operations.")
+            if not ({'hr', 'operations', 'security_ops', 'guards_staff'} & granted):
+                raise PermissionDenied("User does not have custom module access to HR or security operations.")
 
     # 5. RBAC permissions
     if not request.user.is_superuser:
@@ -121,11 +143,122 @@ class EmployeeViewSet(TenantModelViewSet):
     queryset = Employee.objects.select_related(
         'user', 'crm_entity', 'department', 'position', 'designation', 'branch'
     ).prefetch_related(
-        'next_of_kin', 'documents', 'trainings', 'history_logs', 'salary_assignments', 'statutory_enrollments'
+        'next_of_kin',
+        'documents', 'documents__verified_by',
+        'trainings',
+        'history_logs', 'history_logs__changed_by', 'history_logs__approved_by',
+        'references', 'references__verified_by',
+        'salary_assignments',
+        'statutory_enrollments',
+        'payment_destinations',
     ).all()
     serializer_class = EmployeeSerializer
     permission_classes = [IsAuthenticated, ModulePermission]
     pagination_class = EmployeePagination
+
+    def _build_bulk_serializer_context(self, employees):
+        """
+        Preloads Deployment, BlacklistedIndividual, and paid Doc-Charges maps
+        in 3 bulk queries so EmployeeSerializer performs zero per-row DB queries.
+        """
+        context = self.get_serializer_context()
+        emp_list = [e for e in employees if getattr(e, 'id', None)]
+        if not emp_list:
+            return context
+
+        emp_ids = [e.id for e in emp_list]
+        company_ids = list({e.company_id for e in emp_list if getattr(e, 'company_id', None)})
+
+        # 1. Active deployments map: {emp_id_str: (deployment_status, deployed_site_name)}
+        dep_map = {str(eid): ('UNDEPLOYED', 'Undeployed') for eid in emp_ids}
+        try:
+            from operations.models import Deployment, DeploymentStatus
+            active_deps = Deployment.objects.filter(
+                employee_id__in=emp_ids,
+                status=DeploymentStatus.ACTIVE,
+                is_deleted=False,
+            ).select_related('site', 'crm_entity').order_by('-start_date', '-created_at')
+            seen_dep = set()
+            for dep in active_deps:
+                eid_s = str(dep.employee_id)
+                if eid_s in seen_dep:
+                    continue
+                seen_dep.add(eid_s)
+                if dep.site:
+                    client = dep.crm_entity.name if dep.crm_entity else ''
+                    site = dep.site.name or ''
+                    label = f"{client} — {site}" if client and site and client != site else (site or client)
+                else:
+                    label = 'Undeployed'
+                dep_map[eid_s] = ('DEPLOYED', label)
+        except Exception:
+            pass
+
+        # 2. Active blacklist lookup sets across represented companies
+        bl_emp_ids = set()
+        bl_cnics = set()
+        bl_phones10 = set()
+        try:
+            from hrm.models import BlacklistedIndividual
+            bl_rows = BlacklistedIndividual.objects.filter(
+                company_id__in=company_ids,
+                is_active_blacklist=True,
+            ).values_list('employee_id', 'cnic_number', 'phone_number')
+            for bl_eid, bl_cnic, bl_phone in bl_rows:
+                if bl_eid:
+                    bl_emp_ids.add(str(bl_eid))
+                if bl_cnic:
+                    bl_cnics.add(str(bl_cnic).strip())
+                if bl_phone:
+                    digits = ''.join(ch for ch in str(bl_phone) if ch.isdigit())
+                    if len(digits) >= 7:
+                        bl_phones10.add(digits[-10:])
+                    elif str(bl_phone).strip():
+                        bl_phones10.add(str(bl_phone).strip())
+        except Exception:
+            pass
+
+        # 3. Paid doc-charges (employee_id, month) pairs
+        paid_doc_pairs = set()
+        try:
+            from finance.models import SalarySheetLine
+            for p_eid, p_month in SalarySheetLine.objects.filter(
+                employee_id__in=emp_ids,
+                salary_sheet__is_deleted=False,
+                is_deleted=False,
+                payment_status='PAID',
+                doc_charges__gt=0,
+            ).values_list('employee_id', 'salary_sheet__month'):
+                paid_doc_pairs.add((str(p_eid), (p_month or '').strip()))
+        except Exception:
+            pass
+
+        context['_bulk_active_deployments'] = dep_map
+        context['_bulk_blacklist'] = {
+            'emp_ids': bl_emp_ids,
+            'cnics': bl_cnics,
+            'phones10': bl_phones10,
+        }
+        context['_bulk_paid_doc_pairs'] = paid_doc_pairs
+        return context
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            ctx = self._build_bulk_serializer_context(page)
+            serializer = self.get_serializer_class()(page, many=True, context=ctx)
+            return self.get_paginated_response(serializer.data)
+        items = list(queryset)
+        ctx = self._build_bulk_serializer_context(items)
+        serializer = self.get_serializer_class()(items, many=True, context=ctx)
+        return Response(serializer.data)
+
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        ctx = self._build_bulk_serializer_context([instance])
+        serializer = self.get_serializer_class()(instance, context=ctx)
+        return Response(serializer.data)
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -589,9 +722,13 @@ class EmployeeViewSet(TenantModelViewSet):
         if not site_id:
             return Response({'error': 'site_id is required.'}, status=400)
 
-        from operations.models import OperationalSite, SecurityPost, Deployment, DeploymentStatus, ServiceContract
+        from django.db import transaction
+        from operations.models import (
+            OperationalSite, SecurityPost, Deployment, DeploymentStatus,
+            ServiceContract, DailyDutyPay,
+        )
         from operations.serializers import DeploymentListSerializer
-        from hrm.models import Designation, EmploymentHistory
+        from hrm.models import Designation, EmploymentHistory, WorkforceAttendance
 
         site = get_object_or_404(OperationalSite, id=site_id, company=company, is_deleted=False)
         post = None
@@ -616,31 +753,90 @@ class EmployeeViewSet(TenantModelViewSet):
             post.monthly_pay_rate if (post and post.monthly_pay_rate) else None
         )
 
-        dep, created = Deployment.objects.get_or_create(
-            company=company,
-            employee=employee,
-            site=site,
-            post=post,
-            defaults={
-                'crm_entity': site.crm_entity,
-                'service_contract': contract,
-                'designation': desig,
-                'assignment_type': assignment_type,
-                'start_date': start_date_val,
-                'status': DeploymentStatus.ACTIVE,
-                'location_monthly_salary': monthly_sal,
-                'assigned_by': request.user if request.user.is_authenticated else None
-            }
+        relieve_other = bool(
+            employee.is_restricted
+            or request.data.get('is_restricted')
+            or request.data.get('relieve_other_active')
+            or assignment_type == 'PERMANENT'
         )
-        if not created:
-            dep.status = DeploymentStatus.ACTIVE
-            dep.end_date = None
-            dep.relieved_date = None
-            dep.start_date = start_date_val
-            dep.location_monthly_salary = monthly_sal
-            dep.designation = desig
-            dep.assigned_by = request.user if request.user.is_authenticated else None
-            dep.save()
+        actor = request.user if request.user.is_authenticated else None
+
+        with transaction.atomic():
+            if relieve_other:
+                other_active = list(
+                    Deployment.objects.filter(
+                        company=company,
+                        employee=employee,
+                        status=DeploymentStatus.ACTIVE,
+                        is_deleted=False,
+                    ).exclude(site=site)
+                )
+                for old_dep in other_active:
+                    rel_dt = start_date_val
+                    if old_dep.start_date and rel_dt < old_dep.start_date:
+                        rel_dt = old_dep.start_date
+                    old_dep.status = DeploymentStatus.RELIEVED
+                    old_dep.end_date = rel_dt
+                    old_dep.relieved_date = rel_dt
+                    old_dep.relief_reason = f"Reassigned to {site.name} by HR"
+                    old_dep.relieved_by = actor
+                    old_dep.save()
+                    if old_dep.site_id:
+                        DailyDutyPay.objects.filter(
+                            company=company,
+                            site_id=old_dep.site_id,
+                            employee=employee,
+                            duty_date__gt=rel_dt,
+                            is_frozen=False,
+                            is_deleted=False,
+                        ).delete()
+                        WorkforceAttendance.objects.filter(
+                            company=company,
+                            site_id=old_dep.site_id,
+                            employee=employee,
+                            date__gt=rel_dt,
+                            is_deleted=False,
+                        ).delete()
+
+            dep = Deployment.objects.filter(
+                company=company,
+                employee=employee,
+                site=site,
+                post=post,
+                is_deleted=False,
+            ).first()
+            if not dep:
+                dep = Deployment.objects.create(
+                    company=company,
+                    employee=employee,
+                    site=site,
+                    post=post,
+                    crm_entity=site.crm_entity,
+                    service_contract=contract,
+                    designation=desig,
+                    assignment_type=assignment_type,
+                    start_date=start_date_val,
+                    status=DeploymentStatus.ACTIVE,
+                    location_monthly_salary=monthly_sal,
+                    assigned_by=actor,
+                )
+            else:
+                dep.crm_entity = site.crm_entity
+                dep.service_contract = contract
+                dep.assignment_type = assignment_type
+                dep.status = DeploymentStatus.ACTIVE
+                dep.end_date = None
+                dep.relieved_date = None
+                dep.relief_reason = ''
+                dep.start_date = start_date_val
+                dep.location_monthly_salary = monthly_sal
+                dep.designation = desig
+                dep.assigned_by = actor
+                dep.save()
+
+            if request.data.get('is_restricted') is True and not employee.is_restricted:
+                employee.is_restricted = True
+                employee.save(update_fields=['is_restricted', 'updated_at'])
 
         try:
             EmploymentHistory.objects.create(
@@ -682,20 +878,55 @@ class EmployeeViewSet(TenantModelViewSet):
         if not dep_id:
             return Response({'error': 'deployment_id is required.'}, status=400)
 
-        from operations.models import Deployment, DeploymentStatus
+        from django.db import transaction
+        from operations.models import Deployment, DeploymentStatus, DailyDutyPay
         from operations.serializers import DeploymentListSerializer
-        from hrm.models import EmploymentHistory
+        from hrm.models import EmploymentHistory, WorkforceAttendance
 
         dep = get_object_or_404(Deployment, id=dep_id, company=company, employee=employee, is_deleted=False)
         if dep.start_date and relieved_date < dep.start_date:
             relieved_date = dep.start_date
 
-        dep.status = DeploymentStatus.RELIEVED
-        dep.end_date = relieved_date
-        dep.relieved_date = relieved_date
-        dep.relief_reason = relief_reason
-        dep.relieved_by = request.user if request.user.is_authenticated else None
-        dep.save()
+        actor = request.user if request.user.is_authenticated else None
+        with transaction.atomic():
+            site_active_deps = list(
+                Deployment.objects.filter(
+                    company=company,
+                    employee=employee,
+                    site_id=dep.site_id,
+                    status=DeploymentStatus.ACTIVE,
+                    is_deleted=False,
+                )
+            )
+            if dep not in site_active_deps:
+                site_active_deps.append(dep)
+            for sdep in site_active_deps:
+                eff_dt = relieved_date
+                if sdep.start_date and eff_dt < sdep.start_date:
+                    eff_dt = sdep.start_date
+                sdep.status = DeploymentStatus.RELIEVED
+                sdep.end_date = eff_dt
+                sdep.relieved_date = eff_dt
+                sdep.relief_reason = relief_reason
+                sdep.relieved_by = actor
+                sdep.save()
+
+            if dep.site_id:
+                DailyDutyPay.objects.filter(
+                    company=company,
+                    site_id=dep.site_id,
+                    employee=employee,
+                    duty_date__gt=relieved_date,
+                    is_frozen=False,
+                    is_deleted=False,
+                ).delete()
+                WorkforceAttendance.objects.filter(
+                    company=company,
+                    site_id=dep.site_id,
+                    employee=employee,
+                    date__gt=relieved_date,
+                    is_deleted=False,
+                ).delete()
 
         try:
             EmploymentHistory.objects.create(
@@ -926,20 +1157,24 @@ class EmployeeViewSet(TenantModelViewSet):
     @action(detail=True, methods=['post'], url_path='suspend')
     def suspend(self, request, pk=None):
         employee = self.get_object()
+        from django.core.exceptions import ValidationError as DjangoValidationError
         from hrm.serializers import SuspendEmployeeActionSerializer, EmploymentHistorySerializer
         from hrm.services.lifecycle_service import LifecycleService
         serializer = SuspendEmployeeActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        history = LifecycleService.suspend_employee(
-            employee=employee,
-            effective_date=data.get('effective_date'),
-            reason=data.get('reason', ''),
-            approved_by=request.user,
-            user=request.user,
-            notes=data.get('notes', '')
-        )
+        try:
+            history = LifecycleService.suspend_employee(
+                employee=employee,
+                effective_date=data.get('effective_date'),
+                reason=data.get('reason', ''),
+                approved_by=request.user,
+                user=request.user,
+                notes=data.get('notes', '')
+            )
+        except DjangoValidationError as exc:
+            return self._lifecycle_error_response(exc)
         return Response({
             'status': 'success',
             'employee': EmployeeSerializer(employee).data,
@@ -969,25 +1204,41 @@ class EmployeeViewSet(TenantModelViewSet):
             'history': EmploymentHistorySerializer(history).data
         })
 
+    @staticmethod
+    def _lifecycle_error_response(exc):
+        msg_dict = getattr(exc, 'message_dict', None)
+        if msg_dict:
+            first_msg = next(iter(msg_dict.values()))
+            if isinstance(first_msg, list) and first_msg:
+                first_msg = first_msg[0]
+            return Response({'error': str(first_msg), 'detail': str(first_msg), **msg_dict}, status=status.HTTP_400_BAD_REQUEST)
+        msgs = getattr(exc, 'messages', None)
+        text = str(msgs[0]) if msgs else str(exc)
+        return Response({'error': text, 'detail': text}, status=status.HTTP_400_BAD_REQUEST)
+
     @action(detail=True, methods=['post'], url_path='resign')
     def resign(self, request, pk=None):
         employee = self.get_object()
+        from django.core.exceptions import ValidationError as DjangoValidationError
         from hrm.serializers import ResignEmployeeActionSerializer, EmploymentHistorySerializer
         from hrm.services.lifecycle_service import LifecycleService
         serializer = ResignEmployeeActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        history = LifecycleService.resign_employee(
-            employee=employee,
-            resignation_date=data.get('resignation_date'),
-            last_working_date=data.get('last_working_date'),
-            reason=data.get('reason', ''),
-            notice_details=data.get('notice_details', ''),
-            approved_by=request.user,
-            user=request.user,
-            notes=data.get('notes', '')
-        )
+        try:
+            history = LifecycleService.resign_employee(
+                employee=employee,
+                resignation_date=data.get('resignation_date'),
+                last_working_date=data.get('last_working_date'),
+                reason=data.get('reason', ''),
+                notice_details=data.get('notice_details', ''),
+                approved_by=request.user,
+                user=request.user,
+                notes=data.get('notes', '')
+            )
+        except DjangoValidationError as exc:
+            return self._lifecycle_error_response(exc)
         return Response({
             'status': 'success',
             'employee': EmployeeSerializer(employee).data,
@@ -997,26 +1248,100 @@ class EmployeeViewSet(TenantModelViewSet):
     @action(detail=True, methods=['post'], url_path='terminate')
     def terminate(self, request, pk=None):
         employee = self.get_object()
+        from django.core.exceptions import ValidationError as DjangoValidationError
         from hrm.serializers import TerminateEmployeeActionSerializer, EmploymentHistorySerializer
         from hrm.services.lifecycle_service import LifecycleService
         serializer = TerminateEmployeeActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        history = LifecycleService.terminate_employee(
-            employee=employee,
-            effective_date=data.get('effective_date'),
-            reason=data.get('reason', ''),
-            category=data.get('category', ''),
-            authorized_by=request.user,
-            user=request.user,
-            notes=data.get('notes', '')
-        )
+        try:
+            history = LifecycleService.terminate_employee(
+                employee=employee,
+                effective_date=data.get('effective_date'),
+                reason=data.get('reason', ''),
+                category=data.get('category', ''),
+                authorized_by=request.user,
+                user=request.user,
+                notes=data.get('notes', '')
+            )
+        except DjangoValidationError as exc:
+            return self._lifecycle_error_response(exc)
         return Response({
             'status': 'success',
             'employee': EmployeeSerializer(employee).data,
             'history': EmploymentHistorySerializer(history).data
         })
+
+    @action(detail=True, methods=['get', 'post'], url_path='full-and-final')
+    def full_and_final(self, request, pk=None):
+        employee = self.get_object()
+        from datetime import datetime
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from hrm.serializers import EmploymentHistorySerializer, FullAndFinalSettlementSerializer
+        from hrm.services.lifecycle_service import LifecycleService
+
+        if request.method == 'GET':
+            d_raw = request.query_params.get('date_of_discharge') or request.query_params.get('settlement_date')
+            d_val = None
+            if d_raw:
+                try:
+                    d_val = datetime.strptime(str(d_raw).strip()[:10], '%Y-%m-%d').date()
+                except ValueError:
+                    pass
+            return Response(LifecycleService.get_full_and_final_status(employee, date_of_discharge=d_val), status=status.HTTP_200_OK)
+
+        s_date_raw = request.data.get('date_of_discharge') or request.data.get('settlement_date')
+        s_date = None
+        if s_date_raw:
+            try:
+                s_date = datetime.strptime(str(s_date_raw).strip()[:10], '%Y-%m-%d').date()
+            except ValueError:
+                pass
+        try:
+            history, settlement = LifecycleService.process_full_and_final(
+                employee=employee,
+                settlement_date=s_date,
+                reason=request.data.get('reason_for_discharge') or request.data.get('reason', ''),
+                user=request.user,
+                notes=request.data.get('notes', ''),
+                payload=request.data,
+            )
+        except DjangoValidationError as exc:
+            return self._lifecycle_error_response(exc)
+        return Response({
+            'status': 'success',
+            'employee': EmployeeSerializer(employee).data,
+            'history': EmploymentHistorySerializer(history).data,
+            'settlement': FullAndFinalSettlementSerializer(settlement).data,
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['get'], url_path='held-salaries')
+    def held_salaries(self, request):
+        """
+        Read-only view for HR to inspect salaries placed ON HOLD by Finance or HR lifecycle actions.
+        HR cannot modify or release holds from this endpoint (Finance-only authority).
+        """
+        from erp_core.middleware import get_current_company
+        from companies.models import Company
+        from finance.services.salary_hold_service import SalaryHoldService
+
+        company_id = get_current_company() or getattr(request.user, 'company_id', None)
+        company = Company.objects.filter(id=company_id).first() if company_id else None
+        if not company:
+            return Response({'count': 0, 'results': [], 'summary': {}, 'read_only': True}, status=status.HTTP_200_OK)
+
+        bm = request.query_params.get('billing_month')
+        emp_id = request.query_params.get('employee_id')
+        st = request.query_params.get('status', 'HELD')
+        data = SalaryHoldService.get_all_holds(
+            company,
+            employee_id=emp_id or None,
+            billing_month=None if (not bm or bm.upper() == 'ALL') else bm,
+            status_filter=st,
+        )
+        data['read_only'] = True
+        return Response(data, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'], url_path='resolve-jump')
     def resolve_jump(self, request, pk=None):
@@ -1048,8 +1373,26 @@ class EmployeeViewSet(TenantModelViewSet):
     @action(detail=True, methods=['post'], url_path='rehire')
     def rehire(self, request, pk=None):
         employee = self.get_object()
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from django.db.models import Q
+        from hrm.models import BlacklistedIndividual
         from hrm.serializers import RehireEmployeeActionSerializer, EmploymentHistorySerializer
         from hrm.services.lifecycle_service import LifecycleService
+
+        # If individual was previously blacklisted (or terminated with blacklist),
+        # only CEO / COO / Admin can authorize delisting/rehire.
+        bl_cond = Q(employee=employee)
+        if employee.cnic_number:
+            bl_cond |= Q(cnic_number=employee.cnic_number)
+        if employee.employment_status == 'TERMINATED' or BlacklistedIndividual.objects.filter(
+            company=employee.company, is_deleted=False
+        ).filter(bl_cond).exists():
+            if not is_ceo_coo_or_admin(request.user):
+                return Response(
+                    {'error': 'Permission denied. Rehire of blacklisted or terminated individuals is restricted strictly to CEO, COO, or Admin level users.'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
         serializer = RehireEmployeeActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -1064,21 +1407,24 @@ class EmployeeViewSet(TenantModelViewSet):
             from hrm.models import Department
             dept_model = get_object_or_404(Department, pk=data['department'], company=employee.company)
 
-        emp, assign, history = LifecycleService.rehire_employee(
-            employee=employee,
-            new_employee_code=data['new_employee_code'],
-            rehire_date=data.get('rehire_date'),
-            designation=desig_model,
-            department=dept_model,
-            classification=data.get('classification'),
-            base_salary=data.get('base_salary'),
-            daily_rate=data.get('daily_rate'),
-            single_ot_rate=data.get('single_ot_rate'),
-            double_ot_rate=data.get('double_ot_rate'),
-            approved_by=request.user,
-            user=request.user,
-            notes=data.get('notes', '')
-        )
+        try:
+            emp, assign, history = LifecycleService.rehire_employee(
+                employee=employee,
+                new_employee_code=data['new_employee_code'],
+                rehire_date=data.get('rehire_date'),
+                designation=desig_model,
+                department=dept_model,
+                classification=data.get('classification'),
+                base_salary=data.get('base_salary'),
+                daily_rate=data.get('daily_rate'),
+                single_ot_rate=data.get('single_ot_rate'),
+                double_ot_rate=data.get('double_ot_rate'),
+                approved_by=request.user,
+                user=request.user,
+                notes=data.get('notes', '')
+            )
+        except DjangoValidationError as exc:
+            return self._lifecycle_error_response(exc)
         return Response({
             'status': 'success',
             'employee': EmployeeSerializer(emp).data,
@@ -1112,18 +1458,22 @@ class EmployeeViewSet(TenantModelViewSet):
     @action(detail=True, methods=['post'], url_path='cancel-osl')
     def cancel_osl(self, request, pk=None):
         employee = self.get_object()
+        from django.core.exceptions import ValidationError as DjangoValidationError
         from hrm.serializers import CancelOSLActionSerializer, EmploymentHistorySerializer
         from hrm.services.lifecycle_service import LifecycleService
         serializer = CancelOSLActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        emp, history = LifecycleService.cancel_osl(
-            employee=employee,
-            user=request.user,
-            reason=data.get('reason', ''),
-            notes=data.get('notes', '')
-        )
+        try:
+            emp, history = LifecycleService.cancel_osl(
+                employee=employee,
+                user=request.user,
+                reason=data.get('reason', ''),
+                notes=data.get('notes', '')
+            )
+        except DjangoValidationError as exc:
+            return self._lifecycle_error_response(exc)
         return Response({
             'status': 'success',
             'employee': EmployeeSerializer(emp).data,
@@ -1133,19 +1483,23 @@ class EmployeeViewSet(TenantModelViewSet):
     @action(detail=True, methods=['post'], url_path='confirm-osl')
     def confirm_osl(self, request, pk=None):
         employee = self.get_object()
+        from django.core.exceptions import ValidationError as DjangoValidationError
         from hrm.serializers import ConfirmOSLActionSerializer, EmploymentHistorySerializer
         from hrm.services.lifecycle_service import LifecycleService
         serializer = ConfirmOSLActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        emp, history = LifecycleService.confirm_osl(
-            employee=employee,
-            effective_date=data.get('effective_date'),
-            user=request.user,
-            reason=data.get('reason', ''),
-            notes=data.get('notes', '')
-        )
+        try:
+            emp, history = LifecycleService.confirm_osl(
+                employee=employee,
+                effective_date=data.get('effective_date'),
+                user=request.user,
+                reason=data.get('reason', ''),
+                notes=data.get('notes', '')
+            )
+        except DjangoValidationError as exc:
+            return self._lifecycle_error_response(exc)
         return Response({
             'status': 'success',
             'employee': EmployeeSerializer(emp).data,
@@ -1662,6 +2016,25 @@ class PayslipViewSet(TenantModelViewSet):
                 payslip.stop_payment_at = None
                 payslip.stop_payment_by = None
             payslip.save()
+            try:
+                from finance.services.salary_hold_service import SalaryHoldService
+                pr = getattr(payslip, 'payroll_run', None)
+                bm = pr.period_start.strftime('%Y-%m') if (pr and getattr(pr, 'period_start', None)) else (payslip.created_at.strftime('%Y-%m') if payslip.created_at else '')
+                if bm:
+                    if payslip.is_stop_payment:
+                        SalaryHoldService.place_hold(
+                            company=payslip.company, user=request.user,
+                            employee_id=str(payslip.employee_id), billing_month=bm,
+                            reason=payslip.stop_payment_reason, held_amount=getattr(payslip, 'net_salary', 0)
+                        )
+                    else:
+                        SalaryHoldService.release_hold(
+                            company=payslip.company, user=request.user,
+                            employee_id=str(payslip.employee_id), billing_month=bm,
+                            release_notes='Released from Payslip'
+                        )
+            except Exception:
+                pass
             return Response(PayslipSerializer(payslip).data, status=status.HTTP_200_OK)
 
         # Fallback: toggle hold on finalized SalarySheetLine
@@ -2073,11 +2446,13 @@ class EmployeeReferenceViewSet(TenantModelViewSet):
 class BlacklistedIndividualViewSet(TenantModelViewSet):
     """
     Enterprise Blacklist Management.
-    Enforces tenant-scoped listing and privileged delisting.
+    Enforces tenant-scoped listing and privileged delisting (strictly CEO / COO / Admin).
     """
     from hrm.models import BlacklistedIndividual
     from hrm.serializers import BlacklistedIndividualSerializer
-    queryset = BlacklistedIndividual.objects.all()
+    queryset = BlacklistedIndividual.objects.select_related(
+        'employee', 'employee__designation', 'employee__department', 'blacklisted_by', 'removed_by'
+    ).all()
     serializer_class = BlacklistedIndividualSerializer
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['full_name', 'cnic_number', 'phone_number', 'previous_employee_code', 'reason']
@@ -2094,15 +2469,17 @@ class BlacklistedIndividualViewSet(TenantModelViewSet):
                 qs = qs.filter(is_active_blacklist=False)
         return qs
 
+    @action(detail=False, methods=['get'], url_path='access')
+    def access(self, request):
+        return Response({'can_delist': is_ceo_coo_or_admin(request.user)}, status=status.HTTP_200_OK)
+
     @action(detail=True, methods=['post'], url_path='delist')
     def delist(self, request, pk=None):
         entry = self.get_object()
         user = request.user
-        role = getattr(user, 'role', '')
-        allowed_roles = ['COMPANY_ADMIN', 'CEO', 'COO', 'GENERAL_MANAGER', 'HR_MANAGER']
-        if not (user.is_superuser or user.is_staff or role in allowed_roles):
+        if not is_ceo_coo_or_admin(user):
             return Response(
-                {'error': 'You do not have permission to delist blacklisted individuals. Only Company Admin, CEO, COO, General Manager, or HR Manager can perform this action.'},
+                {'error': 'Access denied. Only CEO, COO, or Admin level users can delist or allow rehire for blacklisted individuals. Staff and HR accounts cannot perform this action.'},
                 status=status.HTTP_403_FORBIDDEN
             )
 
@@ -2145,3 +2522,135 @@ class BlacklistedIndividualViewSet(TenantModelViewSet):
                 'entry': BlacklistedIndividualSerializer(bl).data
             })
         return Response({'is_blacklisted': False, 'entry': None})
+
+
+class FullAndFinalSettlementViewSet(TenantModelViewSet):
+    """
+    Security HR Full & Final Settlement Register & Calculator.
+    """
+    from hrm.models import FullAndFinalSettlement
+    from hrm.serializers import FullAndFinalSettlementSerializer
+
+    queryset = FullAndFinalSettlement.objects.filter(is_deleted=False).select_related(
+        'employee', 'employee__designation', 'location', 'processed_by'
+    )
+    serializer_class = FullAndFinalSettlementSerializer
+    permission_classes = [IsAuthenticated, ModulePermission]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['settlement_number', 'employee_code', 'employee_name', 'cnic_number', 'location_name', 'reason_for_discharge']
+    ordering = ['-date_of_discharge', '-created_at']
+
+    @action(detail=False, methods=['get'], url_path='eligible-employees')
+    def eligible_employees(self, request):
+        from django.db.models import Q
+        company = getattr(request.user, 'company', None)
+        cid = get_current_company() or (company.id if company else None)
+        qs = Employee.objects.filter(is_deleted=False)
+        if cid:
+            qs = qs.filter(company_id=cid)
+        q = (request.query_params.get('q') or '').strip()
+        if q:
+            qs = qs.filter(
+                Q(first_name__icontains=q) | Q(last_name__icontains=q) |
+                Q(employee_code__icontains=q) | Q(previous_employee_code__icontains=q) |
+                Q(cnic_number__icontains=q)
+            )
+        status_group = (request.query_params.get('group') or 'PENDING').upper()
+        if status_group == 'PENDING':
+            qs = qs.filter(employment_status__in=['RESIGNED', 'SUSPENDED', 'TERMINATED', 'OSL_CONFIRMED', 'OSL', 'JUMP', 'INACTIVE'])
+        elif status_group == 'DISCHARGED':
+            qs = qs.filter(employment_status='DISCHARGED')
+
+        from finance.services.salary_hold_service import SalaryHoldService
+        from companies.models import Company
+        comp_obj = Company.objects.filter(id=cid).first() if cid else company
+        held_map = SalaryHoldService.get_held_employee_map(comp_obj) if comp_obj else {}
+
+        emps = list(qs.select_related('designation', 'department').order_by('first_name', 'last_name')[:300])
+        results = []
+        for e in emps:
+            eid = str(e.id)
+            h_info = held_map.get(eid)
+            results.append({
+                'id': eid,
+                'employee_code': e.display_code or e.employee_code or '',
+                'employee_name': f"{e.first_name} {e.last_name}".strip(),
+                'father_name': e.father_name or '',
+                'cnic_number': e.cnic_number or '',
+                'designation_name': e.designation.name if e.designation else '',
+                'department_name': e.department.name if e.department else '',
+                'hire_date': e.hire_date.isoformat() if e.hire_date else '',
+                'employment_status': e.employment_status,
+                'has_active_hold': bool(h_info),
+                'hold_reason': h_info.get('reason', '') if h_info else '',
+            })
+        return Response({'count': len(results), 'results': results}, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['get'], url_path='get-data')
+    def get_data(self, request):
+        from datetime import datetime
+        from hrm.services.lifecycle_service import LifecycleService
+        emp_id = request.query_params.get('employee_id')
+        if not emp_id:
+            return Response({'error': 'employee_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        cid = get_current_company() or getattr(request.user, 'company_id', None)
+        emp = Employee.objects.filter(id=emp_id, is_deleted=False)
+        if cid:
+            emp = emp.filter(company_id=cid)
+        employee = emp.select_related('designation', 'department', 'company').first()
+        if not employee:
+            return Response({'error': 'Employee not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        d_raw = request.query_params.get('date_of_discharge')
+        d_val = None
+        if d_raw:
+            try:
+                d_val = datetime.strptime(str(d_raw).strip()[:10], '%Y-%m-%d').date()
+            except ValueError:
+                pass
+        return Response(LifecycleService.get_full_and_final_status(employee, date_of_discharge=d_val), status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['post'], url_path='save-settlement')
+    def save_settlement(self, request):
+        from datetime import datetime
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from hrm.serializers import FullAndFinalSettlementSerializer, EmploymentHistorySerializer
+        from hrm.services.lifecycle_service import LifecycleService
+
+        emp_id = request.data.get('employee_id') or request.data.get('employee')
+        if not emp_id:
+            return Response({'error': 'employee_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        cid = get_current_company() or getattr(request.user, 'company_id', None)
+        emp_qs = Employee.objects.filter(id=emp_id, is_deleted=False)
+        if cid:
+            emp_qs = emp_qs.filter(company_id=cid)
+        employee = emp_qs.first()
+        if not employee:
+            return Response({'error': 'Employee not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        s_date_raw = request.data.get('date_of_discharge') or request.data.get('settlement_date')
+        s_date = None
+        if s_date_raw:
+            try:
+                s_date = datetime.strptime(str(s_date_raw).strip()[:10], '%Y-%m-%d').date()
+            except ValueError:
+                pass
+
+        try:
+            history, settlement = LifecycleService.process_full_and_final(
+                employee=employee,
+                settlement_date=s_date,
+                reason=request.data.get('reason_for_discharge') or request.data.get('reason', ''),
+                user=request.user,
+                notes=request.data.get('notes', ''),
+                payload=request.data,
+            )
+        except DjangoValidationError as exc:
+            return EmployeeViewSet._lifecycle_error_response(exc)
+
+        return Response({
+            'status': 'success',
+            'settlement': FullAndFinalSettlementSerializer(settlement).data,
+            'employee': EmployeeSerializer(employee).data,
+            'history': EmploymentHistorySerializer(history).data,
+        }, status=status.HTTP_200_OK)

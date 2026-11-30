@@ -30,6 +30,8 @@ export interface ClientLocation {
     whatsapp?: string | null;
     email?: string | null;
     is_active: boolean;
+    inactive_effective_date?: string | null;
+    inactivation_scheduled?: boolean;
     company?: string;
     food_allowance?: number | string | null;
     eobi_enabled?: boolean;
@@ -155,8 +157,12 @@ export interface ProposalVersion {
     total_monthly_salary?: string | number;
     total_monthly_expense?: string | number;
     total_service_charges?: string | number;
+    multiplied_service_charges?: string | number;
+    total_food_allowance?: string | number;
     sales_tax_amount?: string | number;
     total_invoice_amount?: string | number;
+    cheque_invoice_amount?: string | number;
+    cash_invoice_amount?: string | number;
     withholding_tax_amount?: string | number;
     total_difference?: string | number;
     difference_per_head?: string | number;
@@ -604,8 +610,60 @@ export const updateServiceLine = async (id: string, payload: Partial<ProposalSer
     return response.data as ProposalServiceLine;
 };
 
-export const deleteServiceLine = async (id: string) => {
-    const response = await apiClient.delete(`/api/security/crm/proposalserviceline/${id}/`);
+export const deleteServiceLine = async (id: string, effectiveFrom?: string, changeSummary?: string) => {
+    const response = await apiClient.delete(`/api/security/crm/proposalserviceline/${id}/`, {
+        data: { effective_from: effectiveFrom, change_summary: changeSummary },
+        params: effectiveFrom ? { effective_from: effectiveFrom } : undefined,
+    });
+    return response.data;
+};
+
+export interface LocationEffectiveRevision {
+    id: string;
+    customer: string;
+    customer_name?: string;
+    location: string;
+    location_name?: string;
+    proposal?: string | null;
+    effective_from: string;
+    revision_number: number;
+    is_applied_to_live: boolean;
+    is_pending?: boolean;
+    change_summary?: string;
+    recorded_by_name?: string | null;
+    food_allowance: string | number;
+    service_charges_per_guard: string | number;
+    overhead_per_guard: string | number;
+    tax_rate: string | number;
+    sales_tax_basis: string;
+    sales_tax_override?: string | number | null;
+    withholding_tax_rate: string | number;
+    withholding_tax_basis: string;
+    withholding_tax_override?: string | number | null;
+    total_strength?: number;
+    service_lines_snapshot?: Array<{
+        service_type_id?: string | null;
+        service_type_code?: string;
+        service_type_name?: string;
+        quantity: number;
+        client_rate: string | number;
+        guard_salary: string | number;
+        weapon_type?: string;
+        shift_hours?: string;
+        single_ot_rate?: string | number;
+        double_ot_rate?: string | number;
+        billing_unit?: string;
+    }>;
+    created_at?: string;
+}
+
+export const getLocationRevisions = async (params: { customer?: string; location?: string }) => {
+    const response = await apiClient.get('/api/security/crm/location-revisions/', { params: { ...params, page_size: 200 } });
+    return (response.data?.results || response.data || []) as LocationEffectiveRevision[];
+};
+
+export const cancelLocationRevision = async (id: string) => {
+    const response = await apiClient.delete(`/api/security/crm/location-revisions/${id}/`);
     return response.data;
 };
 
@@ -944,8 +1002,11 @@ export const updateProposalServiceLine = async (id: string, payload: Partial<Pro
     return response.data as ProposalServiceLine;
 };
 
-export const deleteProposalServiceLine = async (id: string) => {
-    const response = await apiClient.delete(`/api/security/crm/proposalserviceline/${id}/`);
+export const deleteProposalServiceLine = async (id: string, effectiveFrom?: string, changeSummary?: string) => {
+    const response = await apiClient.delete(`/api/security/crm/proposalserviceline/${id}/`, {
+        data: { effective_from: effectiveFrom, change_summary: changeSummary },
+        params: effectiveFrom ? { effective_from: effectiveFrom } : undefined,
+    });
     return response.data;
 };
 
@@ -1211,6 +1272,15 @@ export interface CostingGridRow {
     invoice_amount?: number;
     difference?: number;
     diff_per_head?: number;
+    pending_revisions?: Array<{
+        id: string;
+        effective_from: string;
+        change_summary?: string;
+        total_strength?: number;
+        food_allowance?: number;
+        service_charges_per_guard?: number;
+        tax_rate?: number;
+    }>;
 }
 
 export const fetchCostingGrid = async (): Promise<CostingGridRow[]> => {
@@ -1218,9 +1288,19 @@ export const fetchCostingGrid = async (): Promise<CostingGridRow[]> => {
     return response.data;
 };
 
-export const syncCostingGrid = async (rows: CostingGridRow[]) => {
-    const response = await apiClient.post('/api/security/crm/costing-grid/batch-sync/', { rows });
-    return response.data as { success: boolean; synced_count: number; message: string };
+export const syncCostingGrid = async (rows: CostingGridRow[], effectiveFrom?: string, changeSummary?: string) => {
+    const response = await apiClient.post('/api/security/crm/costing-grid/batch-sync/', {
+        rows,
+        effective_from: effectiveFrom,
+        change_summary: changeSummary,
+    });
+    return response.data as {
+        success: boolean;
+        synced_count: number;
+        effective_from?: string;
+        revision_pending?: boolean;
+        message: string;
+    };
 };
 
 export const deleteCostingGridRow = async (payload: {

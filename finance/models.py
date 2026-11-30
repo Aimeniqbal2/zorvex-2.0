@@ -1353,6 +1353,9 @@ class SecurityFinanceConfiguration(BaseModel):
     accounts_payable_account = models.ForeignKey(ChartOfAccount, null=True, blank=True, on_delete=models.RESTRICT, related_name='+')
     payroll_payable_account = models.ForeignKey(ChartOfAccount, null=True, blank=True, on_delete=models.RESTRICT, related_name='+')
     tax_payable_account = models.ForeignKey(ChartOfAccount, null=True, blank=True, on_delete=models.RESTRICT, related_name='+')
+    wht_receivable_account = models.ForeignKey(ChartOfAccount, null=True, blank=True, on_delete=models.RESTRICT, related_name='+')
+    client_sales_tax_share_pct = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('20.00'))
+    company_sales_tax_share_pct = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('80.00'))
     security_service_revenue_account = models.ForeignKey(ChartOfAccount, null=True, blank=True, on_delete=models.RESTRICT, related_name='+')
     overtime_revenue_account = models.ForeignKey(ChartOfAccount, null=True, blank=True, on_delete=models.RESTRICT, related_name='+')
     extra_duty_revenue_account = models.ForeignKey(ChartOfAccount, null=True, blank=True, on_delete=models.RESTRICT, related_name='+')
@@ -1373,6 +1376,7 @@ class SecurityFinanceConfiguration(BaseModel):
         accounts = [
             self.accounts_receivable_account, self.accounts_payable_account,
             self.payroll_payable_account, self.tax_payable_account,
+            self.wht_receivable_account,
             self.security_service_revenue_account, self.overtime_revenue_account,
             self.extra_duty_revenue_account, self.salary_cost_account,
             self.overtime_cost_account, self.inventory_equipment_account
@@ -1380,6 +1384,10 @@ class SecurityFinanceConfiguration(BaseModel):
         for acc in accounts:
             if acc and acc.company_id != self.company_id:
                 raise ValidationError(f"Account {acc} must belong to the same company.")
+        c_pct = Decimal(str(self.client_sales_tax_share_pct if self.client_sales_tax_share_pct is not None else '20.00'))
+        co_pct = Decimal(str(self.company_sales_tax_share_pct if self.company_sales_tax_share_pct is not None else '80.00'))
+        if c_pct < Decimal('0.00') or co_pct < Decimal('0.00') or (c_pct + co_pct).quantize(Decimal('0.01')) != Decimal('100.00'):
+            raise ValidationError("Client and Company Sales Tax share percentages must be non-negative and total 100.00%.")
         if self.default_bank_account and self.default_bank_account.company_id != self.company_id:
             raise ValidationError("Bank account must belong to the same company.")
         if self.default_currency and self.default_currency.company_id != self.company_id:
@@ -2572,12 +2580,27 @@ class ClientWithholdingCertificate(BaseModel):
     certificate_number = models.CharField(max_length=100, db_index=True)
     client = models.ForeignKey('crm.CRMEntity', on_delete=models.RESTRICT, related_name='withholding_certificates')
     client_invoice = models.ForeignKey('billing.ClientInvoice', null=True, blank=True, on_delete=models.SET_NULL, related_name='withholding_certificates')
+    receipt = models.ForeignKey('billing.ClientReceipt', null=True, blank=True, on_delete=models.SET_NULL, related_name='wht_certificates')
     tax_code = models.ForeignKey(TaxCode, on_delete=models.RESTRICT, related_name='client_withholding_certificates')
     tax_period = models.ForeignKey(TaxPeriod, null=True, blank=True, on_delete=models.SET_NULL, related_name='client_withholding_certificates')
     withheld_amount = models.DecimalField(max_digits=15, decimal_places=4)
     gross_taxable_amount = models.DecimalField(max_digits=15, decimal_places=4, default=0)
+    wht_rate_snapshot = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+    wht_basis_snapshot = models.CharField(max_length=30, blank=True, default='')
     certificate_date = models.DateField()
     cpr_challan_no = models.CharField(max_length=100, blank=True, default='', verbose_name="CPR / Challan Number")
+    challan_date = models.DateField(null=True, blank=True)
+    bank_name = models.CharField(max_length=150, blank=True, default='')
+    payment_status = models.CharField(
+        max_length=20,
+        choices=[('PENDING', 'Pending'), ('PAID', 'Paid')],
+        default='PENDING'
+    )
+    challan_status = models.CharField(
+        max_length=25,
+        choices=[('PENDING_CHALLAN', 'Pending Challan'), ('CHALLAN_RECEIVED', 'Challan Received')],
+        default='PENDING_CHALLAN'
+    )
     verification_status = models.CharField(
         max_length=30,
         choices=WithholdingVerificationStatus.choices,
@@ -2585,6 +2608,8 @@ class ClientWithholdingCertificate(BaseModel):
     )
     verified_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='verified_withholdings')
     verified_at = models.DateTimeField(null=True, blank=True)
+    confirmed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='confirmed_client_wht_certs')
+    confirmed_at = models.DateTimeField(null=True, blank=True)
     attachment = models.FileField(upload_to='finance/withholding_certificates/%Y/%m/', null=True, blank=True)
     notes = models.TextField(blank=True, default='')
 
@@ -2702,6 +2727,76 @@ class TaxPaymentVoucher(BaseModel):
 
     def __str__(self):
         return f"{self.voucher_number} - {self.tax_authority.name} (PKR {self.amount}) [{self.status}]"
+
+
+class SalesTaxSplitPortionType(models.TextChoices):
+    CLIENT = 'CLIENT', 'Client Sales Tax'
+    COMPANY = 'COMPANY', 'Company Sales Tax'
+
+
+class SalesTaxSplitRecord(BaseModel):
+    """
+    Tracks the configurable Client (e.g. 20%) vs Company (e.g. 80%) Sales Tax split
+    generated from Recovery on Cheque / Sales Tax invoices, with independent
+    payment status and challan confirmation tracking.
+    """
+    portion_type = models.CharField(
+        max_length=20,
+        choices=SalesTaxSplitPortionType.choices,
+        db_index=True
+    )
+    client = models.ForeignKey('crm.CRMEntity', on_delete=models.RESTRICT, related_name='sales_tax_split_records')
+    invoice = models.ForeignKey('billing.ClientInvoice', on_delete=models.CASCADE, related_name='sales_tax_split_records')
+    receipt = models.ForeignKey('billing.ClientReceipt', null=True, blank=True, on_delete=models.SET_NULL, related_name='sales_tax_split_records')
+    taxable_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    total_invoice_sales_tax = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    share_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    payment_status = models.CharField(
+        max_length=20,
+        choices=[('PENDING', 'Pending'), ('PAID', 'Paid')],
+        default='PENDING',
+        db_index=True
+    )
+    challan_status = models.CharField(
+        max_length=25,
+        choices=[('PENDING_CHALLAN', 'Pending Challan'), ('CHALLAN_RECEIVED', 'Challan Received')],
+        default='PENDING_CHALLAN',
+        db_index=True
+    )
+    challan_number = models.CharField(max_length=100, blank=True, default='')
+    psid_cpr_number = models.CharField(max_length=100, blank=True, default='')
+    challan_date = models.DateField(null=True, blank=True)
+    bank_name = models.CharField(max_length=150, blank=True, default='')
+    treasury_account = models.ForeignKey(BankAccount, null=True, blank=True, on_delete=models.SET_NULL, related_name='sales_tax_split_deposits')
+    challan_attachment = models.FileField(upload_to='finance/sales_tax_challans/%Y/%m/', null=True, blank=True)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='recorded_st_splits')
+    confirmed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='confirmed_st_splits')
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    notes = models.TextField(blank=True, default='')
+
+    class Meta(BaseModel.Meta):
+        ordering = ['-created_at']
+        verbose_name_plural = "Sales Tax Split Records"
+        constraints = [
+            models.UniqueConstraint(
+                fields=['company', 'invoice', 'portion_type'],
+                condition=models.Q(is_deleted=False),
+                name='unique_company_invoice_st_portion'
+            )
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.client_id and str(self.client.company_id) != str(self.company_id):
+            raise ValidationError("Client must belong to the same company.")
+        if self.invoice_id and str(self.invoice.company_id) != str(self.company_id):
+            raise ValidationError("Invoice must belong to the same company.")
+        if self.treasury_account_id and str(self.treasury_account.company_id) != str(self.company_id):
+            raise ValidationError("Treasury account must belong to the same company.")
+
+    def __str__(self):
+        return f"{self.get_portion_type_display()} - {self.invoice.invoice_number} (PKR {self.tax_amount}) [{self.payment_status}]"
 
 
 class TaxAdjustment(BaseModel):
@@ -3130,7 +3225,7 @@ class SalarySheetLine(BaseModel):
 
     mode_of_payment = models.CharField(max_length=100, blank=True, default='')
     locations_summary = models.JSONField(default=list, blank=True)
-    locations_text = models.CharField(max_length=500, blank=True, default='')
+    locations_text = models.TextField(blank=True, default='')
     primary_site = models.ForeignKey('operations.OperationalSite', null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
 
     payslip_number = models.CharField(max_length=60, blank=True, default='', db_index=True)
@@ -3153,6 +3248,61 @@ class SalarySheetLine(BaseModel):
 
     def __str__(self):
         return f"{self.oss_code} {self.employee_name} - Net {self.net_salary_payable}"
+
+
+class SalaryHoldStatus(models.TextChoices):
+    HELD = 'HELD', 'On Hold (Pending)'
+    RELEASED = 'RELEASED', 'Released / Unheld'
+
+
+class SalaryHold(BaseModel):
+    """
+    Finance Salary Hold record per employee & billing month (YYYY-MM).
+    While HELD, the employee's salary stays in Pending for that month and cannot be paid,
+    nor can the employee's Full & Final / Separation be completed until Unheld.
+    """
+    employee = models.ForeignKey(
+        'hrm.Employee',
+        on_delete=models.RESTRICT,
+        related_name='salary_holds'
+    )
+    billing_month = models.CharField(max_length=7, db_index=True, help_text="Format: YYYY-MM")
+    status = models.CharField(
+        max_length=20,
+        choices=SalaryHoldStatus.choices,
+        default=SalaryHoldStatus.HELD,
+        db_index=True
+    )
+    held_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    reason = models.TextField(blank=True, default='')
+    held_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name='salary_holds_placed'
+    )
+    held_at = models.DateTimeField(null=True, blank=True)
+    released_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name='salary_holds_released'
+    )
+    released_at = models.DateTimeField(null=True, blank=True)
+    release_notes = models.TextField(blank=True, default='')
+
+    class Meta(BaseModel.Meta):
+        ordering = ['-billing_month', '-held_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['company', 'employee', 'billing_month'],
+                condition=models.Q(is_deleted=False, status='HELD'),
+                name='unique_active_salary_hold_per_emp_month'
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.employee} ({self.billing_month}) - {self.status}"
 
 
 # ==============================================================================

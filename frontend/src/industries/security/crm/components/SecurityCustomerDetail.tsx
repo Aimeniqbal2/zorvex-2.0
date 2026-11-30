@@ -19,9 +19,11 @@ import {
     deleteClientLocation, 
     deleteSecurityProposal,
     getProposalVersions,
-    getServiceLines
+    getServiceLines,
+    getLocationRevisions,
+    cancelLocationRevision
 } from '../api';
-import type { SecurityProposal, ClientLocation, ProposalVersion, ProposalServiceLine } from '../api';
+import type { SecurityProposal, ClientLocation, ProposalVersion, ProposalServiceLine, LocationEffectiveRevision } from '../api';
 import { ClientTemporaryServicesTab } from './ClientTemporaryServicesTab';
 import { LocationMonthlyBillingTab } from './LocationMonthlyBillingTab';
 
@@ -64,7 +66,14 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
     const [locationEmail, setLocationEmail] = useState('');
     const [locationFoodAllowance, setLocationFoodAllowance] = useState('0');
     const [locationIsActive, setLocationIsActive] = useState(true);
+    const [locationInactiveEffectiveDate, setLocationInactiveEffectiveDate] = useState('');
+    const [locationFoodEffectiveFrom, setLocationFoodEffectiveFrom] = useState('');
     const [isSubmittingLocation, setIsSubmittingLocation] = useState(false);
+
+    // Location Revision History Modal State
+    const [historyLoc, setHistoryLoc] = useState<ClientLocation | null>(null);
+    const [historyRevs, setHistoryRevs] = useState<LocationEffectiveRevision[]>([]);
+    const [loadingHistory, setLoadingHistory] = useState(false);
 
     const loadData = useCallback(async () => {
         setIsLoading(true);
@@ -226,6 +235,8 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
         setLocationEmail('');
         setLocationFoodAllowance('0');
         setLocationIsActive(true);
+        setLocationInactiveEffectiveDate('');
+        setLocationFoodEffectiveFrom('');
         setIsLocationModalOpen(true);
     };
 
@@ -239,8 +250,25 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
         setLocationWhatsapp(loc.whatsapp || '');
         setLocationEmail(loc.email || '');
         setLocationFoodAllowance(String(loc.food_allowance ?? 0));
-        setLocationIsActive(loc.is_active ?? true);
+        const hasInactiveOrScheduled = !(loc.is_active ?? true) || Boolean(loc.inactive_effective_date);
+        setLocationIsActive(!hasInactiveOrScheduled);
+        setLocationInactiveEffectiveDate(loc.inactive_effective_date || '');
+        setLocationFoodEffectiveFrom('');
         setIsLocationModalOpen(true);
+    };
+
+    const handleOpenLocationHistory = async (loc: ClientLocation) => {
+        setHistoryLoc(loc);
+        setLoadingHistory(true);
+        try {
+            const revs = await getLocationRevisions({ location: loc.id });
+            setHistoryRevs(revs);
+        } catch {
+            useToastStore.getState().error('Failed to load location revision history.');
+            setHistoryRevs([]);
+        } finally {
+            setLoadingHistory(false);
+        }
     };
 
     const handleDeleteLocation = async (locId: string, name: string) => {
@@ -262,9 +290,25 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
             useToastStore.getState().error('Please enter a location name');
             return;
         }
+        if (!locationIsActive && !locationInactiveEffectiveDate) {
+            useToastStore.getState().error('Please select an Effective From Date when setting a location inactive.');
+            return;
+        }
+        const foodChanged = Boolean(
+            editingLocation &&
+            Math.max(0, Number(locationFoodAllowance) || 0) !== Number(editingLocation.food_allowance ?? 0)
+        );
+        const effFromForPayload = !locationIsActive
+            ? locationInactiveEffectiveDate
+            : (foodChanged ? locationFoodEffectiveFrom : undefined);
+
+        if (foodChanged && !effFromForPayload) {
+            useToastStore.getState().error('Effective From Date is compulsory when changing Food Allowance.');
+            return;
+        }
         setIsSubmittingLocation(true);
         try {
-            const payload: Partial<ClientLocation> = {
+            const payload: Partial<ClientLocation> & { effective_from?: string } = {
                 name: locationName.trim(),
                 address: locationAddress.trim() || null,
                 contact_person: locationContactPerson.trim() || null,
@@ -273,7 +317,9 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
                 whatsapp: locationWhatsapp.trim() || null,
                 email: locationEmail.trim() || null,
                 food_allowance: Math.max(0, Number(locationFoodAllowance) || 0),
-                is_active: locationIsActive
+                is_active: locationIsActive,
+                inactive_effective_date: locationIsActive ? null : locationInactiveEffectiveDate,
+                ...(effFromForPayload ? { effective_from: effFromForPayload } : {}),
             };
 
             if (editingLocation) {
@@ -336,8 +382,12 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
         : (totalGuards * (Number(activeVersion?.overhead_per_guard) || 6000));
 
     const serviceCharges = allProposalVersions.length > 0
-        ? allProposalVersions.reduce((sum, v) => sum + Number(v.total_service_charges || 0), 0)
+        ? allProposalVersions.reduce((sum, v) => sum + Number(v.multiplied_service_charges ?? (Number(v.total_guard_strength || 0) * Number(v.service_charges_per_guard || 0))), 0)
         : (totalGuards * (Number(activeVersion?.service_charges_per_guard) || 3000));
+
+    const totalFoodAllowance = allProposalVersions.length > 0
+        ? allProposalVersions.reduce((sum, v) => sum + Number(v.total_food_allowance || 0), 0)
+        : 0;
 
     const salesTax = allProposalVersions.reduce((sum, v) => sum + Number(v.sales_tax_amount || 0), 0);
     const withholdingTax = allProposalVersions.reduce((sum, v) => sum + Number(v.withholding_tax_amount || 0), 0);
@@ -345,8 +395,12 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
     const eobi = allProposalVersions.reduce((sum, v) => sum + Number(v.total_eobi || 0), 0);
 
     const invoiceTotal = allProposalVersions.length > 0
-        ? allProposalVersions.reduce((sum, v) => sum + Number(v.total_invoice_amount || (Number(v.total_monthly_sale || 0) + Number(v.sales_tax_amount || 0))), 0)
-        : (totalMonthlySale + salesTax);
+        ? allProposalVersions.reduce((sum, v) => sum + Number(v.cheque_invoice_amount ?? (Number(v.total_monthly_sale || 0) + Number(v.multiplied_service_charges || 0) + Number(v.total_food_allowance || 0) + Number(v.sales_tax_amount || 0))), 0)
+        : (totalMonthlySale + serviceCharges + totalFoodAllowance + salesTax);
+
+    const cashInvoiceTotal = allProposalVersions.length > 0
+        ? allProposalVersions.reduce((sum, v) => sum + Number(v.cash_invoice_amount ?? (Number(v.total_monthly_sale || 0) + Number(v.total_food_allowance || 0))), 0)
+        : (totalMonthlySale + totalFoodAllowance);
 
     const netProfit = allProposalVersions.length > 0
         ? allProposalVersions.reduce((sum, v) => sum + Number(v.net_profit_loss || 0), 0)
@@ -487,19 +541,51 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
         { 
             key: 'is_active', 
             header: 'Status', 
-            render: (loc) => (
-                <span style={{ 
-                    padding: '2px 8px', 
-                    borderRadius: '12px', 
-                    fontSize: '11.5px', 
-                    fontWeight: 600,
-                    background: loc.is_active ? 'rgba(16, 185, 129, 0.15)' : 'rgba(148, 163, 184, 0.15)',
-                    color: loc.is_active ? '#10b981' : 'var(--color-text-muted)',
-                    border: loc.is_active ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid var(--color-border)'
-                }}>
-                    {loc.is_active ? 'Active' : 'Inactive'}
-                </span>
-            )
+            render: (loc) => {
+                if (!loc.is_active) {
+                    return (
+                        <span style={{ 
+                            padding: '2px 8px', 
+                            borderRadius: '12px', 
+                            fontSize: '11.5px', 
+                            fontWeight: 600,
+                            background: 'rgba(148, 163, 184, 0.15)',
+                            color: 'var(--color-text-muted)',
+                            border: '1px solid var(--color-border)'
+                        }}>
+                            {loc.inactive_effective_date ? `Inactive (${loc.inactive_effective_date})` : 'Inactive'}
+                        </span>
+                    );
+                }
+                if (loc.inactive_effective_date) {
+                    return (
+                        <span style={{ 
+                            padding: '2px 8px', 
+                            borderRadius: '12px', 
+                            fontSize: '11.5px', 
+                            fontWeight: 600,
+                            background: 'rgba(245, 158, 11, 0.15)',
+                            color: '#b45309',
+                            border: '1px solid rgba(245, 158, 11, 0.35)'
+                        }}>
+                            Active • Closes {loc.inactive_effective_date}
+                        </span>
+                    );
+                }
+                return (
+                    <span style={{ 
+                        padding: '2px 8px', 
+                        borderRadius: '12px', 
+                        fontSize: '11.5px', 
+                        fontWeight: 600,
+                        background: 'rgba(16, 185, 129, 0.15)',
+                        color: '#10b981',
+                        border: '1px solid rgba(16, 185, 129, 0.3)'
+                    }}>
+                        Active
+                    </span>
+                );
+            }
         },
         {
             key: 'actions',
@@ -540,6 +626,14 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
                             }}
                         >
                             <i className='bx bx-bolt-circle'></i> Temp Services
+                        </Button>
+                        <Button 
+                            variant="ghost" 
+                            size="sm" 
+                            title="Effective Change Timeline"
+                            onClick={() => handleOpenLocationHistory(loc)}
+                        >
+                            <i className='bx bx-history'></i> Timeline
                         </Button>
                         <Button 
                             variant="ghost" 
@@ -786,7 +880,7 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
                                 {formatPKR(totalMonthlySale)}
                             </div>
                             <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginTop: '4px' }}>
-                                Invoice: {formatPKR(invoiceTotal)}
+                                Cheque: {formatPKR(invoiceTotal)} • Cash: {formatPKR(cashInvoiceTotal)}
                             </div>
                         </div>
                     </div>
@@ -1271,6 +1365,13 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
                                         <span style={{ fontFamily: 'monospace' }}>{formatPKR(serviceCharges)}</span>
                                     </div>
 
+                                    {totalFoodAllowance > 0 && (
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                            <span style={{ color: 'var(--color-text-muted)' }}>Food Allowance (Strength × Rate)</span>
+                                            <span style={{ fontFamily: 'monospace', color: '#059669' }}>{formatPKR(totalFoodAllowance)}</span>
+                                        </div>
+                                    )}
+
                                     <div style={{ height: '1px', background: 'var(--color-border)', margin: '4px 0' }} />
 
                                     {/* Statutory Taxes & Contributions */}
@@ -1311,9 +1412,15 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
                                         gap: '8px'
                                     }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                            <span style={{ fontWeight: 700, fontSize: '14px' }}>Net Monthly Client Invoice</span>
+                                            <span style={{ fontWeight: 700, fontSize: '14px' }}>Cheque Invoice Total</span>
                                             <strong style={{ fontSize: '18px', color: 'var(--color-primary)', fontFamily: 'monospace' }}>
                                                 {formatPKR(invoiceTotal)}
+                                            </strong>
+                                        </div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                            <span style={{ fontWeight: 700, fontSize: '13px', color: '#0d9488' }}>Cash Invoice Total (No Tax/SC)</span>
+                                            <strong style={{ fontSize: '15px', color: '#0d9488', fontFamily: 'monospace' }}>
+                                                {formatPKR(cashInvoiceTotal)}
                                             </strong>
                                         </div>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
@@ -1565,6 +1672,26 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
                             />
                         </div>
 
+                        {editingLocation && locationIsActive && Math.max(0, Number(locationFoodAllowance) || 0) !== Number(editingLocation.food_allowance ?? 0) && (
+                            <div style={{
+                                padding: '10px 12px',
+                                borderRadius: '8px',
+                                background: 'rgba(245, 158, 11, 0.08)',
+                                border: '1px solid rgba(245, 158, 11, 0.35)'
+                            }}>
+                                <Input
+                                    label="Food Allowance Effective From Date *"
+                                    type="date"
+                                    required
+                                    value={locationFoodEffectiveFrom}
+                                    onChange={(e) => setLocationFoodEffectiveFrom(e.target.value)}
+                                />
+                                <div style={{ marginTop: '4px', fontSize: '11.5px', color: '#92400e' }}>
+                                    Compulsory: Food allowance change applies from this date onward across Finance invoices.
+                                </div>
+                            </div>
+                        )}
+
                         <div>
                             <label style={{ display: 'block', marginBottom: '6px', fontSize: '13px', fontWeight: 500, color: 'var(--color-text)' }}>
                                 Site Operational Status
@@ -1581,14 +1708,103 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
                                         fontSize: '13.5px'
                                     }}
                                     value={locationIsActive ? 'active' : 'inactive'}
-                                    onChange={(e) => setLocationIsActive(e.target.value === 'active')}
+                                    onChange={(e) => {
+                                        const active = e.target.value === 'active';
+                                        setLocationIsActive(active);
+                                        if (active) setLocationInactiveEffectiveDate('');
+                                    }}
                                 >
                                     <option value="active">Active Deployment Site</option>
                                     <option value="inactive">Inactive / Closed Site</option>
                                 </select>
                             </div>
+
+                            {!locationIsActive && (
+                                <div style={{
+                                    padding: '12px',
+                                    borderRadius: '8px',
+                                    background: 'rgba(245, 158, 11, 0.08)',
+                                    border: '1px solid rgba(245, 158, 11, 0.35)'
+                                }}>
+                                    <Input
+                                        label="Effective From Date *"
+                                        type="date"
+                                        required
+                                        value={locationInactiveEffectiveDate}
+                                        onChange={(e) => setLocationInactiveEffectiveDate(e.target.value)}
+                                    />
+                                    <div style={{ marginTop: '6px', fontSize: '12px', color: '#92400e', lineHeight: 1.4 }}>
+                                        Mandatory: Location stays active before this date and automatically becomes inactive on this date. Finance & Monthly Muster continue for the inactivation month only (attendance on or after this date is locked).
+                                    </div>
+                                </div>
+                            )}
                         </div>
                 </form>
+            </Modal>
+
+            {/* Location Effective Change Timeline Modal */}
+            <Modal
+                isOpen={Boolean(historyLoc)}
+                onClose={() => setHistoryLoc(null)}
+                title={historyLoc ? `Effective Change Timeline — ${historyLoc.name}` : 'Effective Change Timeline'}
+                footer={
+                    <Button variant="secondary" onClick={() => setHistoryLoc(null)}>Close</Button>
+                }
+            >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '60vh', overflowY: 'auto' }}>
+                    {loadingHistory ? (
+                        <div style={{ color: 'var(--color-text-muted)' }}>Loading timeline...</div>
+                    ) : historyRevs.length === 0 ? (
+                        <div style={{ color: 'var(--color-text-muted)' }}>No dated requirement/allowance changes recorded yet for this location.</div>
+                    ) : (
+                        historyRevs.map(rev => (
+                            <div key={rev.id} style={{
+                                padding: '12px', borderRadius: '8px',
+                                border: rev.is_pending ? '1px solid rgba(245, 158, 11, 0.5)' : '1px solid var(--color-border)',
+                                background: rev.is_pending ? 'rgba(245, 158, 11, 0.06)' : 'var(--color-surface-secondary)'
+                            }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                        <strong>Effective {rev.effective_from}</strong>
+                                        <span style={{
+                                            fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px',
+                                            background: rev.is_pending ? '#fef3c7' : '#dcfce7',
+                                            color: rev.is_pending ? '#b45309' : '#15803d'
+                                        }}>
+                                            {rev.is_pending ? 'Scheduled (Future)' : `Applied (Rev #${rev.revision_number})`}
+                                        </span>
+                                    </div>
+                                    {rev.is_pending && (
+                                        <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            style={{ color: '#ef4444' }}
+                                            onClick={async () => {
+                                                if (!window.confirm('Cancel this scheduled future change?')) return;
+                                                try {
+                                                    await cancelLocationRevision(rev.id);
+                                                    useToastStore.getState().success('Scheduled change cancelled.');
+                                                    if (historyLoc) handleOpenLocationHistory(historyLoc);
+                                                } catch (err: any) {
+                                                    useToastStore.getState().error(err?.response?.data?.detail || 'Failed to cancel.');
+                                                }
+                                            }}
+                                        >
+                                            Cancel Scheduled
+                                        </Button>
+                                    )}
+                                </div>
+                                <div style={{ fontSize: '12.5px', marginTop: '4px' }}>{rev.change_summary || 'Snapshot updated'}</div>
+                                <div style={{ fontSize: '11.5px', color: 'var(--color-text-muted)', marginTop: '4px' }}>
+                                    Strength: <strong>{rev.total_strength ?? 0}</strong> &nbsp;•&nbsp;
+                                    Food: <strong>PKR {Number(rev.food_allowance || 0).toLocaleString()}</strong> &nbsp;•&nbsp;
+                                    SC/Guard: <strong>PKR {Number(rev.service_charges_per_guard || 0).toLocaleString()}</strong> &nbsp;•&nbsp;
+                                    Tax: <strong>{Number(rev.tax_rate || 0)}%</strong>
+                                </div>
+                            </div>
+                        ))
+                    )}
+                </div>
             </Modal>
         </div>
     );

@@ -2,6 +2,7 @@ import json
 import logging
 from datetime import date, timedelta
 from django.db import transaction
+from django.db.models import Q
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
@@ -430,7 +431,8 @@ class LifecycleService:
         """
         Coordinates deployment relief reusing existing S-5B Deployment workflow.
         """
-        from operations.models import Deployment, DeploymentStatus
+        from operations.models import Deployment, DeploymentStatus, DailyDutyPay
+        from hrm.models import WorkforceAttendance
 
         d = relieved_date or date.today()
 
@@ -445,6 +447,9 @@ class LifecycleService:
             if not dep:
                 raise ValidationError({'deployment': 'No ACTIVE deployment found to relieve.'})
 
+            if dep.start_date and d < dep.start_date:
+                d = dep.start_date
+
             site_name = dep.site.name if dep.site else 'Site'
             dep.status = DeploymentStatus.RELIEVED
             dep.end_date = d
@@ -452,6 +457,23 @@ class LifecycleService:
             dep.relief_reason = relief_reason or 'Relieved from site deployment'
             dep.relieved_by = user
             dep.save()
+
+            if dep.site_id:
+                DailyDutyPay.objects.filter(
+                    company=employee.company,
+                    site_id=dep.site_id,
+                    employee=employee,
+                    duty_date__gt=d,
+                    is_frozen=False,
+                    is_deleted=False,
+                ).delete()
+                WorkforceAttendance.objects.filter(
+                    company=employee.company,
+                    site_id=dep.site_id,
+                    employee=employee,
+                    date__gt=d,
+                    is_deleted=False,
+                ).delete()
 
             summary = notes or f"Relieved from {site_name}. Reason: {relief_reason or 'Relieved'}"
             history = EmploymentHistory.objects.create(
@@ -473,6 +495,63 @@ class LifecycleService:
             return dep, history
 
     @classmethod
+    def _auto_undeploy_employee(
+        cls,
+        employee: Employee,
+        effective_date: date,
+        relief_reason: str,
+        user=None,
+    ) -> int:
+        """
+        Automatically relieves all ACTIVE site deployments for the employee on the given
+        effective date and removes any unfrozen future duty/attendance rows past that date.
+        """
+        from operations.models import Deployment, DeploymentStatus, DailyDutyPay
+        from hrm.models import WorkforceAttendance
+
+        eff_base = effective_date or date.today()
+        active_deps = list(
+            Deployment.objects.filter(
+                company=employee.company,
+                employee=employee,
+                status=DeploymentStatus.ACTIVE,
+                is_deleted=False,
+            )
+        )
+        relieved_sites = set()
+        for dep in active_deps:
+            eff_dt = eff_base
+            if dep.start_date and eff_dt < dep.start_date:
+                eff_dt = dep.start_date
+            dep.status = DeploymentStatus.RELIEVED
+            dep.end_date = eff_dt
+            dep.relieved_date = eff_dt
+            dep.relief_reason = relief_reason
+            dep.relieved_by = user
+            dep.save()
+            if dep.site_id:
+                relieved_sites.add((dep.site_id, eff_dt))
+
+        for site_id, cutoff_dt in relieved_sites:
+            DailyDutyPay.objects.filter(
+                company=employee.company,
+                site_id=site_id,
+                employee=employee,
+                duty_date__gt=cutoff_dt,
+                is_frozen=False,
+                is_deleted=False,
+            ).delete()
+            WorkforceAttendance.objects.filter(
+                company=employee.company,
+                site_id=site_id,
+                employee=employee,
+                date__gt=cutoff_dt,
+                is_deleted=False,
+            ).delete()
+
+        return len(active_deps)
+
+    @classmethod
     def suspend_employee(
         cls,
         employee: Employee,
@@ -484,22 +563,41 @@ class LifecycleService:
     ) -> EmploymentHistory:
         """
         Suspends employee (ACTIVE -> SUSPENDED).
-        Blocks normal active deployment and duty assignments per existing validation rules.
+        - Automatically relieves any active site deployments
+        - Automatically places all remaining unpaid & current-month salaries on HOLD in Finance
+        - Blocks normal active deployment and duty assignments per existing validation rules.
         """
         if employee.employment_status == 'SUSPENDED':
             raise ValidationError({'employment_status': 'Employee is already SUSPENDED.'})
-        if employee.employment_status in ['RESIGNED', 'TERMINATED']:
+        if employee.employment_status in ['RESIGNED', 'TERMINATED', 'DISCHARGED']:
             raise ValidationError({'employment_status': f'Cannot suspend separated employee ({employee.employment_status}).'})
 
         d = effective_date or date.today()
         old_status = employee.employment_status
+        hold_reason = f"Suspended: {reason or 'Administrative suspension'}"
 
         with transaction.atomic():
+            undeployed_count = cls._auto_undeploy_employee(
+                employee=employee,
+                effective_date=d,
+                relief_reason=hold_reason,
+                user=user,
+            )
+
             employee.employment_status = 'SUSPENDED'
             employee._skip_history_log = True
             employee.save(update_fields=['employment_status', 'updated_at'])
 
-            summary = notes or f"Employee suspended from active duty. Reason: {reason or 'Administrative suspension'}"
+            from finance.services.salary_hold_service import SalaryHoldService
+            held_records = SalaryHoldService.hold_remaining_and_current_salaries(
+                company=employee.company,
+                employee=employee,
+                effective_date=d,
+                reason=hold_reason,
+                user=user,
+            )
+
+            summary = notes or f"Employee suspended from active duty. Reason: {reason or 'Administrative suspension'}. Auto-undeployed ({undeployed_count} site(s)) and placed {len(held_records)} salary month(s) on Hold."
             history = EmploymentHistory.objects.create(
                 company=employee.company,
                 employee=employee,
@@ -513,6 +611,8 @@ class LifecycleService:
                 changed_by=user,
                 metadata={
                     'previous_status': old_status,
+                    'auto_undeployed_count': undeployed_count,
+                    'held_months': [h.get('billing_month') for h in held_records],
                 }
             )
             return history
@@ -586,34 +686,28 @@ class LifecycleService:
     ) -> EmploymentHistory:
         """
         Handles resignation workflow:
-        - Relieves any active deployments
+        - Relieves any active deployments immediately
         - Sets employee status -> RESIGNED, is_active -> False
+        - Automatically places all remaining unpaid & current-month salaries on HOLD in Finance
         - Preserves all workforce, history, and compensation records
         - Does NOT delete employee
         """
-        if employee.employment_status in ['RESIGNED', 'TERMINATED']:
+        if employee.employment_status in ['RESIGNED', 'TERMINATED', 'DISCHARGED']:
             raise ValidationError({'employment_status': f'Employee is already separated ({employee.employment_status}).'})
 
         res_date = resignation_date or date.today()
         lwd = last_working_date or res_date
         old_status = employee.employment_status
+        hold_reason = f"Resigned: {reason or 'Employee resigned'}"
 
         with transaction.atomic():
-            # 1. Close active deployments
-            from operations.models import Deployment, DeploymentStatus
-            active_deps = Deployment.objects.filter(
-                company=employee.company,
+            # 1. Automatically undeploy active site deployments
+            undeployed_count = cls._auto_undeploy_employee(
                 employee=employee,
-                status=DeploymentStatus.ACTIVE,
-                is_deleted=False
+                effective_date=lwd,
+                relief_reason=hold_reason,
+                user=user,
             )
-            for dep in active_deps:
-                dep.status = DeploymentStatus.RELIEVED
-                dep.end_date = lwd
-                dep.relieved_date = lwd
-                dep.relief_reason = f"Resigned: {reason or 'Employee resigned'}"
-                dep.relieved_by = user
-                dep.save()
 
             # 2. Update employee master
             employee.employment_status = 'RESIGNED'
@@ -625,7 +719,17 @@ class LifecycleService:
                 'employment_status', 'is_active', 'resignation_date', 'last_working_date', 'updated_at'
             ])
 
-            # 3. Record history
+            # 3. Automatically put remaining & resignation-month salaries on Hold in Finance
+            from finance.services.salary_hold_service import SalaryHoldService
+            held_records = SalaryHoldService.hold_remaining_and_current_salaries(
+                company=employee.company,
+                employee=employee,
+                effective_date=res_date,
+                reason=hold_reason,
+                user=user,
+            )
+
+            # 4. Record history
             summary = notes or f"Employee resigned. Last working date: {lwd}. Reason: {reason or 'Voluntary resignation'}"
             history = EmploymentHistory.objects.create(
                 company=employee.company,
@@ -643,6 +747,8 @@ class LifecycleService:
                     'last_working_date': str(lwd),
                     'notice_details': notice_details,
                     'previous_status': old_status,
+                    'auto_undeployed_count': undeployed_count,
+                    'held_months': [h.get('billing_month') for h in held_records],
                 }
             )
             return history
@@ -660,33 +766,27 @@ class LifecycleService:
     ) -> EmploymentHistory:
         """
         Handles controlled termination:
-        - Relieves active deployments
+        - Automatically relieves active deployments
         - Sets employee status -> TERMINATED, is_active -> False
+        - Automatically places all remaining unpaid & current-month salaries on HOLD in Finance
         - Automatically registers individual into Enterprise Blacklist
         - Preserves full audit and employment history
         """
-        if employee.employment_status in ['RESIGNED', 'TERMINATED']:
+        if employee.employment_status in ['RESIGNED', 'TERMINATED', 'DISCHARGED']:
             raise ValidationError({'employment_status': f'Employee is already separated ({employee.employment_status}).'})
 
         d = effective_date or date.today()
         old_status = employee.employment_status
+        hold_reason = f"Terminated: {reason or 'Company termination'}"
 
         with transaction.atomic():
-            # 1. Close active deployments
-            from operations.models import Deployment, DeploymentStatus
-            active_deps = Deployment.objects.filter(
-                company=employee.company,
+            # 1. Automatically undeploy active site deployments
+            undeployed_count = cls._auto_undeploy_employee(
                 employee=employee,
-                status=DeploymentStatus.ACTIVE,
-                is_deleted=False
+                effective_date=d,
+                relief_reason=hold_reason,
+                user=user,
             )
-            for dep in active_deps:
-                dep.status = DeploymentStatus.RELIEVED
-                dep.end_date = d
-                dep.relieved_date = d
-                dep.relief_reason = f"Terminated: {reason or 'Company termination'}"
-                dep.relieved_by = user
-                dep.save()
 
             # 2. Update employee
             employee.employment_status = 'TERMINATED'
@@ -695,7 +795,17 @@ class LifecycleService:
             employee._skip_history_log = True
             employee.save(update_fields=['employment_status', 'is_active', 'termination_date', 'updated_at'])
 
-            # 3. Automatically add to Enterprise Blacklist
+            # 3. Automatically put remaining & termination-month salaries on Hold in Finance
+            from finance.services.salary_hold_service import SalaryHoldService
+            held_records = SalaryHoldService.hold_remaining_and_current_salaries(
+                company=employee.company,
+                employee=employee,
+                effective_date=d,
+                reason=hold_reason,
+                user=user,
+            )
+
+            # 4. Automatically add to Enterprise Blacklist
             from hrm.models import BlacklistedIndividual
             bl_full_name = employee.full_name or f"{employee.first_name or ''} {employee.last_name or ''}".strip() or 'Terminated Employee'
             BlacklistedIndividual.objects.create(
@@ -712,7 +822,7 @@ class LifecycleService:
                 is_active_blacklist=True
             )
 
-            # 4. Record history
+            # 5. Record history
             summary = notes or f"Employment terminated effective {d}. Category: {category or 'General'}. Reason: {reason or 'Separation'}. Automatically blacklisted."
             history = EmploymentHistory.objects.create(
                 company=employee.company,
@@ -730,6 +840,8 @@ class LifecycleService:
                     'category': category,
                     'previous_status': old_status,
                     'is_blacklisted': True,
+                    'auto_undeployed_count': undeployed_count,
+                    'held_months': [h.get('billing_month') for h in held_records],
                 }
             )
             return history
@@ -895,8 +1007,8 @@ class LifecycleService:
         Strictly requires a NEW Employee Code (cannot reuse old badge code).
         Enforces active Enterprise Blacklist check (rehire blocked if blacklisted).
         """
-        if employee.employment_status not in ['RESIGNED', 'TERMINATED', 'INACTIVE', 'OSL_CONFIRMED']:
-            raise ValidationError({'employment_status': f"Only separated or confirmed OSL employees can be rehired. Current status: {employee.employment_status}"})
+        if employee.employment_status not in ['RESIGNED', 'TERMINATED', 'INACTIVE', 'OSL_CONFIRMED', 'DISCHARGED']:
+            raise ValidationError({'employment_status': f"Only separated, discharged, or confirmed OSL employees can be rehired. Current status: {employee.employment_status}"})
 
         # 1. Active Blacklist Check
         from hrm.models import BlacklistedIndividual
@@ -1094,22 +1206,40 @@ class LifecycleService:
         Restores employment_status -> 'ACTIVE', is_active = True.
         Resolves JumpRecord as CANCELLED with no penalty.
         """
-        if employee.employment_status != 'OSL':
+        if employee.employment_status not in ('OSL', 'JUMP'):
             raise ValidationError({'employment_status': f"Employee is not currently in OSL status (current: {employee.employment_status})."})
 
         d = date.today()
+        old_status = employee.employment_status
 
         with transaction.atomic():
-            employee.employment_status = 'ACTIVE'
-            employee.is_active = True
-            employee._skip_history_log = True
-            employee.save(update_fields=['employment_status', 'is_active', 'updated_at'])
+            if old_status == 'JUMP':
+                try:
+                    from operations.services.attendance_service import restore_employee_from_jump
+                    restore_employee_from_jump(
+                        company=employee.company,
+                        employee_id=employee.id,
+                        user=user,
+                        restore_date=d,
+                        notes=reason or notes or 'OSL cancelled by HR: guard returned / reported in error'
+                    )
+                    employee.refresh_from_db()
+                except Exception:
+                    employee.employment_status = 'ACTIVE'
+                    employee.is_active = True
+                    employee._skip_history_log = True
+                    employee.save(update_fields=['employment_status', 'is_active', 'updated_at'])
+            else:
+                employee.employment_status = 'ACTIVE'
+                employee.is_active = True
+                employee._skip_history_log = True
+                employee.save(update_fields=['employment_status', 'is_active', 'updated_at'])
 
             from hrm.models import JumpRecord, JumpRecordStatus
             active_jumps = JumpRecord.objects.filter(
                 company=employee.company,
                 employee=employee,
-                status=JumpRecordStatus.ACTIVE_JUMP
+                status__in=[JumpRecordStatus.ACTIVE_JUMP, JumpRecordStatus.OSL_PENDING]
             )
             for j in active_jumps:
                 j.status = JumpRecordStatus.RESTORED
@@ -1125,7 +1255,7 @@ class LifecycleService:
                 employee=employee,
                 event_type=LifecycleEventType.OSL_CANCELLED,
                 effective_date=d,
-                old_value='OSL',
+                old_value=old_status,
                 new_value='ACTIVE',
                 reason=reason,
                 notes=summary,
@@ -1148,31 +1278,26 @@ class LifecycleService:
     ) -> tuple:
         """
         HR confirms OSL (absconded / bhag gaya).
-        Sets employment_status -> 'OSL_CONFIRMED', is_active = False.
-        Relieves active deployments.
-        Resolves JumpRecord as OSL_CONFIRMED.
+        - Sets employment_status -> 'OSL_CONFIRMED', is_active = False.
+        - Automatically relieves any active deployments + future unfrozen duties.
+        - Automatically places all remaining unpaid & confirmation-month salaries on HOLD in Finance.
+        - Resolves JumpRecord as OSL_CONFIRMED.
         """
-        if employee.employment_status != 'OSL':
+        if employee.employment_status not in ('OSL', 'JUMP'):
             raise ValidationError({'employment_status': f"Employee must be in pending OSL status to confirm (current: {employee.employment_status})."})
 
         d = effective_date or date.today()
+        old_status = employee.employment_status
+        hold_reason = f"Confirmed OSL: {reason or 'Employee absconded / bhag gaya'}"
 
         with transaction.atomic():
-            # 1. Close active deployments
-            from operations.models import Deployment, DeploymentStatus
-            active_deps = Deployment.objects.filter(
-                company=employee.company,
+            # 1. Automatically undeploy active site deployments
+            undeployed_count = cls._auto_undeploy_employee(
                 employee=employee,
-                status=DeploymentStatus.ACTIVE,
-                is_deleted=False
+                effective_date=d,
+                relief_reason=hold_reason,
+                user=user,
             )
-            for dep in active_deps:
-                dep.status = DeploymentStatus.RELIEVED
-                dep.end_date = d
-                dep.relieved_date = d
-                dep.relief_reason = f"Confirmed OSL: {reason or 'Employee absconded / bhag gaya'}"
-                dep.relieved_by = user
-                dep.save()
 
             # 2. Update employee
             employee.employment_status = 'OSL_CONFIRMED'
@@ -1180,12 +1305,22 @@ class LifecycleService:
             employee._skip_history_log = True
             employee.save(update_fields=['employment_status', 'is_active', 'updated_at'])
 
-            # 3. Resolve JumpRecord
+            # 3. Automatically put remaining & OSL-confirmation month salaries on Hold in Finance
+            from finance.services.salary_hold_service import SalaryHoldService
+            held_records = SalaryHoldService.hold_remaining_and_current_salaries(
+                company=employee.company,
+                employee=employee,
+                effective_date=d,
+                reason=hold_reason,
+                user=user,
+            )
+
+            # 4. Resolve JumpRecord
             from hrm.models import JumpRecord, JumpRecordStatus
             active_jumps = JumpRecord.objects.filter(
                 company=employee.company,
                 employee=employee,
-                status=JumpRecordStatus.ACTIVE_JUMP
+                status__in=[JumpRecordStatus.ACTIVE_JUMP, JumpRecordStatus.OSL_PENDING]
             )
             for j in active_jumps:
                 j.status = JumpRecordStatus.TERMINATED
@@ -1195,13 +1330,13 @@ class LifecycleService:
                 j.resolution_notes = reason or notes or 'OSL confirmed by HR: guard absconded'
                 j.save(update_fields=['status', 'resolution_type', 'resolved_at', 'resolved_by', 'resolution_notes', 'updated_at'])
 
-            summary = notes or f"OSL confirmed by HR. Employee marked inactive (absconded). If rehired later, a new employee code will be strictly required. Reason: {reason or 'Absconded'}"
+            summary = notes or f"OSL confirmed by HR. Employee marked inactive (absconded). Auto-undeployed ({undeployed_count} site(s)) and placed {len(held_records)} salary month(s) on Hold. Reason: {reason or 'Absconded'}"
             history = EmploymentHistory.objects.create(
                 company=employee.company,
                 employee=employee,
                 event_type=LifecycleEventType.OSL_CONFIRMED,
                 effective_date=d,
-                old_value='OSL',
+                old_value=old_status,
                 new_value='OSL_CONFIRMED',
                 reason=reason,
                 notes=summary,
@@ -1209,6 +1344,8 @@ class LifecycleService:
                 changed_by=user,
                 metadata={
                     'confirmed_by': user.get_full_name() if user else None,
+                    'auto_undeployed_count': undeployed_count,
+                    'held_months': [h.get('billing_month') for h in held_records],
                 }
             )
             return employee, history
@@ -1447,8 +1584,587 @@ class LifecycleService:
             return "OSL Cancelled (Restored to Active)"
         elif etype in [LifecycleEventType.DELIST_BLACKLIST, 'DELIST_BLACKLIST']:
             return "Delisted from Blacklist" 
+        elif etype in ['FULL_AND_FINAL']:
+            return "Full & Final Settlement (Discharged)"
         elif etype in [LifecycleEventType.CONFIRMATION, 'CONFIRMATION']:
             return "Employment Confirmed"
         elif etype in [LifecycleEventType.JOIN, 'JOIN', 'JOINING']:
             return "Joined Organization"
         return f"Lifecycle Event: {etype}"
+
+    @classmethod
+    def get_full_and_final_status(cls, employee: Employee, date_of_discharge: date = None) -> dict:
+        import calendar
+        from decimal import Decimal, ROUND_HALF_UP
+        from django.db.models import Sum
+        from finance.services.salary_hold_service import SalaryHoldService
+        from finance.models import (
+            SalarySheetLine, EmployeeAdvance, AdvanceStatus, AdvanceSheetLine, MonthlyPayrollDraftInput
+        )
+        from operations.models import (
+            Deployment, DeploymentStatus, DailyDutyPay, DutyType, PayrollAddition, PayrollAdditionFrequency,
+            PayrollDeduction, PayrollDeductionType, PayrollDeductionFrequency
+        )
+        from hrm.models import FullAndFinalSettlement, OvertimeRecord, OvertimeStatus, OvertimeType
+
+        def _q2(val):
+            return Decimal(str(val or 0)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+        d = date_of_discharge or employee.last_working_date or employee.termination_date or employee.resignation_date or date.today()
+        holds = SalaryHoldService.get_active_holds(employee.company, employee_id=str(employee.id))
+
+        # Most recent/active deployment for Location & rate fallback
+        last_dep = Deployment.objects.filter(
+            company=employee.company, employee=employee, is_deleted=False
+        ).select_related('site').order_by('-status', '-start_date').first()
+        location_obj = last_dep.site if (last_dep and last_dep.site) else None
+        location_name = location_obj.name if location_obj else ''
+        location_code = getattr(location_obj, 'code', '') or (str(location_obj.id)[:6].upper() if location_obj else '')
+
+        # Rate salary lookup
+        curr_assign = EmployeeSalaryAssignment.objects.filter(
+            company=employee.company, employee=employee, is_deleted=False
+        ).order_by('-status', '-effective_from').first()
+        rate_salary = _q2(curr_assign.base_salary) if (curr_assign and curr_assign.base_salary) else Decimal('0.00')
+        if rate_salary <= 0 and last_dep and getattr(last_dep, 'location_monthly_salary', None):
+            rate_salary = _q2(last_dep.location_monthly_salary)
+
+        # Already completed settlement in current stint?
+        fnf_qs = FullAndFinalSettlement.objects.filter(
+            company=employee.company, employee=employee, status='COMPLETED', is_deleted=False
+        ).order_by('-created_at')
+        if employee.rehire_date:
+            fnf_qs = fnf_qs.filter(date_of_discharge__gte=employee.rehire_date)
+        existing_fnf = fnf_qs.first()
+        already_discharged = bool(existing_fnf) or employee.employment_status == 'DISCHARGED'
+
+        # Paid months vs Unpaid SalarySheetLines
+        paid_sheet_months = set(
+            SalarySheetLine.objects.filter(
+                company=employee.company, employee=employee, is_deleted=False, payment_status='PAID'
+            ).values_list('salary_sheet__month', flat=True)
+        )
+        unpaid_lines = list(
+            SalarySheetLine.objects.filter(
+                company=employee.company, employee=employee, is_deleted=False, payment_status='UNPAID'
+            ).select_related('salary_sheet', 'primary_site')
+        )
+        unpaid_lines_by_month = {
+            (ln.salary_sheet.month if ln.salary_sheet else ''): ln
+            for ln in unpaid_lines if (ln.salary_sheet and ln.salary_sheet.month)
+        }
+
+        if rate_salary <= 0 and unpaid_lines:
+            rate_salary = _q2(unpaid_lines[0].basic_salary or unpaid_lines[0].total_salary)
+
+        # Duty days from DailyDutyPay up to date_of_discharge for any unpaid month
+        dp_months = set()
+        for dt in DailyDutyPay.objects.filter(
+            company=employee.company, employee=employee, is_deleted=False, duty_date__lte=d
+        ).dates('duty_date', 'month'):
+            m_str = dt.strftime('%Y-%m')
+            if m_str not in paid_sheet_months:
+                dp_months.add(m_str)
+        for m_str in unpaid_lines_by_month.keys():
+            if m_str not in paid_sheet_months:
+                dp_months.add(m_str)
+
+        present_days_total = Decimal('0.00')
+        calculated_salary_total = Decimal('0.00')
+        ot_hours_total = Decimal('0.00')
+        ot_shifts_total = Decimal('0.00')
+        ot_amount_total = Decimal('0.00')
+        total_additions = Decimal('0.00')
+        penalty_total = Decimal('0.00')
+        mess_total = Decimal('0.00')
+        eobi_total = Decimal('0.00')
+        admin_total = Decimal('0.00')
+        insurance_total = Decimal('0.00')
+        doc_charges_total = Decimal('0.00')
+        other_ded_total = Decimal('0.00')
+        sheet_adv_total = Decimal('0.00')
+        unpaid_months_breakdown = []
+
+        OT_STATUSES = {'OVERTIME', 'O', 'OVERTIME_DOZING', 'OD'}
+        PRESENT_PLUS_OT = {'PO', 'POD', 'WP', 'WORKED_WEEKLY_OFF', 'WORKED_OFF'}
+        HALF_STATUSES = {'HALF_DAY', 'HD'}
+        ABSENT_STATUSES = {'ABSENT', 'A', 'UNPAID_LEAVE', 'L', 'LEAVE'}
+
+        for bm in sorted(dp_months):
+            ln = unpaid_lines_by_month.get(bm)
+            if ln:
+                p_days = _q2(ln.paid_shifts)
+                calc_sal = _q2(ln.prorated_salary)
+                ot_sh = _q2(ln.overtime_shifts)
+                ot_hrs = _q2(ot_sh * Decimal('8'))
+                ot_amt = _q2(ln.overtime_payable)
+                food_alw = _q2(ln.food_allowance)
+                eobi_m = _q2(ln.eobi_amount)
+                adm_m = _q2(ln.admin_charges)
+                fine_m = _q2(ln.fine_amount)
+                ins_m = _q2(ln.insurance_amount)
+                doc_m = _q2(ln.doc_charges)
+                oth_m = _q2(ln.other_deductions)
+                adv_m = _q2(ln.advance_amount)
+                if not location_name and ln.locations_text:
+                    location_name = ln.locations_text.split('(')[0].strip()
+                if not location_obj and ln.primary_site:
+                    location_obj = ln.primary_site
+                present_days_total += p_days
+                calculated_salary_total += calc_sal
+                ot_shifts_total += ot_sh
+                ot_hours_total += ot_hrs
+                ot_amount_total += ot_amt
+                total_additions += food_alw
+                penalty_total += fine_m
+                eobi_total += eobi_m
+                admin_total += adm_m
+                insurance_total += ins_m
+                doc_charges_total += doc_m
+                other_ded_total += oth_m
+                sheet_adv_total += adv_m
+                unpaid_months_breakdown.append({
+                    'month': bm,
+                    'source': 'SALARY_SHEET',
+                    'present_days': float(p_days),
+                    'salary': float(calc_sal),
+                    'ot_amount': float(ot_amt),
+                    'additions': float(food_alw),
+                    'deductions': float(ln.total_deduction or 0),
+                    'net_salary': float(ln.net_salary_payable or 0),
+                    'is_on_hold': bool(ln.is_stop_payment),
+                    'hold_reason': ln.stop_payment_reason or '',
+                })
+            else:
+                yr_i, mo_i = map(int, bm.split('-'))
+                days_in_m = calendar.monthrange(yr_i, mo_i)[1]
+                m_start = date(yr_i, mo_i, 1)
+                m_end = min(d, date(yr_i, mo_i, days_in_m))
+                dp_rows = list(DailyDutyPay.objects.filter(
+                    company=employee.company, employee=employee,
+                    duty_date__gte=m_start, duty_date__lte=m_end, is_deleted=False
+                ).select_related('site'))
+                p_days = Decimal('0.00')
+                calc_sal = Decimal('0.00')
+                ot_sh = Decimal('0.00')
+                ot_amt = Decimal('0.00')
+                daily_rates = []
+                for dp in dp_rows:
+                    if not location_obj and dp.site:
+                        location_obj = dp.site
+                        location_name = dp.site.name
+                        location_code = getattr(dp.site, 'code', '') or location_code
+                    att = str(dp.attendance_status or '').upper().strip()
+                    dtype = str(dp.duty_type or '').upper().strip()
+                    amt = _q2(dp.payable_amount)
+                    drate = _q2(dp.daily_payable_rate)
+                    if drate > 0:
+                        daily_rates.append(drate)
+                    if dtype == DutyType.OVERTIME or att in OT_STATUSES:
+                        ot_sh += Decimal('1.00')
+                        ot_amt += amt
+                    elif att in PRESENT_PLUS_OT:
+                        p_days += Decimal('1.00')
+                        ot_sh += Decimal('1.00')
+                        if drate > 0 and amt > drate:
+                            calc_sal += drate
+                            ot_amt += (amt - drate)
+                        else:
+                            calc_sal += amt
+                    elif att in HALF_STATUSES:
+                        p_days += Decimal('0.50')
+                        calc_sal += amt
+                    elif att in ABSENT_STATUSES:
+                        pass
+                    else:
+                        p_days += Decimal('1.00')
+                        calc_sal += amt
+
+                if rate_salary <= 0 and daily_rates:
+                    rate_salary = _q2((sum(daily_rates) / Decimal(len(daily_rates))) * Decimal(days_in_m))
+
+                # Approved OvertimeRecord in this period
+                ot_rec_hrs = Decimal('0.00')
+                for ot_r in OvertimeRecord.objects.filter(
+                    company=employee.company, employee=employee,
+                    date__gte=m_start, date__lte=m_end, status=OvertimeStatus.APPROVED, is_deleted=False
+                ):
+                    ot_rec_hrs += _q2(ot_r.hours)
+                    if ot_r.rate_override and ot_r.rate_override > 0:
+                        ot_amt += _q2(ot_r.hours * ot_r.rate_override)
+                    elif curr_assign:
+                        r = curr_assign.double_ot_rate if ot_r.ot_type == OvertimeType.DOUBLE_OT else curr_assign.single_ot_rate
+                        ot_amt += _q2(ot_r.hours * (r or Decimal('0.00')))
+
+                ot_hrs = ot_rec_hrs if ot_rec_hrs > 0 else _q2(ot_sh * Decimal('8'))
+
+                # Additions & Deductions
+                m_add = Decimal('0.00')
+                for add in PayrollAddition.objects.filter(
+                    company=employee.company, employee=employee, is_active=True, is_approved=True, is_deleted=False
+                ).filter(
+                    (Q(frequency=PayrollAdditionFrequency.ONE_TIME) & Q(effective_date__gte=m_start) & Q(effective_date__lte=m_end)) |
+                    (Q(frequency=PayrollAdditionFrequency.RECURRING) & Q(effective_from__lte=m_end) & (Q(effective_to__isnull=True) | Q(effective_to__gte=m_start)))
+                ):
+                    m_add += _q2(add.amount)
+
+                m_fine = Decimal('0.00')
+                m_oth = Decimal('0.00')
+                m_mess = Decimal('0.00')
+                for ded in PayrollDeduction.objects.filter(
+                    company=employee.company, employee=employee, is_active=True, is_approved=True, is_deleted=False
+                ).filter(
+                    (Q(frequency=PayrollDeductionFrequency.ONE_TIME) & Q(effective_date__gte=m_start) & Q(effective_date__lte=m_end)) |
+                    (Q(frequency=PayrollDeductionFrequency.RECURRING) & Q(effective_from__lte=m_end) & (Q(effective_to__isnull=True) | Q(effective_to__gte=m_start)))
+                ):
+                    if ded.deduction_type == 'FINE':
+                        m_fine += _q2(ded.amount)
+                    elif 'mess' in str(ded.description or '').lower():
+                        m_mess += _q2(ded.amount)
+                    elif ded.deduction_type != PayrollDeductionType.ADVANCE_RECOVERY:
+                        m_oth += _q2(ded.amount)
+
+                draft_in = MonthlyPayrollDraftInput.objects.filter(
+                    company=employee.company, employee=employee, month=bm, is_deleted=False
+                ).first()
+                if draft_in and draft_in.fine_amount:
+                    m_fine += _q2(draft_in.fine_amount)
+
+                present_days_total += p_days
+                calculated_salary_total += calc_sal
+                ot_shifts_total += ot_sh
+                ot_hours_total += ot_hrs
+                ot_amount_total += ot_amt
+                total_additions += m_add
+                penalty_total += m_fine
+                mess_total += m_mess
+                other_ded_total += m_oth
+                if calc_sal > 0 or ot_amt > 0 or p_days > 0:
+                    unpaid_months_breakdown.append({
+                        'month': bm,
+                        'source': 'ATTENDANCE_LIVE',
+                        'present_days': float(p_days),
+                        'salary': float(calc_sal),
+                        'ot_amount': float(ot_amt),
+                        'additions': float(m_add),
+                        'deductions': float(m_fine + m_mess + m_oth),
+                        'net_salary': float(calc_sal + ot_amt + m_add - m_fine - m_mess - m_oth),
+                        'is_on_hold': any(h.get('billing_month') == bm for h in holds),
+                        'hold_reason': next((h.get('reason', '') for h in holds if h.get('billing_month') == bm), ''),
+                    })
+
+        # Open advances (EmployeeAdvance + PAID & NOT_DEDUCTED AdvanceSheetLine)
+        open_advances = EmployeeAdvance.objects.filter(
+            company=employee.company,
+            employee=employee,
+            is_deleted=False,
+            status__in=[AdvanceStatus.APPROVED, AdvanceStatus.PAID],
+        )
+        adv_bal = sum(
+            (_q2(a.outstanding_balance if a.outstanding_balance is not None else (a.amount or 0)) for a in open_advances),
+            Decimal('0.00')
+        )
+        open_sheet_advs = AdvanceSheetLine.objects.filter(
+            company=employee.company,
+            employee=employee,
+            payment_status='PAID',
+            deduction_status='NOT_DEDUCTED',
+            is_deleted=False,
+        )
+        sheet_adv_unsettled = sum((_q2(a.amount) for a in open_sheet_advs), Decimal('0.00'))
+        advance_deduction = max(adv_bal, sheet_adv_unsettled, sheet_adv_total)
+
+        # Unpaid Documentation Charges
+        if employee.doc_charges_enabled and not employee.doc_charges_paid and (employee.doc_charges_amount or 0) > 0:
+            if doc_charges_total <= Decimal('0.00'):
+                doc_charges_total = _q2(employee.doc_charges_amount)
+
+        gross_salary = _q2(calculated_salary_total + ot_amount_total + total_additions)
+        total_deductions = _q2(
+            advance_deduction + penalty_total + other_ded_total + mess_total +
+            eobi_total + admin_total + insurance_total + doc_charges_total
+        )
+        net_salary = _q2(gross_salary - total_deductions)
+
+        return {
+            'employee_id': str(employee.id),
+            'employee_code': employee.display_code or employee.employee_code or '',
+            'employee_name': f"{employee.first_name} {employee.last_name}".strip(),
+            'father_name': employee.father_name or '',
+            'cnic_number': employee.cnic_number or '',
+            'phone': employee.phone or '',
+            'location_id': str(location_obj.id) if location_obj else None,
+            'location_code': location_code,
+            'location_name': location_name,
+            'designation_name': employee.designation.name if employee.designation else '',
+            'department_name': employee.department.name if employee.department else '',
+            'enrollment_date': employee.hire_date.isoformat() if employee.hire_date else '',
+            'date_of_discharge': d.isoformat(),
+            'employment_status': employee.employment_status,
+            'is_eligible': (not bool(holds)) and (not already_discharged),
+            'blocked_by_salary_hold': bool(holds),
+            'already_discharged': already_discharged,
+            'active_holds': holds,
+            'unpaid_salary_sheets': [
+                {
+                    'month': ln.salary_sheet.month if ln.salary_sheet else '',
+                    'net_salary': float(ln.net_salary_payable or 0),
+                    'is_on_hold': bool(ln.is_stop_payment),
+                    'hold_reason': ln.stop_payment_reason or '',
+                }
+                for ln in unpaid_lines
+            ],
+            'unpaid_months_breakdown': unpaid_months_breakdown,
+            'outstanding_advance_balance': float(advance_deduction),
+            'calculation': {
+                'rate_salary': float(rate_salary),
+                'present_days': float(present_days_total),
+                'calculated_salary': float(calculated_salary_total),
+                'ot_hours': float(ot_hours_total),
+                'ot_shifts': float(ot_shifts_total),
+                'ot_amount': float(ot_amount_total),
+                'total_additions': float(total_additions),
+                'gross_salary': float(gross_salary),
+                'advance_deduction': float(advance_deduction),
+                'penalty_deduction': float(penalty_total),
+                'other_deduction': float(other_ded_total),
+                'mess_deduction': float(mess_total),
+                'eobi_deduction': float(eobi_total),
+                'admin_deduction': float(admin_total),
+                'insurance_deduction': float(insurance_total),
+                'document_charges_deduction': float(doc_charges_total),
+                'total_deductions': float(total_deductions),
+                'net_salary': float(net_salary),
+                'reason_for_discharge': (
+                    existing_fnf.reason_for_discharge if existing_fnf else ''
+                ),
+            },
+            'existing_settlement': {
+                'id': str(existing_fnf.id),
+                'settlement_number': existing_fnf.settlement_number,
+                'date_of_discharge': existing_fnf.date_of_discharge.isoformat() if existing_fnf.date_of_discharge else '',
+                'net_salary': float(existing_fnf.net_salary or 0),
+                'reason_for_discharge': existing_fnf.reason_for_discharge or '',
+                'processed_at': existing_fnf.processed_at.isoformat() if existing_fnf.processed_at else None,
+            } if existing_fnf else None,
+        }
+
+    @classmethod
+    def process_full_and_final(
+        cls,
+        employee: Employee,
+        settlement_date: date = None,
+        reason: str = '',
+        user=None,
+        notes: str = '',
+        payload: dict = None,
+    ) -> tuple:
+        """
+        Completes employee Full & Final settlement:
+        - Strictly BLOCKED if the employee has any active Finance Salary Hold.
+        - Persists FullAndFinalSettlement record with full earnings/8 deductions breakdown.
+        - Auto-undeploys any active site deployment & settles open advances / doc charges / unpaid salary sheet lines.
+        - Marks employee status -> DISCHARGED (is_active = False).
+        Returns (EmploymentHistory, FullAndFinalSettlement).
+        """
+        from decimal import Decimal, ROUND_HALF_UP
+        from finance.services.salary_hold_service import SalaryHoldService
+        from finance.models import (
+            SalarySheetLine, SalarySheet, EmployeeAdvance, AdvanceStatus,
+            AdvanceRecoveryMethod, AdvanceSheetLine
+        )
+        from hrm.models import FullAndFinalSettlement
+
+        SalaryHoldService.assert_no_active_hold_for_full_and_final(employee.company, str(employee.id))
+
+        data = payload or {}
+        d = settlement_date or date.today()
+        old_status = employee.employment_status
+
+        if employee.employment_status == 'DISCHARGED':
+            raise ValidationError({'employment_status': 'Employee is already DISCHARGED with Full & Final Settlement completed.'})
+
+        existing_qs = FullAndFinalSettlement.objects.filter(
+            company=employee.company,
+            employee=employee,
+            status='COMPLETED',
+            is_deleted=False,
+        )
+        if employee.rehire_date:
+            existing_qs = existing_qs.filter(date_of_discharge__gte=employee.rehire_date)
+        if existing_qs.exists():
+            raise ValidationError({'employment_status': 'Full & Final Settlement has already been processed for this employee.'})
+
+        def _dec(key, default_val=0):
+            raw = data.get(key, default_val)
+            try:
+                return Decimal(str(raw if raw not in (None, '') else 0)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            except Exception:
+                return Decimal('0.00')
+
+        preview = cls.get_full_and_final_status(employee, date_of_discharge=d)
+        calc_defaults = preview.get('calculation', {})
+
+        rate_salary = _dec('rate_salary', calc_defaults.get('rate_salary', 0))
+        present_days = _dec('present_days', calc_defaults.get('present_days', 0))
+        calculated_salary = _dec('calculated_salary', calc_defaults.get('calculated_salary', 0))
+        ot_hours = _dec('ot_hours', calc_defaults.get('ot_hours', 0))
+        ot_amount = _dec('ot_amount', calc_defaults.get('ot_amount', 0))
+        total_additions = _dec('total_additions', calc_defaults.get('total_additions', 0))
+        gross_salary = (calculated_salary + ot_amount + total_additions).quantize(Decimal('0.01'))
+
+        adv_ded = _dec('advance_deduction', calc_defaults.get('advance_deduction', 0))
+        pen_ded = _dec('penalty_deduction', calc_defaults.get('penalty_deduction', 0))
+        oth_ded = _dec('other_deduction', calc_defaults.get('other_deduction', 0))
+        mess_ded = _dec('mess_deduction', calc_defaults.get('mess_deduction', 0))
+        eobi_ded = _dec('eobi_deduction', calc_defaults.get('eobi_deduction', 0))
+        adm_ded = _dec('admin_deduction', calc_defaults.get('admin_deduction', 0))
+        ins_ded = _dec('insurance_deduction', calc_defaults.get('insurance_deduction', 0))
+        doc_ded = _dec('document_charges_deduction', calc_defaults.get('document_charges_deduction', 0))
+        total_deductions = (adv_ded + pen_ded + oth_ded + mess_ded + eobi_ded + adm_ded + ins_ded + doc_ded).quantize(Decimal('0.01'))
+        net_salary = (gross_salary - total_deductions).quantize(Decimal('0.01'))
+
+        reason_final = (
+            data.get('reason_for_discharge')
+            or reason
+            or notes
+            or f"Full & Final Settlement (Previous status: {old_status})"
+        ).strip()
+
+        with transaction.atomic():
+            # 1. Auto-undeploy any active deployments
+            cls._auto_undeploy_employee(
+                employee=employee,
+                effective_date=d,
+                relief_reason=f"Full & Final Discharge: {reason_final}",
+                user=user,
+            )
+
+            # 2. Generate settlement number
+            ym = d.strftime('%Y%m')
+            prefix = f"FNF-{ym}-"
+            seq = FullAndFinalSettlement.objects.filter(
+                company=employee.company, settlement_number__startswith=prefix
+            ).count() + 1
+            settlement_number = f"{prefix}{seq:04d}"
+
+            loc_id = data.get('location_id') or preview.get('location_id')
+            settlement = FullAndFinalSettlement.objects.create(
+                company=employee.company,
+                settlement_number=settlement_number,
+                employee=employee,
+                previous_status=old_status,
+                employee_code=preview.get('employee_code') or employee.display_code or employee.employee_code or '',
+                employee_name=preview.get('employee_name') or employee.full_name,
+                father_name=data.get('father_name') or preview.get('father_name') or '',
+                cnic_number=preview.get('cnic_number') or employee.cnic_number or '',
+                designation_name=data.get('designation_name') or preview.get('designation_name') or '',
+                location_id=loc_id or None,
+                location_name=data.get('location_name') or preview.get('location_name') or '',
+                enrollment_date=employee.hire_date,
+                date_of_discharge=d,
+                settlement_month=d.strftime('%Y-%m'),
+                rate_salary=rate_salary,
+                present_days=present_days,
+                calculated_salary=calculated_salary,
+                ot_hours=ot_hours,
+                ot_amount=ot_amount,
+                total_additions=total_additions,
+                gross_salary=gross_salary,
+                advance_deduction=adv_ded,
+                penalty_deduction=pen_ded,
+                other_deduction=oth_ded,
+                mess_deduction=mess_ded,
+                eobi_deduction=eobi_ded,
+                admin_deduction=adm_ded,
+                insurance_deduction=ins_ded,
+                document_charges_deduction=doc_ded,
+                total_deductions=total_deductions,
+                net_salary=net_salary,
+                reason_for_discharge=reason_final,
+                notes=notes or reason_final,
+                breakdown_json={'unpaid_months': preview.get('unpaid_months_breakdown', [])},
+                status='COMPLETED',
+                processed_by=user,
+                processed_at=timezone.now(),
+            )
+
+            # 3. Settle unpaid SalarySheetLines settled in this Full & Final so they don't stay double-payable
+            now_ts = timezone.now()
+            unpaid_lines_qs = SalarySheetLine.objects.filter(
+                company=employee.company, employee=employee, is_deleted=False, payment_status='UNPAID', is_stop_payment=False
+            ).select_related('salary_sheet')
+            touched_sheets = set()
+            for ln in unpaid_lines_qs:
+                ln.payment_status = 'PAID'
+                ln.paid_at = now_ts
+                ln.payment_reference = settlement_number
+                ln.save(update_fields=['payment_status', 'paid_at', 'payment_reference'])
+                if ln.salary_sheet_id:
+                    touched_sheets.add(ln.salary_sheet_id)
+            for sid in touched_sheets:
+                sh = SalarySheet.objects.filter(id=sid).first()
+                if sh:
+                    from django.db.models import Sum as _Sum
+                    paid_sum = sh.lines.filter(payment_status='PAID', is_deleted=False).aggregate(t=_Sum('net_salary_payable'))['t'] or Decimal('0.00')
+                    unpaid_exists = sh.lines.filter(payment_status='UNPAID', is_deleted=False, net_salary_payable__gt=0).exists()
+                    sh.total_paid = paid_sum
+                    sh.status = 'PARTIALLY_PAID' if unpaid_exists else 'PAID'
+                    sh.save(update_fields=['total_paid', 'status'])
+
+            # 4. Settle FIFO open advances & AdvanceSheetLines up to advance_deduction
+            if adv_ded > Decimal('0.00'):
+                rem_adv = adv_ded
+                for adv in EmployeeAdvance.objects.filter(
+                    company=employee.company, employee=employee, status__in=[AdvanceStatus.APPROVED, AdvanceStatus.PAID],
+                    outstanding_balance__gt=0, is_deleted=False
+                ).order_by('advance_date', 'created_at'):
+                    if rem_adv <= Decimal('0.00'):
+                        break
+                    can_settle = min(adv.outstanding_balance, rem_adv)
+                    if can_settle > Decimal('0.00'):
+                        adv.settled_amount += can_settle
+                        adv.outstanding_balance = max(Decimal('0.00'), adv.amount - adv.settled_amount - adv.returned_amount)
+                        if adv.outstanding_balance <= Decimal('0.0001'):
+                            adv.status = AdvanceStatus.SETTLED
+                        adv.save(update_fields=['settled_amount', 'outstanding_balance', 'status'])
+                        rem_adv -= can_settle
+                AdvanceSheetLine.objects.filter(
+                    company=employee.company, employee=employee,
+                    payment_status='PAID', deduction_status='NOT_DEDUCTED', is_deleted=False
+                ).update(deduction_status='CLEARED', cleared_at=now_ts)
+
+            # 5. Mark Employee DISCHARGED & Doc Charges PAID if deducted
+            employee.employment_status = 'DISCHARGED'
+            employee.is_active = False
+            employee.last_working_date = d
+            update_flds = ['employment_status', 'is_active', 'last_working_date', 'updated_at']
+            if doc_ded > Decimal('0.00') and employee.doc_charges_enabled and not employee.doc_charges_paid:
+                employee.doc_charges_paid = True
+                employee.doc_charges_paid_at = now_ts
+                update_flds.extend(['doc_charges_paid', 'doc_charges_paid_at'])
+            employee._skip_history_log = True
+            employee.save(update_fields=update_flds)
+
+            history = EmploymentHistory.objects.create(
+                company=employee.company,
+                employee=employee,
+                event_type='FULL_AND_FINAL',
+                effective_date=d,
+                old_value=old_status,
+                new_value='DISCHARGED',
+                reason=reason_final,
+                notes=notes or f"Full & Final Settlement {settlement_number} completed on {d}. Net Salary: PKR {net_salary:,.2f}. Employee marked DISCHARGED.",
+                approved_by=user,
+                changed_by=user,
+                metadata={
+                    'settlement_id': str(settlement.id),
+                    'settlement_number': settlement_number,
+                    'settlement_date': str(d),
+                    'previous_status': old_status,
+                    'gross_salary': float(gross_salary),
+                    'total_deductions': float(total_deductions),
+                    'net_salary': float(net_salary),
+                },
+            )
+            return history, settlement

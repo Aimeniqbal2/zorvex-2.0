@@ -105,8 +105,8 @@ export const PayrollMappingsModal: React.FC<PayrollMappingsModalProps> = ({
       backdropFilter: 'blur(4px)',
     }}>
       <div style={{
-        background: 'var(--color-surface, #1e293b)',
-        border: '1px solid var(--color-border, #334155)',
+        background: 'var(--color-surface)',
+        border: '1px solid var(--color-border)',
         borderRadius: '12px',
         width: '850px',
         maxWidth: '95vw',
@@ -114,12 +114,12 @@ export const PayrollMappingsModal: React.FC<PayrollMappingsModalProps> = ({
         display: 'flex',
         flexDirection: 'column',
         boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)',
-        color: 'var(--color-text, #f8fafc)',
+        color: 'var(--color-text)',
       }}>
         {/* Header */}
         <div style={{
           padding: '20px 24px',
-          borderBottom: '1px solid var(--color-border, #334155)',
+          borderBottom: '1px solid var(--color-border)',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
@@ -158,7 +158,7 @@ export const PayrollMappingsModal: React.FC<PayrollMappingsModalProps> = ({
           <form onSubmit={handleCreate} style={{
             padding: '16px',
             background: 'rgba(0, 0, 0, 0.2)',
-            border: '1px solid var(--color-border, #334155)',
+            border: '1px solid var(--color-border)',
             borderRadius: '8px',
             display: 'flex',
             flexDirection: 'column',
@@ -174,7 +174,7 @@ export const PayrollMappingsModal: React.FC<PayrollMappingsModalProps> = ({
                 <select
                   value={classificationType}
                   onChange={(e) => setClassificationType(e.target.value as any)}
-                  style={{ width: '100%', padding: '6px 10px', background: 'rgba(0,0,0,0.3)', border: '1px solid #475569', borderRadius: '4px', color: '#f8fafc', fontSize: '0.85rem' }}
+                  style={{ width: '100%', padding: '6px 10px', background: 'rgba(0,0,0,0.3)', border: '1px solid #475569', borderRadius: '4px', color: 'var(--color-text)', fontSize: '0.85rem' }}
                 >
                   <option value="COST_OF_SERVICE">Cost of Service (Guards)</option>
                   <option value="OPERATING_EXPENSE">Operating Expense (HQ Staff)</option>
@@ -188,7 +188,7 @@ export const PayrollMappingsModal: React.FC<PayrollMappingsModalProps> = ({
                   value={salaryExpenseAccountId}
                   onChange={(e) => setSalaryExpenseAccountId(e.target.value)}
                   required
-                  style={{ width: '100%', padding: '6px 10px', background: 'rgba(0,0,0,0.3)', border: '1px solid #475569', borderRadius: '4px', color: '#f8fafc', fontSize: '0.85rem' }}
+                  style={{ width: '100%', padding: '6px 10px', background: 'rgba(0,0,0,0.3)', border: '1px solid #475569', borderRadius: '4px', color: 'var(--color-text)', fontSize: '0.85rem' }}
                 >
                   <option value="">-- Select Expense Account --</option>
                   {expenseAccounts.map((a) => (
@@ -202,7 +202,7 @@ export const PayrollMappingsModal: React.FC<PayrollMappingsModalProps> = ({
                 <select
                   value={overtimeExpenseAccountId}
                   onChange={(e) => setOvertimeExpenseAccountId(e.target.value)}
-                  style={{ width: '100%', padding: '6px 10px', background: 'rgba(0,0,0,0.3)', border: '1px solid #475569', borderRadius: '4px', color: '#f8fafc', fontSize: '0.85rem' }}
+                  style={{ width: '100%', padding: '6px 10px', background: 'rgba(0,0,0,0.3)', border: '1px solid #475569', borderRadius: '4px', color: 'var(--color-text)', fontSize: '0.85rem' }}
                 >
                   <option value="">-- Optional OT Account --</option>
                   {expenseAccounts.map((a) => (
@@ -218,7 +218,7 @@ export const PayrollMappingsModal: React.FC<PayrollMappingsModalProps> = ({
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Rule notes / description"
-                style={{ flex: 1, padding: '6px 10px', background: 'rgba(0,0,0,0.3)', border: '1px solid #475569', borderRadius: '4px', color: '#f8fafc', fontSize: '0.85rem' }}
+                style={{ flex: 1, padding: '6px 10px', background: 'rgba(0,0,0,0.3)', border: '1px solid #475569', borderRadius: '4px', color: 'var(--color-text)', fontSize: '0.85rem' }}
               />
               <button
                 type="submit"
@@ -241,7 +241,7 @@ export const PayrollMappingsModal: React.FC<PayrollMappingsModalProps> = ({
 
           {/* Active Rules List */}
           <div>
-            <div style={{ fontWeight: 600, fontSize: '0.9rem', color: '#cbd5e1', marginBottom: '8px' }}>
+            <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--color-text-muted)', marginBottom: '8px' }}>
               Active Routing Rules ({mappings.length})
             </div>
 
@@ -254,7 +254,7 @@ export const PayrollMappingsModal: React.FC<PayrollMappingsModalProps> = ({
             ) : (
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
                 <thead>
-                  <tr style={{ background: 'rgba(0, 0, 0, 0.2)', textAlign: 'left', borderBottom: '1px solid var(--color-border, #334155)' }}>
+                  <tr style={{ background: 'rgba(0, 0, 0, 0.2)', textAlign: 'left', borderBottom: '1px solid var(--color-border)' }}>
                     <th style={{ padding: '8px 12px', color: '#94a3b8' }}>Scope / Target</th>
                     <th style={{ padding: '8px 12px', color: '#94a3b8' }}>Classification</th>
                     <th style={{ padding: '8px 12px', color: '#94a3b8' }}>Salary Expense Account</th>
@@ -265,11 +265,11 @@ export const PayrollMappingsModal: React.FC<PayrollMappingsModalProps> = ({
                 </thead>
                 <tbody>
                   {mappings.map((m) => (
-                    <tr key={m.id} style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.05)' }}>
-                      <td style={{ padding: '8px 12px', fontWeight: 600, color: '#f8fafc' }}>
+                    <tr key={m.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
+                      <td style={{ padding: '8px 12px', fontWeight: 600, color: 'var(--color-text)' }}>
                         {m.employee_name ? `👤 ${m.employee_name}` : m.designation_name ? `🏷️ ${m.designation_name}` : m.department_name ? `🏢 ${m.department_name}` : '🌐 Default'}
                       </td>
-                      <td style={{ padding: '8px 12px', color: '#cbd5e1' }}>{m.classification_type}</td>
+                      <td style={{ padding: '8px 12px', color: 'var(--color-text-muted)' }}>{m.classification_type}</td>
                       <td style={{ padding: '8px 12px', color: '#60a5fa' }}>
                         {m.salary_expense_account_code} - {m.salary_expense_account_name}
                       </td>
@@ -297,7 +297,7 @@ export const PayrollMappingsModal: React.FC<PayrollMappingsModalProps> = ({
         {/* Footer */}
         <div style={{
           padding: '16px 24px',
-          borderTop: '1px solid var(--color-border, #334155)',
+          borderTop: '1px solid var(--color-border)',
           display: 'flex',
           justifyContent: 'flex-end',
         }}>
@@ -307,8 +307,8 @@ export const PayrollMappingsModal: React.FC<PayrollMappingsModalProps> = ({
               padding: '8px 16px',
               borderRadius: '6px',
               background: 'rgba(255, 255, 255, 0.1)',
-              border: '1px solid var(--color-border, #334155)',
-              color: '#f8fafc',
+              border: '1px solid var(--color-border)',
+              color: 'var(--color-text)',
               fontWeight: 500,
               cursor: 'pointer',
             }}

@@ -155,13 +155,13 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
     }}>
       <div style={{
         background: 'var(--color-surface, #1e222b)',
-        border: '1px solid var(--color-border, #333a48)',
+        border: '1px solid var(--color-border)',
         borderRadius: '12px',
         width: '100%',
         maxWidth: '740px',
         maxHeight: '90vh',
         overflowY: 'auto',
-        color: 'var(--color-text, #fff)',
+        color: 'var(--color-text)',
         boxShadow: '0 20px 40px rgba(0,0,0,0.5)',
         display: 'flex',
         flexDirection: 'column'
@@ -169,14 +169,14 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
         {/* Header */}
         <div style={{
           padding: '20px 24px',
-          borderBottom: '1px solid var(--color-border, #333a48)',
+          borderBottom: '1px solid var(--color-border)',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center'
         }}>
           <div>
             <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 600 }}>Record Company Expense</h3>
-            <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--color-text-secondary, #94a3b8)' }}>
+            <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
               Direct vendor invoices, office utility bills, fleet fueling & site expenses.
             </p>
           </div>
@@ -185,7 +185,7 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
             style={{
               background: 'transparent',
               border: 'none',
-              color: 'var(--color-text-secondary, #94a3b8)',
+              color: 'var(--color-text-muted)',
               fontSize: '1.5rem',
               cursor: 'pointer',
               lineHeight: 1
@@ -225,9 +225,9 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.9rem'
                 }}
               />
@@ -244,9 +244,9 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.9rem'
                 }}
               >
@@ -277,9 +277,9 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.9rem'
                 }}
               />
@@ -300,9 +300,9 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.9rem'
                 }}
               />
@@ -315,8 +315,8 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
               <div style={{
                 padding: '10px 12px',
                 borderRadius: '6px',
-                border: '1px solid var(--color-border, #333a48)',
-                background: 'rgba(255,255,255,0.04)',
+                border: '1px solid var(--color-border)',
+                background: 'var(--color-surface-secondary)',
                 color: '#38bdf8',
                 fontWeight: 600,
                 fontSize: '0.95rem'
@@ -339,9 +339,9 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.9rem'
                 }}
               />
@@ -360,9 +360,9 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.9rem'
                 }}
               />
@@ -381,9 +381,9 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.9rem'
                 }}
               />
@@ -394,13 +394,13 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
           <div style={{
             padding: '14px',
             borderRadius: '8px',
-            backgroundColor: 'rgba(255,255,255,0.02)',
-            border: '1px solid var(--color-border, #333a48)'
+            backgroundColor: 'var(--color-surface-secondary)',
+            border: '1px solid var(--color-border)'
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: isSplitAllocation ? '12px' : '0' }}>
               <div>
                 <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>Cost Allocation</span>
-                <span style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary, #94a3b8)', marginLeft: '10px' }}>
+                <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', marginLeft: '10px' }}>
                   {isSplitAllocation ? 'Split across multiple cost centers / sites' : 'Single primary department / site'}
                 </span>
               </div>
@@ -425,9 +425,9 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                       width: '100%',
                       padding: '8px 10px',
                       borderRadius: '6px',
-                      border: '1px solid var(--color-border, #333a48)',
-                      background: 'var(--color-background, #14171f)',
-                      color: '#fff',
+                      border: '1px solid var(--color-border)',
+                      background: 'var(--color-background)',
+                      color: 'var(--color-text)',
                       fontSize: '0.85rem'
                     }}
                   >
@@ -447,9 +447,9 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                       width: '100%',
                       padding: '8px 10px',
                       borderRadius: '6px',
-                      border: '1px solid var(--color-border, #333a48)',
-                      background: 'var(--color-background, #14171f)',
-                      color: '#fff',
+                      border: '1px solid var(--color-border)',
+                      background: 'var(--color-background)',
+                      color: 'var(--color-text)',
                       fontSize: '0.85rem'
                     }}
                   >
@@ -469,9 +469,9 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                       width: '100%',
                       padding: '8px 10px',
                       borderRadius: '6px',
-                      border: '1px solid var(--color-border, #333a48)',
-                      background: 'var(--color-background, #14171f)',
-                      color: '#fff',
+                      border: '1px solid var(--color-border)',
+                      background: 'var(--color-background)',
+                      color: 'var(--color-text)',
                       fontSize: '0.85rem'
                     }}
                   >
@@ -500,9 +500,9 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                       style={{
                         padding: '8px 10px',
                         borderRadius: '6px',
-                        border: '1px solid var(--color-border, #333a48)',
-                        background: 'var(--color-background, #14171f)',
-                        color: '#fff',
+                        border: '1px solid var(--color-border)',
+                        background: 'var(--color-background)',
+                        color: 'var(--color-text)',
                         fontSize: '0.85rem'
                       }}
                     />
@@ -512,9 +512,9 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                       style={{
                         padding: '8px 10px',
                         borderRadius: '6px',
-                        border: '1px solid var(--color-border, #333a48)',
-                        background: 'var(--color-background, #14171f)',
-                        color: '#fff',
+                        border: '1px solid var(--color-border)',
+                        background: 'var(--color-background)',
+                        color: 'var(--color-text)',
                         fontSize: '0.85rem'
                       }}
                     >
@@ -530,9 +530,9 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                       style={{
                         padding: '8px 10px',
                         borderRadius: '6px',
-                        border: '1px solid var(--color-border, #333a48)',
-                        background: 'var(--color-background, #14171f)',
-                        color: '#fff',
+                        border: '1px solid var(--color-border)',
+                        background: 'var(--color-background)',
+                        color: 'var(--color-text)',
                         fontSize: '0.85rem'
                       }}
                     >
@@ -550,9 +550,9 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                       style={{
                         padding: '8px 10px',
                         borderRadius: '6px',
-                        border: '1px solid var(--color-border, #333a48)',
-                        background: 'var(--color-background, #14171f)',
-                        color: '#fff',
+                        border: '1px solid var(--color-border)',
+                        background: 'var(--color-background)',
+                        color: 'var(--color-text)',
                         fontSize: '0.85rem'
                       }}
                     />
@@ -580,10 +580,10 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                     type="button"
                     onClick={handleAddAllocationRow}
                     style={{
-                      background: 'rgba(255,255,255,0.06)',
-                      border: '1px solid var(--color-border, #333a48)',
+                      background: 'var(--color-surface-secondary)',
+                      border: '1px solid var(--color-border)',
                       borderRadius: '6px',
-                      color: 'var(--color-text, #fff)',
+                      color: 'var(--color-text)',
                       padding: '6px 12px',
                       fontSize: '0.8rem',
                       cursor: 'pointer'
@@ -642,9 +642,9 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                       width: '100%',
                       padding: '8px 10px',
                       borderRadius: '6px',
-                      border: '1px solid var(--color-border, #333a48)',
-                      background: 'var(--color-background, #14171f)',
-                      color: '#fff',
+                      border: '1px solid var(--color-border)',
+                      background: 'var(--color-background)',
+                      color: 'var(--color-text)',
                       fontSize: '0.85rem'
                     }}
                   >
@@ -666,9 +666,9 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
                       width: '100%',
                       padding: '8px 10px',
                       borderRadius: '6px',
-                      border: '1px solid var(--color-border, #333a48)',
-                      background: 'var(--color-background, #14171f)',
-                      color: '#fff',
+                      border: '1px solid var(--color-border)',
+                      background: 'var(--color-background)',
+                      color: 'var(--color-text)',
                       fontSize: '0.85rem'
                     }}
                   >
@@ -689,16 +689,16 @@ export const NewExpenseModal: React.FC<NewExpenseModalProps> = ({
             gap: '12px',
             marginTop: '12px',
             paddingTop: '16px',
-            borderTop: '1px solid var(--color-border, #333a48)'
+            borderTop: '1px solid var(--color-border)'
           }}>
             <button
               type="button"
               onClick={onClose}
               style={{
                 background: 'transparent',
-                border: '1px solid var(--color-border, #333a48)',
+                border: '1px solid var(--color-border)',
                 borderRadius: '6px',
-                color: 'var(--color-text, #fff)',
+                color: 'var(--color-text)',
                 padding: '10px 18px',
                 fontSize: '0.9rem',
                 cursor: 'pointer'

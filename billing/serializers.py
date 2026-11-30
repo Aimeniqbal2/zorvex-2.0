@@ -8,7 +8,8 @@ from .models import (
     ExtraDutyPayrollBridge, BillingAccountingConfiguration,
     BillingPeriod, BillingSheet, BillingSheetLine, BillingAdjustment,
     ClientInvoice, ClientInvoiceLine,
-    ClientReceipt, ClientReceiptAllocation, RecoveryActivity
+    ClientReceipt, ClientReceiptAllocation, RecoveryActivity,
+    ClientBillingConfiguration, ClientLocationGroup, ClientLocationGroupMember
 )
 
 
@@ -138,6 +139,7 @@ class ClientInvoiceSerializer(BaseModelValidatorMixin, serializers.ModelSerializ
     issued_by_name = serializers.CharField(source='issued_by.get_full_name', read_only=True)
     sent_by_name = serializers.CharField(source='sent_by.get_full_name', read_only=True)
     lines = ClientInvoiceLineSerializer(many=True, read_only=True)
+    total_settled_amount = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     outstanding_amount = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     is_overdue = serializers.BooleanField(read_only=True)
     days_overdue = serializers.IntegerField(read_only=True)
@@ -148,7 +150,7 @@ class ClientInvoiceSerializer(BaseModelValidatorMixin, serializers.ModelSerializ
         read_only_fields = (
             'id', 'company', 'invoice_number', 'issued_at', 'issued_by',
             'sent_at', 'sent_by', 'outbound_email', 'created_at', 'updated_at',
-            'is_deleted', 'lines', 'outstanding_amount', 'is_overdue', 'days_overdue'
+            'is_deleted', 'lines', 'total_settled_amount', 'outstanding_amount', 'is_overdue', 'days_overdue'
         )
 
 
@@ -197,3 +199,40 @@ class RecoveryActivitySerializer(BaseModelValidatorMixin, serializers.ModelSeria
         model = RecoveryActivity
         fields = '__all__'
         read_only_fields = ('id', 'company', 'created_at', 'updated_at', 'is_deleted', 'outbound_email')
+
+
+class ClientLocationGroupMemberSerializer(BaseModelValidatorMixin, serializers.ModelSerializer):
+    site_name = serializers.CharField(source='site.name', read_only=True)
+    site_is_active = serializers.BooleanField(source='site.is_active', read_only=True)
+
+    class Meta:
+        model = ClientLocationGroupMember
+        fields = '__all__'
+        read_only_fields = ('id', 'company', 'created_at', 'updated_at', 'is_deleted')
+
+
+class ClientLocationGroupSerializer(BaseModelValidatorMixin, serializers.ModelSerializer):
+    members = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ClientLocationGroup
+        fields = '__all__'
+        read_only_fields = ('id', 'company', 'created_at', 'updated_at', 'is_deleted', 'members')
+
+    def get_members(self, obj):
+        qs = obj.members.filter(is_deleted=False).select_related('site')
+        return ClientLocationGroupMemberSerializer(qs, many=True).data
+
+
+class ClientBillingConfigurationSerializer(BaseModelValidatorMixin, serializers.ModelSerializer):
+    client_name = serializers.CharField(source='client.name', read_only=True)
+    location_groups = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ClientBillingConfiguration
+        fields = '__all__'
+        read_only_fields = ('id', 'company', 'updated_by', 'created_at', 'updated_at', 'is_deleted', 'location_groups')
+
+    def get_location_groups(self, obj):
+        qs = obj.location_groups.filter(is_deleted=False, is_active=True).prefetch_related('members__site')
+        return ClientLocationGroupSerializer(qs, many=True).data

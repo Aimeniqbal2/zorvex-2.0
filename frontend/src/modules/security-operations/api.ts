@@ -1754,6 +1754,28 @@ export const deleteOpsAdvanceSheet = async (sheetId: string) => {
   return res.data as { success: boolean };
 };
 
+export interface OpsAdvanceImportResult {
+  success: boolean;
+  month: string;
+  matched_count: number;
+  positive_count: number;
+  total_imported_amount: number;
+  unmatched_count: number;
+  unmatched_codes: string[];
+  skipped_blank_count: number;
+  message: string;
+}
+
+export const importOpsAdvanceExcel = async (month: string, file: File): Promise<OpsAdvanceImportResult> => {
+  const formData = new FormData();
+  formData.append('file', file);
+  if (month) formData.append('month', month);
+  const res = await apiClient.post('/api/operations/advance-sheets/import-excel/', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return res.data;
+};
+
 
 
 

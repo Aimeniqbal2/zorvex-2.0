@@ -92,6 +92,28 @@ export interface ApprovalsQueueItem {
     description: string;
 }
 
+export interface BlacklistedEmployeeItem {
+    id: string;
+    employee: string | null;
+    full_name: string;
+    father_name?: string;
+    cnic_number: string;
+    phone_number: string;
+    previous_employee_code: string;
+    designation_name?: string;
+    department_name?: string;
+    employment_status?: string;
+    reason: string;
+    category: string;
+    blacklisted_at: string;
+    blacklisted_date?: string | null;
+    blacklisted_by_name?: string | null;
+    is_active_blacklist: boolean;
+    removed_at?: string | null;
+    removed_by_name?: string | null;
+    removal_reason?: string;
+}
+
 export interface ExecutiveCommandData {
     company_profile: CompanyProfile;
     strategic_health: StrategicHealth;
@@ -100,4 +122,10 @@ export interface ExecutiveCommandData {
     contracts_profitability: ContractProfitabilityItem[];
     trajectory_12m: Trajectory12mItem[];
     approvals_queue: ApprovalsQueueItem[];
+    blacklisted_employees?: BlacklistedEmployeeItem[];
+    blacklist_summary?: {
+        active_count: number;
+        delisted_count: number;
+        can_manage_blacklist: boolean;
+    };
 }

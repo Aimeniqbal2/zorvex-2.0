@@ -52,7 +52,7 @@ function Badge({ color, text }: { color: string; text: string }) {
 function SectionCard({ children, style }: { children: React.ReactNode; style?: React.CSSProperties }) {
   return (
     <div style={{
-      background: 'rgba(15,23,42,0.6)', border: '1px solid rgba(255,255,255,0.07)',
+      background: 'rgba(15,23,42,0.6)', border: '1px solid var(--color-border)',
       borderRadius: '12px', padding: '20px', backdropFilter: 'blur(8px)', ...style,
     }}>{children}</div>
   );
@@ -113,19 +113,19 @@ function PostingQueueView() {
       )}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
         <div>
-          <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: '#f8fafc' }}>📥 Posting Queue</h3>
+          <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--color-text)' }}>📥 Posting Queue</h3>
           <p style={{ margin: '4px 0 0', fontSize: '12px', color: '#64748b' }}>
             {readyCount} item{readyCount !== 1 ? 's' : ''} ready to post to General Ledger
           </p>
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
           <select value={filter} onChange={e => setFilter(e.target.value as 'READY_TO_POST' | 'POSTED' | 'ALL')}
-            style={{ background: 'rgba(30,41,59,0.8)', color: '#cbd5e1', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', padding: '7px 12px', fontSize: '13px' }}>
+            style={{ background: 'rgba(30,41,59,0.8)', color: 'var(--color-text-muted)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', padding: '7px 12px', fontSize: '13px' }}>
             <option value="ALL">All</option>
             <option value="READY_TO_POST">Ready to Post</option>
             <option value="POSTED">Posted</option>
           </select>
-          <button onClick={load} style={{ background: 'rgba(30,41,59,0.8)', color: '#94a3b8', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '8px', padding: '7px 12px', fontSize: '13px', cursor: 'pointer' }}>↺ Refresh</button>
+          <button onClick={load} style={{ background: 'rgba(30,41,59,0.8)', color: '#94a3b8', border: '1px solid var(--color-border)', borderRadius: '8px', padding: '7px 12px', fontSize: '13px', cursor: 'pointer' }}>↺ Refresh</button>
           {readyCount > 0 && (
             <button onClick={handlePostAll} disabled={bulkPosting}
               style={{ background: bulkPosting ? 'rgba(59,130,246,0.3)' : 'rgba(59,130,246,0.15)', color: '#60a5fa', border: '1px solid rgba(59,130,246,0.35)', borderRadius: '8px', padding: '7px 16px', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
@@ -144,7 +144,7 @@ function PostingQueueView() {
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
               <thead>
-                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+                <tr style={{ borderBottom: '1px solid var(--color-border)' }}>
                   {['Source #', 'Type', 'Date', 'Counterparty', 'Amount', 'Description', 'Status', ''].map(h => (
                     <th key={h} style={{ padding: '10px 14px', textAlign: 'left', color: '#64748b', fontWeight: 600, whiteSpace: 'nowrap' }}>{h}</th>
                   ))}
@@ -153,14 +153,14 @@ function PostingQueueView() {
               <tbody>
                 {items.map((item, idx) => (
                   <tr key={item.id}
-                    style={{ borderBottom: '1px solid rgba(255,255,255,0.04)', background: idx % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.01)', transition: 'background 0.15s' }}
+                    style={{ borderBottom: '1px solid var(--color-border)', background: idx % 2 === 0 ? 'transparent' : 'var(--color-border)', transition: 'background 0.15s' }}
                     onMouseEnter={e => (e.currentTarget.style.background = 'rgba(59,130,246,0.05)')}
                     onMouseLeave={e => (e.currentTarget.style.background = idx % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.01)')}>
                     <td style={{ padding: '10px 14px', color: '#60a5fa', fontWeight: 600 }}>{item.source_number}</td>
                     <td style={{ padding: '10px 14px' }}><Badge color="purple" text={item.source_type.replace(/_/g, ' ')} /></td>
                     <td style={{ padding: '10px 14px', color: '#94a3b8' }}>{fmtDate(item.transaction_date)}</td>
                     <td style={{ padding: '10px 14px', color: '#e2e8f0' }}>{item.counterparty}</td>
-                    <td style={{ padding: '10px 14px', color: '#f8fafc', fontWeight: 600 }}>PKR {fmt(item.amount)}</td>
+                    <td style={{ padding: '10px 14px', color: 'var(--color-text)', fontWeight: 600 }}>PKR {fmt(item.amount)}</td>
                     <td style={{ padding: '10px 14px', color: '#64748b', maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.description}</td>
                     <td style={{ padding: '10px 14px' }}>{item.is_posted ? <Badge color="green" text="POSTED" /> : <Badge color="amber" text="READY" />}</td>
                     <td style={{ padding: '10px 14px' }}>
@@ -204,11 +204,11 @@ function JournalsView() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
         <div>
-          <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: '#f8fafc' }}>📓 Journal Entries</h3>
+          <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--color-text)' }}>📓 Journal Entries</h3>
           <p style={{ margin: '4px 0 0', fontSize: '12px', color: '#64748b' }}>All double-entry journal entries — posted, reversed, and manual</p>
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
-          <button onClick={load} style={{ background: 'rgba(30,41,59,0.8)', color: '#94a3b8', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '8px', padding: '7px 12px', fontSize: '13px', cursor: 'pointer' }}>↺ Refresh</button>
+          <button onClick={load} style={{ background: 'rgba(30,41,59,0.8)', color: '#94a3b8', border: '1px solid var(--color-border)', borderRadius: '8px', padding: '7px 12px', fontSize: '13px', cursor: 'pointer' }}>↺ Refresh</button>
           <button onClick={() => setShowManual(true)}
             style={{ background: 'rgba(99,102,241,0.12)', color: '#a5b4fc', border: '1px solid rgba(99,102,241,0.35)', borderRadius: '8px', padding: '7px 16px', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
             + New Manual Journal
@@ -225,7 +225,7 @@ function JournalsView() {
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
               <thead>
-                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+                <tr style={{ borderBottom: '1px solid var(--color-border)' }}>
                   {['Entry #', 'Date', 'Status', 'Type', 'Source', 'Description', 'Manual', ''].map(h => (
                     <th key={h} style={{ padding: '10px 14px', textAlign: 'left', color: '#64748b', fontWeight: 600 }}>{h}</th>
                   ))}
@@ -234,7 +234,7 @@ function JournalsView() {
               <tbody>
                 {entries.map((entry, idx) => (
                   <tr key={entry.id}
-                    style={{ borderBottom: '1px solid rgba(255,255,255,0.04)', background: idx % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.01)', cursor: 'pointer' }}
+                    style={{ borderBottom: '1px solid var(--color-border)', background: idx % 2 === 0 ? 'transparent' : 'var(--color-border)', cursor: 'pointer' }}
                     onClick={() => setSelected(entry)}
                     onMouseEnter={e => (e.currentTarget.style.background = 'rgba(59,130,246,0.05)')}
                     onMouseLeave={e => (e.currentTarget.style.background = idx % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.01)')}>
@@ -242,9 +242,9 @@ function JournalsView() {
                     <td style={{ padding: '10px 14px', color: '#94a3b8' }}>{fmtDate(entry.posting_date)}</td>
                     <td style={{ padding: '10px 14px' }}><Badge color={statusColor(entry.status)} text={entry.status} /></td>
                     <td style={{ padding: '10px 14px', color: '#94a3b8' }}>{entry.journal_type || '—'}</td>
-                    <td style={{ padding: '10px 14px' }}>{entry.source_type ? <Badge color="purple" text={entry.source_type} /> : <span style={{ color: '#334155' }}>—</span>}</td>
-                    <td style={{ padding: '10px 14px', color: '#cbd5e1', maxWidth: '220px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.description}</td>
-                    <td style={{ padding: '10px 14px' }}>{entry.is_manual ? <Badge color="blue" text="Manual" /> : <span style={{ color: '#334155', fontSize: '12px' }}>Auto</span>}</td>
+                    <td style={{ padding: '10px 14px' }}>{entry.source_type ? <Badge color="purple" text={entry.source_type} /> : <span style={{ color: 'var(--color-border)' }}>—</span>}</td>
+                    <td style={{ padding: '10px 14px', color: 'var(--color-text-muted)', maxWidth: '220px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.description}</td>
+                    <td style={{ padding: '10px 14px' }}>{entry.is_manual ? <Badge color="blue" text="Manual" /> : <span style={{ color: 'var(--color-border)', fontSize: '12px' }}>Auto</span>}</td>
                     <td style={{ padding: '10px 14px' }}>
                       {entry.status === 'POSTED' && !entry.reversed_by && (
                         <button onClick={e => { e.stopPropagation(); setReversalEntry(entry); }}
@@ -274,10 +274,10 @@ function JournalDetailModal({ entry, onClose }: { entry: JournalEntry; onClose: 
   const totalCredit = entry.lines?.reduce((s, l) => s + Number(l.credit || 0), 0) || 0;
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(4px)' }}>
-      <div style={{ background: '#0f172a', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '16px', width: '760px', maxHeight: '85vh', overflow: 'auto', padding: '28px' }}>
+      <div style={{ background: 'var(--color-background)', border: '1px solid var(--color-border)', borderRadius: '16px', width: '760px', maxHeight: '85vh', overflow: 'auto', padding: '28px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '20px' }}>
           <div>
-            <h3 style={{ margin: 0, color: '#f8fafc', fontSize: '18px', fontWeight: 700 }}>{entry.entry_number}</h3>
+            <h3 style={{ margin: 0, color: 'var(--color-text)', fontSize: '18px', fontWeight: 700 }}>{entry.entry_number}</h3>
             <p style={{ margin: '4px 0 0', color: '#64748b', fontSize: '13px' }}>{entry.description}</p>
           </div>
           <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#475569', fontSize: '22px', cursor: 'pointer' }}>✕</button>
@@ -285,9 +285,9 @@ function JournalDetailModal({ entry, onClose }: { entry: JournalEntry; onClose: 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px', marginBottom: '20px' }}>
           {[['Status', entry.status], ['Posting Date', fmtDate(entry.posting_date)], ['Reference', entry.reference || '—'],
             ['Source Type', entry.source_type || 'Manual'], ['Source #', entry.source_number || '—'], ['Manual Entry', entry.is_manual ? 'Yes' : 'No']].map(([label, val]) => (
-            <div key={String(label)} style={{ background: 'rgba(255,255,255,0.03)', borderRadius: '8px', padding: '10px 14px' }}>
+            <div key={String(label)} style={{ background: 'var(--color-surface-secondary)', borderRadius: '8px', padding: '10px 14px' }}>
               <div style={{ fontSize: '11px', color: '#475569', fontWeight: 600, marginBottom: '4px' }}>{label}</div>
-              <div style={{ fontSize: '13px', color: '#cbd5e1', fontWeight: 600 }}>{val}</div>
+              <div style={{ fontSize: '13px', color: 'var(--color-text-muted)', fontWeight: 600 }}>{val}</div>
             </div>
           ))}
         </div>
@@ -295,7 +295,7 @@ function JournalDetailModal({ entry, onClose }: { entry: JournalEntry; onClose: 
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
             <thead>
-              <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+              <tr style={{ borderBottom: '1px solid var(--color-border)' }}>
                 {['Account Code', 'Account Name', 'Description', 'Debit', 'Credit'].map(h => (
                   <th key={h} style={{ padding: '8px 12px', textAlign: h === 'Debit' || h === 'Credit' ? 'right' : 'left', color: '#475569', fontSize: '11px', fontWeight: 600 }}>{h}</th>
                 ))}
@@ -303,7 +303,7 @@ function JournalDetailModal({ entry, onClose }: { entry: JournalEntry; onClose: 
             </thead>
             <tbody>
               {(entry.lines || []).map((line, i) => (
-                <tr key={i} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                <tr key={i} style={{ borderBottom: '1px solid var(--color-border)' }}>
                   <td style={{ padding: '8px 12px', color: '#60a5fa', fontWeight: 600 }}>{line.account_code || '—'}</td>
                   <td style={{ padding: '8px 12px', color: '#e2e8f0' }}>{line.account_name || line.account}</td>
                   <td style={{ padding: '8px 12px', color: '#64748b' }}>{line.description || '—'}</td>
@@ -311,7 +311,7 @@ function JournalDetailModal({ entry, onClose }: { entry: JournalEntry; onClose: 
                   <td style={{ padding: '8px 12px', textAlign: 'right', color: '#ef4444', fontWeight: 600 }}>{Number(line.credit) > 0 ? fmt(line.credit) : ''}</td>
                 </tr>
               ))}
-              <tr style={{ borderTop: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.03)' }}>
+              <tr style={{ borderTop: '1px solid rgba(255,255,255,0.1)', background: 'var(--color-surface-secondary)' }}>
                 <td colSpan={3} style={{ padding: '10px 12px', color: '#94a3b8', fontWeight: 700, fontSize: '12px' }}>TOTALS</td>
                 <td style={{ padding: '10px 12px', textAlign: 'right', color: '#22c55e', fontWeight: 700 }}>{fmt(totalDebit)}</td>
                 <td style={{ padding: '10px 12px', textAlign: 'right', color: '#ef4444', fontWeight: 700 }}>{fmt(totalCredit)}</td>
@@ -373,9 +373,9 @@ function ManualJournalModal({ onClose, onSaved }: { onClose: () => void; onSaved
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(4px)' }}>
-      <div style={{ background: '#0f172a', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '16px', width: '820px', maxHeight: '90vh', overflow: 'auto', padding: '28px' }}>
+      <div style={{ background: 'var(--color-background)', border: '1px solid var(--color-border)', borderRadius: '16px', width: '820px', maxHeight: '90vh', overflow: 'auto', padding: '28px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-          <h3 style={{ margin: 0, color: '#f8fafc', fontSize: '18px', fontWeight: 700 }}>✏️ New Manual Journal Entry</h3>
+          <h3 style={{ margin: 0, color: 'var(--color-text)', fontSize: '18px', fontWeight: 700 }}>✏️ New Manual Journal Entry</h3>
           <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#475569', fontSize: '22px', cursor: 'pointer' }}>✕</button>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '20px' }}>
@@ -408,7 +408,7 @@ function ManualJournalModal({ onClose, onSaved }: { onClose: () => void; onSaved
           </div>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
             <thead>
-              <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+              <tr style={{ borderBottom: '1px solid var(--color-border)' }}>
                 {['Account', 'Description', 'Debit', 'Credit', ''].map(h => (
                   <th key={h} style={{ padding: '8px 10px', textAlign: 'left', color: '#475569', fontSize: '11px', fontWeight: 600 }}>{h}</th>
                 ))}
@@ -416,27 +416,27 @@ function ManualJournalModal({ onClose, onSaved }: { onClose: () => void; onSaved
             </thead>
             <tbody>
               {lines.map((line, i) => (
-                <tr key={i} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                <tr key={i} style={{ borderBottom: '1px solid var(--color-border)' }}>
                   <td style={{ padding: '6px 10px' }}>
                     <select value={line.account_id} onChange={e => updateLine(i, 'account_id', e.target.value)}
-                      style={{ background: 'rgba(30,41,59,0.8)', color: '#e2e8f0', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '6px', padding: '6px 8px', fontSize: '12px', width: '100%' }}>
+                      style={{ background: 'rgba(30,41,59,0.8)', color: '#e2e8f0', border: '1px solid var(--color-border)', borderRadius: '6px', padding: '6px 8px', fontSize: '12px', width: '100%' }}>
                       <option value="">— Select —</option>
                       {accounts.map(a => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
                     </select>
                   </td>
                   <td style={{ padding: '6px 10px' }}>
                     <input value={line.description} onChange={e => updateLine(i, 'description', e.target.value)} placeholder="Narration…"
-                      style={{ background: 'rgba(30,41,59,0.8)', color: '#e2e8f0', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '6px', padding: '6px 8px', fontSize: '12px', width: '100%', boxSizing: 'border-box' }} />
+                      style={{ background: 'rgba(30,41,59,0.8)', color: '#e2e8f0', border: '1px solid var(--color-border)', borderRadius: '6px', padding: '6px 8px', fontSize: '12px', width: '100%', boxSizing: 'border-box' }} />
                   </td>
                   <td style={{ padding: '6px 10px' }}>
                     <input type="number" value={line.debit} onChange={e => { updateLine(i, 'debit', e.target.value); if (e.target.value) updateLine(i, 'credit', ''); }}
                       placeholder="0.00" min="0"
-                      style={{ background: 'rgba(30,41,59,0.8)', color: '#22c55e', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '6px', padding: '6px 8px', fontSize: '12px', width: '100px', textAlign: 'right' }} />
+                      style={{ background: 'rgba(30,41,59,0.8)', color: '#22c55e', border: '1px solid var(--color-border)', borderRadius: '6px', padding: '6px 8px', fontSize: '12px', width: '100px', textAlign: 'right' }} />
                   </td>
                   <td style={{ padding: '6px 10px' }}>
                     <input type="number" value={line.credit} onChange={e => { updateLine(i, 'credit', e.target.value); if (e.target.value) updateLine(i, 'debit', ''); }}
                       placeholder="0.00" min="0"
-                      style={{ background: 'rgba(30,41,59,0.8)', color: '#ef4444', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '6px', padding: '6px 8px', fontSize: '12px', width: '100px', textAlign: 'right' }} />
+                      style={{ background: 'rgba(30,41,59,0.8)', color: '#ef4444', border: '1px solid var(--color-border)', borderRadius: '6px', padding: '6px 8px', fontSize: '12px', width: '100px', textAlign: 'right' }} />
                   </td>
                   <td style={{ padding: '6px 10px' }}>
                     {lines.length > 2 && (
@@ -445,7 +445,7 @@ function ManualJournalModal({ onClose, onSaved }: { onClose: () => void; onSaved
                   </td>
                 </tr>
               ))}
-              <tr style={{ background: 'rgba(255,255,255,0.03)', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+              <tr style={{ background: 'var(--color-surface-secondary)', borderTop: '1px solid var(--color-border)' }}>
                 <td colSpan={2} style={{ padding: '8px 10px', color: '#64748b', fontSize: '12px', fontWeight: 700 }}>TOTALS</td>
                 <td style={{ padding: '8px 10px', color: '#22c55e', fontWeight: 700, textAlign: 'right' }}>{fmt(totalDebit)}</td>
                 <td style={{ padding: '8px 10px', color: '#ef4444', fontWeight: 700, textAlign: 'right' }}>{fmt(totalCredit)}</td>
@@ -456,9 +456,9 @@ function ManualJournalModal({ onClose, onSaved }: { onClose: () => void; onSaved
         </div>
         {error && <div style={{ color: '#f87171', fontSize: '13px', marginBottom: '12px', padding: '8px 12px', background: 'rgba(239,68,68,0.08)', borderRadius: '8px', border: '1px solid rgba(239,68,68,0.2)' }}>{error}</div>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-          <button onClick={onClose} style={{ background: 'rgba(30,41,59,0.8)', color: '#94a3b8', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '8px', padding: '9px 20px', fontSize: '13px', cursor: 'pointer' }}>Cancel</button>
+          <button onClick={onClose} style={{ background: 'rgba(30,41,59,0.8)', color: '#94a3b8', border: '1px solid var(--color-border)', borderRadius: '8px', padding: '9px 20px', fontSize: '13px', cursor: 'pointer' }}>Cancel</button>
           <button onClick={handleSave} disabled={saving || !isBalanced}
-            style={{ background: isBalanced ? 'rgba(59,130,246,0.15)' : 'rgba(59,130,246,0.05)', color: isBalanced ? '#60a5fa' : '#334155', border: `1px solid ${isBalanced ? 'rgba(59,130,246,0.4)' : 'rgba(59,130,246,0.15)'}`, borderRadius: '8px', padding: '9px 20px', fontSize: '13px', fontWeight: 600, cursor: isBalanced ? 'pointer' : 'not-allowed' }}>
+            style={{ background: isBalanced ? 'rgba(59,130,246,0.15)' : 'rgba(59,130,246,0.05)', color: isBalanced ? '#60a5fa' : 'var(--color-border)', border: `1px solid ${isBalanced ? 'rgba(59,130,246,0.4)' : 'rgba(59,130,246,0.15)'}`, borderRadius: '8px', padding: '9px 20px', fontSize: '13px', fontWeight: 600, cursor: isBalanced ? 'pointer' : 'not-allowed' }}>
             {saving ? '⏳ Posting…' : '⚡ Post Journal Entry'}
           </button>
         </div>
@@ -486,8 +486,8 @@ function ReversalModal({ entry, onClose, onSaved }: { entry: JournalEntry; onClo
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(4px)' }}>
-      <div style={{ background: '#0f172a', border: '1px solid rgba(239,68,68,0.2)', borderRadius: '16px', width: '480px', padding: '28px' }}>
-        <h3 style={{ margin: '0 0 8px', color: '#f8fafc', fontSize: '17px', fontWeight: 700 }}>⟲ Reverse Journal Entry</h3>
+      <div style={{ background: 'var(--color-background)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: '16px', width: '480px', padding: '28px' }}>
+        <h3 style={{ margin: '0 0 8px', color: 'var(--color-text)', fontSize: '17px', fontWeight: 700 }}>⟲ Reverse Journal Entry</h3>
         <p style={{ margin: '0 0 20px', color: '#64748b', fontSize: '13px' }}>Reversing: <strong style={{ color: '#60a5fa' }}>{entry.entry_number}</strong></p>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '20px' }}>
           <div>
@@ -503,7 +503,7 @@ function ReversalModal({ entry, onClose, onSaved }: { entry: JournalEntry; onClo
         </div>
         {error && <div style={{ color: '#f87171', fontSize: '13px', marginBottom: '12px' }}>{error}</div>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-          <button onClick={onClose} style={{ background: 'rgba(30,41,59,0.8)', color: '#94a3b8', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '8px', padding: '9px 20px', fontSize: '13px', cursor: 'pointer' }}>Cancel</button>
+          <button onClick={onClose} style={{ background: 'rgba(30,41,59,0.8)', color: '#94a3b8', border: '1px solid var(--color-border)', borderRadius: '8px', padding: '9px 20px', fontSize: '13px', cursor: 'pointer' }}>Cancel</button>
           <button onClick={handleReverse} disabled={saving}
             style={{ background: 'rgba(239,68,68,0.12)', color: '#ef4444', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '8px', padding: '9px 20px', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
             {saving ? '⏳ Processing…' : '⟲ Confirm Reversal'}
@@ -537,7 +537,7 @@ function AccountLedgerView() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div>
-        <h3 style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 700, color: '#f8fafc' }}>📒 Account Ledger</h3>
+        <h3 style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 700, color: 'var(--color-text)' }}>📒 Account Ledger</h3>
         <p style={{ margin: 0, fontSize: '12px', color: '#64748b' }}>Line-by-line transaction history with running balance for any account</p>
       </div>
       <SectionCard>
@@ -589,7 +589,7 @@ function AccountLedgerView() {
               <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
                   <thead>
-                    <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+                    <tr style={{ borderBottom: '1px solid var(--color-border)' }}>
                       {['Date', 'Entry #', 'Source', 'Description', 'Debit', 'Credit', 'Running Balance'].map(h => (
                         <th key={h} style={{ padding: '10px 14px', textAlign: ['Debit', 'Credit', 'Running Balance'].includes(h) ? 'right' : 'left', color: '#64748b', fontWeight: 600, fontSize: '12px' }}>{h}</th>
                       ))}
@@ -597,14 +597,14 @@ function AccountLedgerView() {
                   </thead>
                   <tbody>
                     {report.lines.map((line, i) => (
-                      <tr key={i} style={{ borderBottom: '1px solid rgba(255,255,255,0.03)', background: i % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.01)' }}>
+                      <tr key={i} style={{ borderBottom: '1px solid var(--color-border)', background: i % 2 === 0 ? 'transparent' : 'var(--color-border)' }}>
                         <td style={{ padding: '9px 14px', color: '#94a3b8' }}>{fmtDate(line.posting_date)}</td>
                         <td style={{ padding: '9px 14px', color: '#60a5fa', fontWeight: 600 }}>{line.entry_number}</td>
-                        <td style={{ padding: '9px 14px' }}>{line.source_type ? <Badge color="purple" text={line.source_type} /> : <span style={{ color: '#334155' }}>—</span>}</td>
+                        <td style={{ padding: '9px 14px' }}>{line.source_type ? <Badge color="purple" text={line.source_type} /> : <span style={{ color: 'var(--color-border)' }}>—</span>}</td>
                         <td style={{ padding: '9px 14px', color: '#94a3b8', maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{line.description}</td>
                         <td style={{ padding: '9px 14px', textAlign: 'right', color: '#22c55e', fontWeight: 600 }}>{Number(line.debit) > 0 ? fmt(line.debit) : ''}</td>
                         <td style={{ padding: '9px 14px', textAlign: 'right', color: '#ef4444', fontWeight: 600 }}>{Number(line.credit) > 0 ? fmt(line.credit) : ''}</td>
-                        <td style={{ padding: '9px 14px', textAlign: 'right', color: Number(line.running_balance) >= 0 ? '#f8fafc' : '#f87171', fontWeight: 700 }}>{fmt(line.running_balance)}</td>
+                        <td style={{ padding: '9px 14px', textAlign: 'right', color: Number(line.running_balance) >= 0 ? 'var(--color-text)' : '#ef4444', fontWeight: 700 }}>{fmt(line.running_balance)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -643,7 +643,7 @@ function TrialBalanceView() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
         <div>
-          <h3 style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 700, color: '#f8fafc' }}>⚖️ Authoritative Trial Balance</h3>
+          <h3 style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 700, color: 'var(--color-text)' }}>⚖️ Authoritative Trial Balance</h3>
           <p style={{ margin: 0, fontSize: '12px', color: '#64748b' }}>Opening → Movement → Closing with guaranteed Σ Debit = Σ Credit verification</p>
         </div>
         <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-end' }}>
@@ -700,7 +700,7 @@ function TrialBalanceView() {
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
                 <thead>
-                  <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+                  <tr style={{ borderBottom: '1px solid var(--color-border)' }}>
                     {['Code', 'Account Name', 'Type', 'Opening Dr', 'Opening Cr', 'Period Dr', 'Period Cr', 'Closing Dr', 'Closing Cr'].map(h => (
                       <th key={h} style={{ padding: '10px 12px', textAlign: ['Code', 'Account Name', 'Type'].includes(h) ? 'left' : 'right', color: '#64748b', fontWeight: 600, fontSize: '11px', whiteSpace: 'nowrap' }}>{h}</th>
                     ))}
@@ -708,7 +708,7 @@ function TrialBalanceView() {
                 </thead>
                 <tbody>
                   {(report.rows || []).map((row, i) => (
-                    <tr key={row.account_id} style={{ borderBottom: '1px solid rgba(255,255,255,0.03)', background: i % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.01)' }}>
+                    <tr key={row.account_id} style={{ borderBottom: '1px solid var(--color-border)', background: i % 2 === 0 ? 'transparent' : 'var(--color-border)' }}>
                       <td style={{ padding: '8px 12px', color: '#60a5fa', fontWeight: 700 }}>{row.account_code}</td>
                       <td style={{ padding: '8px 12px', color: '#e2e8f0' }}>{row.account_name}</td>
                       <td style={{ padding: '8px 12px' }}><span style={{ fontSize: '11px', fontWeight: 600, color: accountTypeColor(row.account_type) }}>{row.account_type}</span></td>
@@ -716,8 +716,8 @@ function TrialBalanceView() {
                       <td style={{ padding: '8px 12px', textAlign: 'right', color: '#94a3b8' }}>{row.opening_credit > 0 ? fmt(row.opening_credit) : ''}</td>
                       <td style={{ padding: '8px 12px', textAlign: 'right', color: '#22c55e' }}>{row.period_debit > 0 ? fmt(row.period_debit) : ''}</td>
                       <td style={{ padding: '8px 12px', textAlign: 'right', color: '#ef4444' }}>{row.period_credit > 0 ? fmt(row.period_credit) : ''}</td>
-                      <td style={{ padding: '8px 12px', textAlign: 'right', color: '#f8fafc', fontWeight: 600 }}>{row.closing_debit > 0 ? fmt(row.closing_debit) : ''}</td>
-                      <td style={{ padding: '8px 12px', textAlign: 'right', color: '#f8fafc', fontWeight: 600 }}>{row.closing_credit > 0 ? fmt(row.closing_credit) : ''}</td>
+                      <td style={{ padding: '8px 12px', textAlign: 'right', color: 'var(--color-text)', fontWeight: 600 }}>{row.closing_debit > 0 ? fmt(row.closing_debit) : ''}</td>
+                      <td style={{ padding: '8px 12px', textAlign: 'right', color: 'var(--color-text)', fontWeight: 600 }}>{row.closing_credit > 0 ? fmt(row.closing_credit) : ''}</td>
                     </tr>
                   ))}
                   <tr style={{ borderTop: '2px solid rgba(255,255,255,0.1)', background: 'rgba(59,130,246,0.05)' }}>
@@ -758,12 +758,12 @@ function SubledgerReconciliationsView() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div>
-          <h3 style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 700, color: '#f8fafc' }}>🔗 Subledger Reconciliations</h3>
+          <h3 style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 700, color: 'var(--color-text)' }}>🔗 Subledger Reconciliations</h3>
           <p style={{ margin: 0, fontSize: '12px', color: '#64748b' }}>
             Control account GL vs operational subledger totals — as of {data?.as_of_date || '…'}
           </p>
         </div>
-        <button onClick={load} style={{ background: 'rgba(30,41,59,0.8)', color: '#94a3b8', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '8px', padding: '7px 14px', fontSize: '13px', cursor: 'pointer' }}>↺ Refresh</button>
+        <button onClick={load} style={{ background: 'rgba(30,41,59,0.8)', color: '#94a3b8', border: '1px solid var(--color-border)', borderRadius: '8px', padding: '7px 14px', fontSize: '13px', cursor: 'pointer' }}>↺ Refresh</button>
       </div>
       {loading ? (
         <div style={{ textAlign: 'center', padding: '40px', color: '#475569' }}>Loading reconciliations…</div>
@@ -780,18 +780,18 @@ function SubledgerReconciliationsView() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   <span style={{ fontSize: '24px' }}>{iconMap[rec.control_account_code] || '📊'}</span>
                   <div>
-                    <div style={{ fontWeight: 700, color: '#f8fafc', fontSize: '14px' }}>{rec.module}</div>
+                    <div style={{ fontWeight: 700, color: 'var(--color-text)', fontSize: '14px' }}>{rec.module}</div>
                     <div style={{ fontSize: '12px', color: '#64748b' }}>{rec.control_account_code} — {rec.control_account_name}</div>
                   </div>
                 </div>
                 <Badge color={rec.is_reconciled ? 'green' : 'red'} text={rec.status} />
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
-                <div style={{ background: 'rgba(255,255,255,0.04)', borderRadius: '8px', padding: '10px 12px' }}>
+                <div style={{ background: 'var(--color-surface-secondary)', borderRadius: '8px', padding: '10px 12px' }}>
                   <div style={{ fontSize: '10px', color: '#475569', fontWeight: 600, marginBottom: '4px' }}>GL BALANCE</div>
                   <div style={{ fontWeight: 700, color: '#60a5fa', fontSize: '14px' }}>PKR {fmt(rec.gl_balance)}</div>
                 </div>
-                <div style={{ background: 'rgba(255,255,255,0.04)', borderRadius: '8px', padding: '10px 12px' }}>
+                <div style={{ background: 'var(--color-surface-secondary)', borderRadius: '8px', padding: '10px 12px' }}>
                   <div style={{ fontSize: '10px', color: '#475569', fontWeight: 600, marginBottom: '4px' }}>SUBLEDGER</div>
                   <div style={{ fontWeight: 700, color: '#94a3b8', fontSize: '14px' }}>PKR {fmt(rec.subledger_balance)}</div>
                 </div>
@@ -834,7 +834,7 @@ export const GeneralLedgerTab: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <span style={{ fontSize: '24px' }}>📖</span>
           <div>
-            <div style={{ fontWeight: 700, color: '#f8fafc', fontSize: '15px' }}>General Ledger — Phase S-4I</div>
+            <div style={{ fontWeight: 700, color: 'var(--color-text)', fontSize: '15px' }}>General Ledger — Phase S-4I</div>
             <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
               Authoritative double-entry posting engine · Running balances · Trial Balance · Subledger reconciliation
             </div>
@@ -844,7 +844,7 @@ export const GeneralLedgerTab: React.FC = () => {
       </div>
 
       {/* Sub-view Tabs */}
-      <div style={{ display: 'flex', gap: '6px', borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '2px' }}>
+      <div style={{ display: 'flex', gap: '6px', borderBottom: '1px solid var(--color-border)', paddingBottom: '2px' }}>
         {GL_SUB_VIEWS.map(view => {
           const isActive = activeView === view.id;
           return (

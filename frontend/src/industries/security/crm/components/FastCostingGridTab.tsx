@@ -2,8 +2,8 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Button } from '../../../../components/ui/Button';
 import { Input } from '../../../../components/ui/Input';
 import { useToastStore } from '../../../../stores/toastStore';
-import { fetchCostingGrid, syncCostingGrid, deleteCostingGridRow, importCostingExcel, getClientLocations, fetchCostingSettings } from '../api';
-import type { CostingGridRow, CostingSettings } from '../api';
+import { fetchCostingGrid, syncCostingGrid, deleteCostingGridRow, importCostingExcel, getClientLocations, fetchCostingSettings, getLocationRevisions, cancelLocationRevision } from '../api';
+import type { CostingGridRow, CostingSettings, LocationEffectiveRevision } from '../api';
 import { getEntities } from '../../../../modules/crm/api';
 import type { CRMEntity } from '../../../../modules/crm/types';
 import { useAuthStore } from '../../../../auth/authStore';
@@ -141,6 +141,13 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
     const [search, setSearch] = useState('');
     const [selectedClientFilter, setSelectedClientFilter] = useState<string>('ALL');
     const [selectedLocationFilter, setSelectedLocationFilter] = useState<string>('ALL');
+    const [isSyncDateModalOpen, setIsSyncDateModalOpen] = useState(false);
+    const [pendingSyncRows, setPendingSyncRows] = useState<CostingGridRow[]>([]);
+    const [syncEffectiveFrom, setSyncEffectiveFrom] = useState(() => new Date().toISOString().slice(0, 10));
+    const [syncChangeSummary, setSyncChangeSummary] = useState('');
+    const [historyModalLoc, setHistoryModalLoc] = useState<{ id: string; name: string } | null>(null);
+    const [historyRevisions, setHistoryRevisions] = useState<LocationEffectiveRevision[]>([]);
+    const [loadingHistory, setLoadingHistory] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const tableContainerRef = useRef<HTMLDivElement>(null);
 
@@ -196,9 +203,10 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
         });
 
         const overheadPerGuard = r.overhead_per_guard !== undefined && r.overhead_per_guard !== null && r.overhead_per_guard !== '' ? Number(r.overhead_per_guard) : 6000;
-        const serviceCharges = (r.service_charges_per_guard !== undefined && r.service_charges_per_guard !== null && r.service_charges_per_guard !== '') ? Number(r.service_charges_per_guard) : 3000; // Col AG (Flat monthly)
+        const serviceCharges = (r.service_charges_per_guard !== undefined && r.service_charges_per_guard !== null && r.service_charges_per_guard !== '') ? Number(r.service_charges_per_guard) : 3000; // Col AG (Per guard)
         const totalServiceCharges = totalStrength * serviceCharges;
-        const foodAllowance = (r.food_allowance !== undefined && r.food_allowance !== null && r.food_allowance !== '') ? Number(r.food_allowance) : 0;
+        const foodAllowance = (r.food_allowance !== undefined && r.food_allowance !== null && r.food_allowance !== '') ? Number(r.food_allowance) : 0; // Per guard
+        const totalFoodAllowance = totalStrength * foodAllowance;
         const taxWhtRate = (r.tax_wht_rate !== undefined && r.tax_wht_rate !== null && r.tax_wht_rate !== '') ? Number(r.tax_wht_rate) : 7;
         const salesTaxRate = (r.sales_tax_rate !== undefined && r.sales_tax_rate !== null && r.sales_tax_rate !== '') ? Number(r.sales_tax_rate) : 8;
 
@@ -238,8 +246,10 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             salesTax = monthlySale * (salesTaxRate / 100);
         }
 
-        // Col AI: Gross Invoiced Amount includes Monthly Sale + (Service Charges * Strength) + Food Allowance + Sales Tax
-        const invoiceAmount = monthlySale + totalServiceCharges + foodAllowance + salesTax;
+        // Col AI: Cheque Invoiced Amount = Monthly Sale + (Service Charges * Strength) + (Food Allowance * Strength) + Sales Tax
+        const invoiceAmount = monthlySale + totalServiceCharges + totalFoodAllowance + salesTax;
+        // Cash Invoice Amount = Monthly Sale + (Food Allowance * Strength if any). No service charges, no sales tax.
+        const cashInvoiceAmount = monthlySale + totalFoodAllowance;
 
         // Dynamic Withholding Tax Engine: Formula selection or manual PKR override
         const whtBasis = r.withholding_tax_basis || (r.withholding_tax_override !== undefined && r.withholding_tax_override !== null && r.withholding_tax_override !== '' ? 'MANUAL' : 'INVOICE_AMOUNT');
@@ -253,7 +263,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             wht = invoiceAmount * (taxWhtRate / 100);
         }
 
-        const grossRevenue = monthlySale + totalServiceCharges + foodAllowance;
+        const grossRevenue = monthlySale + totalServiceCharges + totalFoodAllowance;
         const difference = grossRevenue - monthlySalary - wht - sessi - eobi - insurance; // Col AJ
         const diffPerHead = totalStrength > 0 ? (difference / totalStrength) : 0; // Col AK
         const profitLoss = grossRevenue - monthlySalary - expense - wht - sessi - eobi - insurance; // Col AD
@@ -266,9 +276,11 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             serviceCharges,
             totalServiceCharges,
             foodAllowance,
+            totalFoodAllowance,
             wht,
             salesTax,
             invoiceAmount,
+            cashInvoiceAmount,
             sessi,
             eobi,
             adminCharges,
@@ -408,6 +420,35 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
         }
     };
 
+    const handleOpenHistoryModal = async (locId: string, locName: string) => {
+        setHistoryModalLoc({ id: locId, name: locName });
+        setLoadingHistory(true);
+        try {
+            const revs = await getLocationRevisions({ location: locId });
+            setHistoryRevisions(revs);
+        } catch {
+            useToastStore.getState().error('Failed to load location revision history.');
+            setHistoryRevisions([]);
+        } finally {
+            setLoadingHistory(false);
+        }
+    };
+
+    const handleCancelFutureRevision = async (revId: string) => {
+        if (!window.confirm('Cancel this scheduled future change?')) return;
+        try {
+            await cancelLocationRevision(revId);
+            useToastStore.getState().success('Scheduled revision cancelled.');
+            if (historyModalLoc) {
+                const revs = await getLocationRevisions({ location: historyModalLoc.id });
+                setHistoryRevisions(revs);
+            }
+            loadGrid().catch(() => {});
+        } catch (err: any) {
+            useToastStore.getState().error(err?.response?.data?.detail || 'Failed to cancel scheduled revision.');
+        }
+    };
+
     const handleSaveSync = async () => {
         if (rows.length === 0) {
             useToastStore.getState().error('No rows to sync.');
@@ -428,12 +469,25 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             return;
         }
 
+        setPendingSyncRows(targetRows);
+        setSyncEffectiveFrom(new Date().toISOString().slice(0, 10));
+        setSyncChangeSummary('');
+        setIsSyncDateModalOpen(true);
+    };
+
+    const confirmAndSyncCostingGrid = async () => {
+        if (!syncEffectiveFrom) {
+            useToastStore.getState().error('Effective From Date is compulsory.');
+            return;
+        }
+        const targetRows = pendingSyncRows;
         setIsSaving(true);
         try {
             const preparedRows = targetRows.map(r => {
                 const rowCalc = computeRowTotals(r);
                 return {
                     ...r,
+                    effective_from: syncEffectiveFrom,
                     overhead_per_guard: (r.overhead_per_guard !== '' && r.overhead_per_guard !== null && r.overhead_per_guard !== undefined) ? Number(r.overhead_per_guard) : 6000,
                     service_charges_per_guard: (r.service_charges_per_guard !== '' && r.service_charges_per_guard !== null && r.service_charges_per_guard !== undefined) ? Number(r.service_charges_per_guard) : 3000,
                     sales_tax_override: (r.sales_tax_override !== '' && r.sales_tax_override !== null && r.sales_tax_override !== undefined) ? Number(r.sales_tax_override) : null,
@@ -456,12 +510,15 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                             : Math.round(Number(r.guard_civ_sal || 35000) / 30)),
                 };
             });
-            const res = await syncCostingGrid(preparedRows as any);
-            useToastStore.getState().success(res.message || `Successfully synced ${targetRows.length} location(s) into Operations & CRM!`);
+            const res = await syncCostingGrid(preparedRows as any, syncEffectiveFrom, syncChangeSummary.trim() || undefined);
+            useToastStore.getState().success(res.message || `Successfully synced ${targetRows.length} location(s) effective ${syncEffectiveFrom}!`);
+            setIsSyncDateModalOpen(false);
+            setPendingSyncRows([]);
             setDirtyRowKeys(new Set());
             loadGrid().catch(e => console.error('Background refresh failed', e));
         } catch (err: any) {
-            useToastStore.getState().error(err?.response?.data?.error || err?.message || 'Failed to sync costing grid.');
+            const d = err?.response?.data;
+            useToastStore.getState().error(d?.error || (typeof d?.detail === 'string' ? d.detail : null) || err?.message || 'Failed to sync costing grid.');
         } finally {
             setIsSaving(false);
         }
@@ -545,6 +602,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
         let totalFoodAllowance = 0;
         let totalSalesTax = 0;
         let totalInvoiceAmount = 0;
+        let totalCashInvoiceAmount = 0;
         let totalWht = 0;
         let totalSessi = 0;
         let totalEobi = 0;
@@ -561,9 +619,10 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             totalSalary += calc.monthlySalary;
             totalExpense += calc.expense;
             totalServiceCharges += calc.totalServiceCharges;
-            totalFoodAllowance += calc.foodAllowance;
+            totalFoodAllowance += calc.totalFoodAllowance;
             totalSalesTax += calc.salesTax;
             totalInvoiceAmount += calc.invoiceAmount;
+            totalCashInvoiceAmount += calc.cashInvoiceAmount;
             totalWht += calc.wht;
             totalSessi += calc.sessi;
             totalEobi += calc.eobi;
@@ -589,6 +648,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             totalFoodAllowance,
             totalSalesTax,
             totalInvoice: totalInvoiceAmount,
+            totalCashInvoice: totalCashInvoiceAmount,
             totalWht,
             totalSessi,
             totalEobi,
@@ -623,7 +683,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             'Overhead Exp (PKR)',
             'OT Rate / Hr (PKR)',
             'Service Charges (PKR)',
-            'Food Allowance (PKR)',
+            'Total Food Allowance (PKR)',
             'SESSI (PKR)',
             'EOBI (PKR)',
             'WHT Formula',
@@ -632,7 +692,8 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             'Sales Tax Formula',
             'Sales Tax Rate (%)',
             'Sales Tax Amount (PKR)',
-            'Total Invoice Amount (PKR)',
+            'Cheque Invoice Amount (PKR)',
+            'Cash Invoice Amount (PKR)',
             'Gross Margin (PKR)',
             'Net Profit (PKR)'
         ];
@@ -654,6 +715,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
         let expTotalFoodAllowance = 0;
         let expTotalSalesTax = 0;
         let expTotalInvoiceAmount = 0;
+        let expTotalCashInvoiceAmount = 0;
         let expTotalWht = 0;
         let expTotalSessi = 0;
         let expTotalEobi = 0;
@@ -667,9 +729,10 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             expTotalSalary += calc.monthlySalary;
             expTotalExpense += calc.expense;
             expTotalServiceCharges += (calc.totalStrength * calc.serviceCharges);
-            expTotalFoodAllowance += calc.foodAllowance;
+            expTotalFoodAllowance += calc.totalFoodAllowance;
             expTotalSalesTax += calc.salesTax;
             expTotalInvoiceAmount += calc.invoiceAmount;
+            expTotalCashInvoiceAmount += calc.cashInvoiceAmount;
             expTotalWht += calc.wht;
             expTotalSessi += calc.sessi;
             expTotalEobi += calc.eobi;
@@ -695,7 +758,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                 Math.round(calc.expense),
                 row.ot_rate ? Number(row.ot_rate) : (calc.totalStrength > 0 ? Math.round((calc.monthlySalary / calc.totalStrength) / 30) : 0),
                 Math.round(calc.totalStrength * calc.serviceCharges),
-                row.food_allowance ? Number(row.food_allowance) : 0,
+                Math.round(calc.totalFoodAllowance),
                 Math.round(calc.sessi),
                 Math.round(calc.eobi),
                 whtBasis,
@@ -705,6 +768,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                 row.sales_tax_rate !== undefined && row.sales_tax_rate !== null && row.sales_tax_rate !== '' ? Number(row.sales_tax_rate) : 8,
                 Math.round(calc.salesTax),
                 Math.round(calc.invoiceAmount),
+                Math.round(calc.cashInvoiceAmount),
                 Math.round(calc.difference),
                 Math.round(calc.profitLoss)
             ];
@@ -742,6 +806,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             '',
             Math.round(expTotalSalesTax),
             Math.round(expTotalInvoiceAmount),
+            Math.round(expTotalCashInvoiceAmount),
             Math.round(expTotalDifference),
             Math.round(expTotalProfit)
         ];
@@ -834,10 +899,28 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                     boxShadow: '0 2px 8px rgba(139, 92, 246, 0.08)'
                 }}>
                     <div style={{ fontSize: '10.5px', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#8b5cf6', fontWeight: 700 }}>
-                        Total Invoice Amount
+                        Cheque Invoice Amount
                     </div>
                     <div style={{ fontSize: '16px', fontWeight: 800, color: '#8b5cf6' }}>
                         PKR {Math.round(summary.totalInvoice).toLocaleString()}
+                    </div>
+                </div>
+
+                <div style={{
+                    background: 'var(--color-surface)',
+                    border: '1.5px solid rgba(13, 148, 136, 0.4)',
+                    borderRadius: '8px',
+                    padding: '6px 12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'center',
+                    boxShadow: '0 2px 8px rgba(13, 148, 136, 0.08)'
+                }}>
+                    <div style={{ fontSize: '10.5px', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#0d9488', fontWeight: 700 }}>
+                        Cash Invoice Amount
+                    </div>
+                    <div style={{ fontSize: '16px', fontWeight: 800, color: '#0d9488' }}>
+                        PKR {Math.round(summary.totalCashInvoice).toLocaleString()}
                     </div>
                 </div>
 
@@ -1167,7 +1250,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                                     {col.label}
                                 </th>
                             ))}
-                            <th colSpan={18} style={{ 
+                            <th colSpan={19} style={{ 
                                 padding: '10px 16px', 
                                 textAlign: 'center', 
                                 backgroundColor: 'var(--color-surface)',
@@ -1175,7 +1258,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                                 color: 'var(--color-text)',
                                 borderBottom: '1px solid var(--color-border)', 
                                 fontWeight: 700, 
-                                minWidth: '1875px', 
+                                minWidth: '2015px', 
                                 position: 'sticky', 
                                 top: 0, 
                                 zIndex: 35, 
@@ -1223,15 +1306,16 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                             <th style={{ padding: '9px 6px', width: '140px', minWidth: '140px', textAlign: 'center', color: '#f59e0b', fontWeight: 700, position: 'sticky', top: '42px', zIndex: 35, background: 'var(--color-surface-secondary)', borderBottom: '2px solid var(--color-border)', boxSizing: 'border-box', height: '40px' }}>ST Formula</th>
                             <th style={{ padding: '9px 6px', width: '65px', minWidth: '65px', textAlign: 'center', color: '#f59e0b', fontWeight: 700, position: 'sticky', top: '42px', zIndex: 35, background: 'var(--color-surface-secondary)', borderBottom: '2px solid var(--color-border)', boxSizing: 'border-box', height: '40px' }}>ST %</th>
                             <th style={{ padding: '9px 8px', width: '105px', minWidth: '105px', textAlign: 'right', color: '#f59e0b', fontWeight: 700, position: 'sticky', top: '42px', zIndex: 35, background: 'var(--color-surface-secondary)', borderBottom: '2px solid var(--color-border)', boxSizing: 'border-box', height: '40px' }}>Sales Tax</th>
-                            {/* Total Invoice Amount (Prominent Column) */}
-                            <th style={{ padding: '9px 10px', width: '140px', minWidth: '140px', textAlign: 'right', color: '#8b5cf6', fontWeight: 800, position: 'sticky', top: '42px', zIndex: 35, background: 'rgba(139, 92, 246, 0.1)', borderBottom: '2px solid var(--color-border)', boxSizing: 'border-box', height: '40px' }}>Total Invoice Amount</th>
+                            {/* Cheque & Cash Invoice Amount (Prominent Columns) */}
+                            <th style={{ padding: '9px 10px', width: '140px', minWidth: '140px', textAlign: 'right', color: '#8b5cf6', fontWeight: 800, position: 'sticky', top: '42px', zIndex: 35, background: 'rgba(139, 92, 246, 0.1)', borderBottom: '2px solid var(--color-border)', boxSizing: 'border-box', height: '40px' }}>Cheque Invoice</th>
+                            <th style={{ padding: '9px 10px', width: '140px', minWidth: '140px', textAlign: 'right', color: '#0d9488', fontWeight: 800, position: 'sticky', top: '42px', zIndex: 35, background: 'rgba(13, 148, 136, 0.1)', borderBottom: '2px solid var(--color-border)', boxSizing: 'border-box', height: '40px' }}>Cash Invoice</th>
                             <th style={{ padding: '9px 6px', width: '50px', minWidth: '50px', position: 'sticky', top: '42px', zIndex: 35, background: 'var(--color-surface-secondary)', borderBottom: '2px solid var(--color-border)', boxSizing: 'border-box', height: '40px' }}></th>
                         </tr>
                     </thead>
                     <tbody>
                         {filteredRows.length === 0 ? (
                             <tr>
-                                <td colSpan={3 + (ROLE_COLUMNS.length * 3) + 17} style={{ padding: '50px 20px', textAlign: 'center', color: 'var(--color-text-muted)' }}>
+                                <td colSpan={3 + (ROLE_COLUMNS.length * 3) + 19} style={{ padding: '50px 20px', textAlign: 'center', color: 'var(--color-text-muted)' }}>
                                     {isLoading ? 'Loading costing matrix...' : 'No client locations found. Click "+ Add Client / Location Row" or "Import Excel Sheet" to begin.'}
                                 </td>
                             </tr>
@@ -1308,24 +1392,52 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                                             boxShadow: '4px 0 10px rgba(0,0,0,0.18)',
                                             boxSizing: 'border-box'
                                         }}>
-                                            <input 
-                                                type="text"
-                                                list={`existing-locations-${row.id || idx}`}
-                                                value={row.location_name}
-                                                onChange={(e) => handleUpdateRow(row, 'location_name', e.target.value)}
-                                                placeholder="e.g. Gharo Site"
-                                                style={{
-                                                    width: '100%',
-                                                    height: '36px',
-                                                    padding: '0 12px',
-                                                    fontSize: '13px',
-                                                    borderRadius: '6px',
-                                                    border: '1px solid var(--color-border)',
-                                                    background: 'var(--color-surface)',
-                                                    color: 'var(--color-text)',
-                                                    fontWeight: 600
-                                                }}
-                                            />
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                                <input 
+                                                    type="text"
+                                                    list={`existing-locations-${row.id || idx}`}
+                                                    value={row.location_name}
+                                                    onChange={(e) => handleUpdateRow(row, 'location_name', e.target.value)}
+                                                    placeholder="e.g. Gharo Site"
+                                                    style={{
+                                                        width: '100%',
+                                                        height: '36px',
+                                                        padding: '0 10px',
+                                                        fontSize: '13px',
+                                                        borderRadius: '6px',
+                                                        border: '1px solid var(--color-border)',
+                                                        background: 'var(--color-surface)',
+                                                        color: 'var(--color-text)',
+                                                        fontWeight: 600
+                                                    }}
+                                                />
+                                                {row.location_id && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleOpenHistoryModal(String(row.location_id), row.location_name)}
+                                                        title="View Effective Change History & Scheduled Changes"
+                                                        style={{
+                                                            border: '1px solid var(--color-border)',
+                                                            background: row.pending_revisions && row.pending_revisions.length > 0 ? '#fef3c7' : 'var(--color-surface)',
+                                                            color: row.pending_revisions && row.pending_revisions.length > 0 ? '#b45309' : 'var(--color-text-muted)',
+                                                            borderRadius: '6px',
+                                                            height: '36px',
+                                                            padding: '0 7px',
+                                                            cursor: 'pointer',
+                                                            flexShrink: 0,
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center'
+                                                        }}
+                                                    >
+                                                        <i className='bx bx-history' style={{ fontSize: '15px' }}></i>
+                                                    </button>
+                                                )}
+                                            </div>
+                                            {row.pending_revisions && row.pending_revisions.length > 0 && (
+                                                <div style={{ marginTop: '3px', fontSize: '10.5px', fontWeight: 700, color: '#b45309' }}>
+                                                    Scheduled: {row.pending_revisions[0].effective_from} ({row.pending_revisions[0].total_strength ?? 0} guards)
+                                                </div>
+                                            )}
                                             <datalist id={`existing-locations-${row.id || idx}`}>
                                                 {(() => {
                                                     const clientKey = (row.client_name || '').toLowerCase().trim();
@@ -1512,29 +1624,36 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                                             />
                                         </td>
 
-                                        {/* Col FA: Location Food Allowance in PKR */}
+                                        {/* Col FA: Location Food Allowance in PKR (Per Guard; multiplied by strength in invoice) */}
                                         <td style={{ padding: '6px 4px' }}>
-                                            <input 
-                                                type="number"
-                                                step="any"
-                                                min="0"
-                                                value={row.food_allowance !== undefined && row.food_allowance !== null ? row.food_allowance : ''}
-                                                onChange={(e) => handleUpdateRow(row, 'food_allowance', e.target.value)}
-                                                placeholder="0"
-                                                title="Food Allowance per guard at this location in PKR (Manual amount, default: 0)"
-                                                style={{
-                                                    width: '100%',
-                                                    height: '34px',
-                                                    padding: '0 8px',
-                                                    fontSize: '12px',
-                                                    textAlign: 'right',
-                                                    borderRadius: '6px',
-                                                    border: Number(row.food_allowance) > 0 ? '1.5px solid #10b981' : '1px solid var(--color-border)',
-                                                    background: Number(row.food_allowance) > 0 ? 'rgba(16, 185, 129, 0.06)' : 'var(--color-surface)',
-                                                    color: Number(row.food_allowance) > 0 ? '#059669' : 'var(--color-text)',
-                                                    fontWeight: 700
-                                                }}
-                                            />
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                                <input 
+                                                    type="number"
+                                                    step="any"
+                                                    min="0"
+                                                    value={row.food_allowance !== undefined && row.food_allowance !== null ? row.food_allowance : ''}
+                                                    onChange={(e) => handleUpdateRow(row, 'food_allowance', e.target.value)}
+                                                    placeholder="0"
+                                                    title={`Food Allowance per guard in PKR${calc.totalFoodAllowance > 0 ? ` (${calc.totalStrength} × ₨ ${calc.foodAllowance.toLocaleString()} = ₨ ${Math.round(calc.totalFoodAllowance).toLocaleString()})` : ''}`}
+                                                    style={{
+                                                        width: '100%',
+                                                        height: calc.totalFoodAllowance > 0 ? '26px' : '34px',
+                                                        padding: '0 8px',
+                                                        fontSize: '12px',
+                                                        textAlign: 'right',
+                                                        borderRadius: '6px',
+                                                        border: Number(row.food_allowance) > 0 ? '1.5px solid #10b981' : '1px solid var(--color-border)',
+                                                        background: Number(row.food_allowance) > 0 ? 'rgba(16, 185, 129, 0.06)' : 'var(--color-surface)',
+                                                        color: Number(row.food_allowance) > 0 ? '#059669' : 'var(--color-text)',
+                                                        fontWeight: 700
+                                                    }}
+                                                />
+                                                {calc.totalFoodAllowance > 0 && (
+                                                    <span style={{ fontSize: '10px', fontWeight: 700, color: '#059669', textAlign: 'right', fontFamily: 'monospace' }}>
+                                                        = ₨ {Math.round(calc.totalFoodAllowance).toLocaleString()}
+                                                    </span>
+                                                )}
+                                            </div>
                                         </td>
 
                                         {/* Col AE: SESSI (Switchable Formula Toggle) */}
@@ -1825,7 +1944,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                                             })()}
                                         </td>
 
-                                        {/* Total Invoice Amount Column (Prominent) */}
+                                        {/* Cheque Invoice Amount Column (Prominent) */}
                                         <td style={{
                                             padding: '8px 12px',
                                             textAlign: 'right',
@@ -1835,8 +1954,22 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                                             background: 'rgba(139, 92, 246, 0.06)',
                                             width: '140px',
                                             minWidth: '140px'
-                                        }}>
+                                        }} title="Cheque Invoice = Sale + (Strength × Service Charges) + (Strength × Food Allowance) + Sales Tax">
                                             PKR {Math.round(calc.invoiceAmount).toLocaleString()}
+                                        </td>
+
+                                        {/* Cash Invoice Amount Column (Services + Food Allowance * Strength only; no SC, no Tax) */}
+                                        <td style={{
+                                            padding: '8px 12px',
+                                            textAlign: 'right',
+                                            fontWeight: 800,
+                                            fontSize: '13.5px',
+                                            color: '#0d9488',
+                                            background: 'rgba(13, 148, 136, 0.06)',
+                                            width: '140px',
+                                            minWidth: '140px'
+                                        }} title="Cash Invoice = Sale + (Strength × Food Allowance). No service charges or sales tax.">
+                                            PKR {Math.round(calc.cashInvoiceAmount).toLocaleString()}
                                         </td>
 
                                         {/* Delete Action */}
@@ -1929,6 +2062,9 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                                 <td style={{ padding: '14px 10px', textAlign: 'right', color: '#60a5fa', fontWeight: 800 }}>
                                     PKR {Math.round(summary.totalServiceCharges).toLocaleString()}
                                 </td>
+                                <td style={{ padding: '14px 8px', textAlign: 'right', color: '#059669', fontWeight: 800 }}>
+                                    PKR {Math.round(summary.totalFoodAllowance).toLocaleString()}
+                                </td>
                                 <td style={{ padding: '14px 8px', textAlign: 'center', color: 'var(--color-text-muted)', fontWeight: 600 }}>
                                     ₨ {Math.round(summary.totalSessi).toLocaleString()}
                                 </td>
@@ -1968,6 +2104,16 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                                     background: 'rgba(139, 92, 246, 0.08)'
                                 }}>
                                     PKR {Math.round(summary.totalInvoice).toLocaleString()}
+                                </td>
+                                <td style={{ 
+                                    padding: '14px 12px', 
+                                    textAlign: 'right', 
+                                    color: '#0d9488', 
+                                    fontWeight: 800,
+                                    fontSize: '13.5px',
+                                    background: 'rgba(13, 148, 136, 0.08)'
+                                }}>
+                                    PKR {Math.round(summary.totalCashInvoice).toLocaleString()}
                                 </td>
                                 <td></td>
                             </tr>
@@ -2014,6 +2160,166 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                     }
                 }}
             />
+
+            {/* Compulsory Effective Date Confirmation Modal for Batch Sync */}
+            {isSyncDateModalOpen && (
+                <div style={{
+                    position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(15, 23, 42, 0.6)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px'
+                }}>
+                    <div style={{
+                        width: '100%', maxWidth: '480px', background: 'var(--color-surface)',
+                        borderRadius: '14px', border: '1px solid var(--color-border)',
+                        boxShadow: '0 24px 48px rgba(0,0,0,0.25)', overflow: 'hidden'
+                    }}>
+                        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <div>
+                                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--color-text)' }}>
+                                    Confirm Effective Date
+                                </h3>
+                                <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginTop: '2px' }}>
+                                    Applying changes to {pendingSyncRows.length} location(s)
+                                </div>
+                            </div>
+                            <button onClick={() => setIsSyncDateModalOpen(false)} style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer', color: 'var(--color-text-muted)' }}>×</button>
+                        </div>
+
+                        <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                                <label style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-text)' }}>
+                                    Effective From Date *
+                                </label>
+                                <div style={{ display: 'flex', gap: '4px' }}>
+                                    {[
+                                        { label: 'Today', val: new Date().toISOString().slice(0, 10) },
+                                        { label: '1st of Month', val: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-01` },
+                                        { label: '1st Next Mo', val: (() => { const d = new Date(); d.setMonth(d.getMonth() + 1, 1); return d.toISOString().slice(0, 10); })() },
+                                    ].map(opt => (
+                                        <button
+                                            key={opt.label}
+                                            type="button"
+                                            onClick={() => setSyncEffectiveFrom(opt.val)}
+                                            style={{
+                                                fontSize: '11px', fontWeight: 600, padding: '3px 8px', borderRadius: '6px',
+                                                border: '1px solid var(--color-border)', cursor: 'pointer',
+                                                background: syncEffectiveFrom === opt.val ? 'var(--color-primary)' : 'var(--color-surface-secondary)',
+                                                color: syncEffectiveFrom === opt.val ? '#ffffff' : 'var(--color-text)',
+                                            }}
+                                        >
+                                            {opt.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <input
+                                type="date"
+                                required
+                                value={syncEffectiveFrom}
+                                onChange={(e) => setSyncEffectiveFrom(e.target.value)}
+                                style={{
+                                    width: '100%', padding: '9px 12px', borderRadius: '8px',
+                                    border: '1px solid var(--color-border)', background: 'var(--color-surface)',
+                                    color: 'var(--color-text)', fontSize: '14px', fontWeight: 600
+                                }}
+                            />
+
+                            <div>
+                                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '4px', color: 'var(--color-text)' }}>
+                                    Change Reason / Remarks (Optional)
+                                </label>
+                                <input
+                                    type="text"
+                                    placeholder="e.g. Client added 5 night guards / revised food allowance"
+                                    value={syncChangeSummary}
+                                    onChange={(e) => setSyncChangeSummary(e.target.value)}
+                                    style={{
+                                        width: '100%', padding: '8px 12px', borderRadius: '8px',
+                                        border: '1px solid var(--color-border)', background: 'var(--color-surface)',
+                                        color: 'var(--color-text)', fontSize: '13px'
+                                    }}
+                                />
+                            </div>
+
+                            <div style={{ padding: '10px 12px', borderRadius: '8px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.35)', fontSize: '12px', color: '#92400e', lineHeight: 1.45 }}>
+                                Requirements, rates, food allowance, service charges &amp; taxes activate from this date onward across Monthly Muster, Finance Invoices &amp; Operations. Dates prior retain their existing values.
+                            </div>
+                        </div>
+
+                        <div style={{ padding: '14px 20px', borderTop: '1px solid var(--color-border)', display: 'flex', justifyContent: 'flex-end', gap: '10px', background: 'var(--color-surface-secondary)' }}>
+                            <Button variant="secondary" onClick={() => setIsSyncDateModalOpen(false)} disabled={isSaving}>Cancel</Button>
+                            <Button variant="primary" onClick={confirmAndSyncCostingGrid} disabled={isSaving || !syncEffectiveFrom}>
+                                {isSaving ? 'Saving...' : 'Save & Apply Changes'}
+                            </Button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Location Effective Change History Modal */}
+            {historyModalLoc && (
+                <div style={{
+                    position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(15, 23, 42, 0.6)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px'
+                }}>
+                    <div style={{
+                        width: '100%', maxWidth: '720px', maxHeight: '85vh', display: 'flex', flexDirection: 'column',
+                        background: 'var(--color-surface)', borderRadius: '14px', border: '1px solid var(--color-border)',
+                        boxShadow: '0 24px 48px rgba(0,0,0,0.25)', overflow: 'hidden'
+                    }}>
+                        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <div>
+                                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>Effective Change Timeline — {historyModalLoc.name}</h3>
+                                <div style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>Chronological history &amp; scheduled future changes</div>
+                            </div>
+                            <button onClick={() => setHistoryModalLoc(null)} style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer', color: 'var(--color-text-muted)' }}>×</button>
+                        </div>
+                        <div style={{ padding: '16px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                            {loadingHistory ? (
+                                <div style={{ color: 'var(--color-text-muted)' }}>Loading revision timeline...</div>
+                            ) : historyRevisions.length === 0 ? (
+                                <div style={{ color: 'var(--color-text-muted)' }}>No dated revisions recorded yet for this location.</div>
+                            ) : (
+                                historyRevisions.map(rev => (
+                                    <div key={rev.id} style={{
+                                        padding: '12px 14px', borderRadius: '10px',
+                                        border: rev.is_pending ? '1px solid rgba(245, 158, 11, 0.5)' : '1px solid var(--color-border)',
+                                        background: rev.is_pending ? 'rgba(245, 158, 11, 0.06)' : 'var(--color-surface-secondary)'
+                                    }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                                <span style={{ fontWeight: 700, fontSize: '13px' }}>Effective {rev.effective_from}</span>
+                                                <span style={{
+                                                    fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px',
+                                                    background: rev.is_pending ? '#fef3c7' : '#dcfce7',
+                                                    color: rev.is_pending ? '#b45309' : '#15803d'
+                                                }}>
+                                                    {rev.is_pending ? 'Scheduled (Future)' : `Applied (Rev #${rev.revision_number})`}
+                                                </span>
+                                            </div>
+                                            {rev.is_pending && (
+                                                <Button variant="ghost" size="sm" style={{ color: '#ef4444' }} onClick={() => handleCancelFutureRevision(rev.id)}>
+                                                    Cancel Scheduled
+                                                </Button>
+                                            )}
+                                        </div>
+                                        <div style={{ fontSize: '12.5px', color: 'var(--color-text)', marginTop: '6px', fontWeight: 500 }}>
+                                            {rev.change_summary || 'Snapshot updated'}
+                                        </div>
+                                        <div style={{ fontSize: '11.5px', color: 'var(--color-text-muted)', marginTop: '4px', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                                            <span>Strength: <strong>{rev.total_strength ?? 0}</strong></span>
+                                            <span>Food Allow: <strong>PKR {Number(rev.food_allowance || 0).toLocaleString()}</strong></span>
+                                            <span>SC/Guard: <strong>PKR {Number(rev.service_charges_per_guard || 0).toLocaleString()}</strong></span>
+                                            <span>Sales Tax: <strong>{Number(rev.tax_rate || 0)}%</strong></span>
+                                            {rev.recorded_by_name && <span>By: {rev.recorded_by_name}</span>}
+                                        </div>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

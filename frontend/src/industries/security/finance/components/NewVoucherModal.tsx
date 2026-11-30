@@ -140,9 +140,9 @@ export const NewVoucherModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
     >
       <div
         style={{
-          background: '#0f172a',
+          background: 'var(--color-background)',
           borderRadius: '10px',
-          border: '1px solid rgba(255,255,255,0.12)',
+          border: '1px solid var(--color-border)',
           width: '100%',
           maxWidth: '750px',
           maxHeight: '92vh',
@@ -155,14 +155,14 @@ export const NewVoucherModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
         <div
           style={{
             padding: '18px 24px',
-            borderBottom: '1px solid rgba(255,255,255,0.08)',
+            borderBottom: '1px solid var(--color-border)',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center'
           }}
         >
           <div>
-            <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#f8fafc' }}>
+            <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: 'var(--color-text)' }}>
               Create Financial Voucher
             </h3>
             <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: '#94a3b8' }}>
@@ -198,7 +198,7 @@ export const NewVoucherModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
                 value={voucherType}
                 onChange={(e) => setVoucherType(e.target.value as FinancialVoucherType)}
                 required
-                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
               >
                 <option value="RECEIPT_VOUCHER">Receipt Voucher (Universal)</option>
                 <option value="BANK_RECEIPT">Bank Receipt (Money In)</option>
@@ -219,7 +219,7 @@ export const NewVoucherModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 required
-                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
               />
             </div>
           </div>
@@ -235,7 +235,7 @@ export const NewVoucherModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
                 onChange={(e) => setAmount(e.target.value)}
                 required
                 placeholder="0.00"
-                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
               />
             </div>
 
@@ -244,7 +244,7 @@ export const NewVoucherModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
               <select
                 value={paymentMethod}
                 onChange={(e) => setPaymentMethod(e.target.value as VoucherPaymentMethod)}
-                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
               >
                 <option value="BANK_TRANSFER">Bank Transfer / Wire</option>
                 <option value="CHEQUE">Cheque</option>
@@ -265,7 +265,7 @@ export const NewVoucherModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
               <select
                 value={bankAccountId}
                 onChange={(e) => setBankAccountId(e.target.value)}
-                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
               >
                 <option value="">Select account...</option>
                 {bankAccounts.map((b) => (
@@ -283,7 +283,7 @@ export const NewVoucherModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
                   value={destinationBankAccountId}
                   onChange={(e) => setDestinationBankAccountId(e.target.value)}
                   required={isContra}
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                 >
                   <option value="">Select destination...</option>
                   {bankAccounts.map((b) => (
@@ -305,7 +305,7 @@ export const NewVoucherModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
                 value={counterpartyName}
                 onChange={(e) => setCounterpartyName(e.target.value)}
                 placeholder="e.g. Standard Chartered Bank / Client Name"
-                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
               />
             </div>
 
@@ -316,7 +316,7 @@ export const NewVoucherModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
                 value={reference}
                 onChange={(e) => setReference(e.target.value)}
                 placeholder="e.g. CHQ-99812 or INV-1002"
-                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
               />
             </div>
           </div>
@@ -328,15 +328,15 @@ export const NewVoucherModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
               onChange={(e) => setDescription(e.target.value)}
               rows={2}
               placeholder="Operational details and rationale for this voucher..."
-              style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+              style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
             />
           </div>
 
           {/* Line Items Breakdown (Optional) */}
           {!isContra && (
-            <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '16px' }}>
+            <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '16px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                <span style={{ fontSize: '13px', fontWeight: 600, color: '#f8fafc' }}>
+                <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text)' }}>
                   Account Allocation Breakdown (Optional)
                 </span>
                 <button
@@ -362,7 +362,7 @@ export const NewVoucherModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
                   <select
                     value={l.account}
                     onChange={(e) => handleLineChange(idx, 'account', e.target.value)}
-                    style={{ padding: '6px 8px', borderRadius: '4px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '12px' }}
+                    style={{ padding: '6px 8px', borderRadius: '4px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '12px' }}
                   >
                     {accounts.map((a) => (
                       <option key={a.id} value={a.id}>
@@ -376,19 +376,19 @@ export const NewVoucherModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
                     placeholder="Amount"
                     value={l.amount}
                     onChange={(e) => handleLineChange(idx, 'amount', e.target.value)}
-                    style={{ padding: '6px 8px', borderRadius: '4px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '12px' }}
+                    style={{ padding: '6px 8px', borderRadius: '4px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '12px' }}
                   />
                   <input
                     type="text"
                     placeholder="Description"
                     value={l.description}
                     onChange={(e) => handleLineChange(idx, 'description', e.target.value)}
-                    style={{ padding: '6px 8px', borderRadius: '4px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '12px' }}
+                    style={{ padding: '6px 8px', borderRadius: '4px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '12px' }}
                   />
                   <select
                     value={l.cost_center || ''}
                     onChange={(e) => handleLineChange(idx, 'cost_center', e.target.value || null)}
-                    style={{ padding: '6px 8px', borderRadius: '4px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '12px' }}
+                    style={{ padding: '6px 8px', borderRadius: '4px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '12px' }}
                   >
                     <option value="">Cost Center...</option>
                     {costCenters.map((cc) => (
@@ -410,7 +410,7 @@ export const NewVoucherModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
           )}
 
           {/* Auto Post Toggle */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '14px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', borderTop: '1px solid var(--color-border)', paddingTop: '14px' }}>
             <input
               type="checkbox"
               id="autoPostCheckbox"
@@ -418,7 +418,7 @@ export const NewVoucherModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
               onChange={(e) => setAutoPost(e.target.checked)}
               style={{ cursor: 'pointer' }}
             />
-            <label htmlFor="autoPostCheckbox" style={{ fontSize: '12px', color: '#cbd5e1', cursor: 'pointer' }}>
+            <label htmlFor="autoPostCheckbox" style={{ fontSize: '12px', color: 'var(--color-text-muted)', cursor: 'pointer' }}>
               Post & Update Treasury Immediately (Skips Draft state)
             </label>
           </div>
@@ -427,7 +427,7 @@ export const NewVoucherModal: React.FC<Props> = ({ isOpen, onClose, onSuccess })
             <button
               type="button"
               onClick={onClose}
-              style={{ padding: '8px 14px', borderRadius: '6px', background: 'transparent', border: '1px solid rgba(255,255,255,0.15)', color: '#94a3b8', cursor: 'pointer' }}
+              style={{ padding: '8px 14px', borderRadius: '6px', background: 'transparent', border: '1px solid var(--color-border)', color: '#94a3b8', cursor: 'pointer' }}
             >
               Cancel
             </button>

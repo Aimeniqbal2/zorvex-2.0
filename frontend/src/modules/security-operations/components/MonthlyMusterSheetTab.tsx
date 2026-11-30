@@ -22,6 +22,11 @@ interface GuardRow {
     employee_code: string;
     name: string;
     is_restricted?: boolean;
+    is_relieved?: boolean;
+    relieved_date?: string | null;
+    deployment_start_date?: string | null;
+    deployment_status?: string;
+    current_deployed_site_name?: string | null;
     designation: string;
     designation_full: string;
     post_id?: string | null;
@@ -55,6 +60,8 @@ interface SiteBlock {
     site_id: string;
     site_name: string;
     customer_name: string;
+    is_active?: boolean;
+    inactive_effective_date?: string | null;
     supervisors_req: number;
     supervisors_sal: number;
     guards_req: number;
@@ -62,6 +69,15 @@ interface SiteBlock {
     overtime_rate: number;
     dozing_overtime_rate?: number;
     requirements?: SiteRequirement[];
+    daily_required_shifts?: Record<string, number>;
+    requirement_periods?: Array<{
+        start_day: number;
+        end_day: number;
+        effective_from: string;
+        total_required: number;
+        summary: string;
+        requirements: SiteRequirement[];
+    }>;
     guards: GuardRow[];
     daily_totals: Record<string, number>;
     daily_vacations: Record<string, number>;
@@ -605,54 +621,86 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
         }).filter(Boolean) as SiteBlock[];
     }, [regularSitesList, selectedSiteFilter, searchQuery]);
 
-    // Live consolidated aggregate summary across all active operational locations
+    // Live consolidated aggregate summary across all active operational locations (date-wise)
     const grandDailySummary = useMemo(() => {
         const sitesToAggregate = filteredSites;
 
-        let totalRequiredDaily = 0;
-        sitesToAggregate.forEach(site => {
+        const fallbackSiteReq = (site: SiteBlock): number => {
             if (site.requirements && site.requirements.length > 0) {
-                site.requirements.forEach(r => {
-                    totalRequiredDaily += (Number(r.required_headcount) || 0);
-                });
-            } else {
-                totalRequiredDaily += (Number(site.supervisors_req) || 0) + (Number(site.guards_req) || 0);
+                return site.requirements.reduce((acc, r) => acc + (Number(r.required_headcount) || 0), 0);
             }
-        });
+            return (Number(site.supervisors_req) || 0) + (Number(site.guards_req) || 0);
+        };
 
+        const dailyRequired: Record<number, number> = {};
         const dailyFulfilled: Record<number, number> = {};
         const dailyDiff: Record<number, number> = {};
         let monthTotalFulfilled = 0;
+        let monthTotalRequired = 0;
 
         for (let d = 1; d <= daysInMonth; d++) {
             let dayFulfilled = 0;
+            let dayRequired = 0;
             sitesToAggregate.forEach(site => {
                 dayFulfilled += (site.daily_totals?.[String(d)] || 0);
+                const sReq = site.daily_required_shifts && site.daily_required_shifts[String(d)] !== undefined
+                    ? Number(site.daily_required_shifts[String(d)]) || 0
+                    : fallbackSiteReq(site);
+                dayRequired += sReq;
             });
+            dailyRequired[d] = dayRequired;
             dailyFulfilled[d] = dayFulfilled;
-            dailyDiff[d] = dayFulfilled - totalRequiredDaily;
+            dailyDiff[d] = dayFulfilled - dayRequired;
             monthTotalFulfilled += dayFulfilled;
+            monthTotalRequired += dayRequired;
         }
 
-        const monthTotalRequired = totalRequiredDaily * daysInMonth;
+        const uniqueReqVals = Array.from(new Set(Object.values(dailyRequired)));
+        const minReq = uniqueReqVals.length > 0 ? Math.min(...uniqueReqVals) : 0;
+        const maxReq = uniqueReqVals.length > 0 ? Math.max(...uniqueReqVals) : 0;
+        const totalRequiredDailyLabel = minReq === maxReq ? `${minReq}` : `${minReq} → ${maxReq}`;
         const monthTotalDiff = monthTotalFulfilled - monthTotalRequired;
 
         return {
-            totalRequiredDaily,
+            totalRequiredDaily: dailyRequired[todayDay] ?? maxReq,
+            totalRequiredDailyLabel,
+            dailyRequired,
             dailyFulfilled,
             dailyDiff,
             monthTotalFulfilled,
             monthTotalRequired,
             monthTotalDiff,
             sitesCount: sitesToAggregate.length,
-            totalGuardsCount: sitesToAggregate.reduce((acc, s) => acc + (s.guards?.length || 0), 0)
+            totalGuardsCount: sitesToAggregate.reduce((acc, s) => acc + (s.guards?.filter(g => !g.is_relieved).length || 0), 0)
         };
-    }, [filteredSites, daysInMonth]);
+    }, [filteredSites, daysInMonth, todayDay]);
+
+    const isDayLockedByInactivation = (site: SiteBlock | undefined, day: number): boolean => {
+        if (!site || !site.inactive_effective_date) return false;
+        const cellDateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        return cellDateStr >= site.inactive_effective_date;
+    };
+
+    const isDayLockedByRelief = (guard: GuardRow | undefined, day: number): boolean => {
+        if (!guard || !guard.is_relieved || !guard.relieved_date) return false;
+        const cellDateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        return cellDateStr > guard.relieved_date;
+    };
 
     // Fast inline cell edit with anti-cheating cross-location duplicate check
     const handleCellChange = (siteId: string, employeeId: string, day: number, rawValue: string) => {
         if (isFrozen) {
             addToast('warning', 'This month is frozen and locked. Attendance and duty cells cannot be modified.');
+            return;
+        }
+        const targetSite = sitesData.find(s => s.site_id === siteId);
+        if (isDayLockedByInactivation(targetSite, day)) {
+            addToast('warning', `Location "${targetSite?.site_name}" is inactive effective ${targetSite?.inactive_effective_date}. You can only mark, update, or delete attendance before ${targetSite?.inactive_effective_date}.`);
+            return;
+        }
+        const targetGuard = targetSite?.guards.find(g => g.employee_id === employeeId);
+        if (isDayLockedByRelief(targetGuard, day)) {
+            addToast('warning', `Guard "${targetGuard?.name}" was relieved from "${targetSite?.site_name}" on ${targetGuard?.relieved_date}. Attendance cannot be added after relief.`);
             return;
         }
 
@@ -1640,7 +1688,7 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                             <div style={{ background: 'rgba(0,0,0,0.22)', padding: '5px 12px', borderRadius: '6px', fontSize: '0.82rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px' }}>
                                 <span>Total Required / Day:</span>
                                 <strong style={{ background: 'rgba(255,255,255,0.2)', padding: '2px 8px', borderRadius: '4px' }}>
-                                    {grandDailySummary.totalRequiredDaily} Shifts
+                                    {grandDailySummary.totalRequiredDailyLabel} Shifts
                                 </strong>
                             </div>
                             <div style={{ background: 'rgba(0,0,0,0.22)', padding: '5px 12px', borderRadius: '6px', fontSize: '0.82rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -1664,222 +1712,114 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                     </div>
 
                     {/* Table Matrix Container */}
-                    <div style={{ display: 'flex', width: '100%', maxWidth: '100%', position: 'relative', boxSizing: 'border-box', overflow: 'hidden' }}>
-                        {/* Fixed Left Header Column (362px matching site cards) */}
-                        <div style={{
-                            width: '362px',
-                            minWidth: '362px',
-                            maxWidth: '362px',
-                            flexShrink: 0,
-                            background: '#ffffff',
-                            borderRight: '2px solid #cbd5e1',
-                            boxShadow: '4px 0 8px rgba(0, 0, 0, 0.08)',
-                            zIndex: 5,
-                            boxSizing: 'border-box'
-                        }}>
-                            <table style={{ width: '362px', tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, fontSize: '0.82rem', boxSizing: 'border-box' }}>
-                                <thead>
-                                    <tr style={{ height: '40px', background: '#f8fafc', borderBottom: '2px solid #cbd5e1' }}>
-                                        <th style={{ padding: '8px 12px', textAlign: 'left', fontWeight: 800, color: '#334155', borderBottom: '2px solid #cbd5e1', borderRight: '1px solid #e2e8f0' }}>
-                                            Consolidated Metric
-                                        </th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {/* Row 1: Total Marked Shifts Fulfilled */}
-                                    <tr style={{ height: '42px', background: '#ecfdf5', borderBottom: '1px solid #a7f3d0' }}>
-                                        <td style={{ padding: '6px 12px', height: '42px', verticalAlign: 'middle', borderBottom: '1px solid #a7f3d0', borderRight: '1px solid #a7f3d0' }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                                                <div style={{ fontWeight: 800, color: '#047857', fontSize: '0.85rem' }}>
-                                                    Total Marked Shifts Fulfilled
-                                                </div>
-                                                <span style={{ fontSize: '0.7rem', background: '#d1fae5', color: '#065f46', padding: '2px 6px', borderRadius: '4px', fontWeight: 700 }}>
-                                                    P=1 | W=1 | WP=2 | PO=2 | POD=2
-                                                </span>
+                    <div style={{ width: '100%', maxWidth: '100%', overflowX: 'auto', position: 'relative', boxSizing: 'border-box' }}>
+                        <table style={{ width: `${362 + daysInMonth * 34 + 90}px`, minWidth: '100%', tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, fontSize: '0.82rem', textAlign: 'center', boxSizing: 'border-box' }}>
+                            <colgroup>
+                                <col style={{ width: '362px' }} />
+                                {Array.from({ length: daysInMonth }).map((_, i) => (
+                                    <col key={i} style={{ width: '34px' }} />
+                                ))}
+                                <col style={{ width: '90px' }} />
+                            </colgroup>
+                            <thead>
+                                <tr style={{ height: '40px', background: '#f8fafc' }}>
+                                    <th style={{
+                                        position: 'sticky',
+                                        left: 0,
+                                        zIndex: 6,
+                                        width: '362px',
+                                        minWidth: '362px',
+                                        maxWidth: '362px',
+                                        padding: '8px 12px',
+                                        height: '40px',
+                                        textAlign: 'left',
+                                        verticalAlign: 'middle',
+                                        fontWeight: 800,
+                                        color: '#334155',
+                                        background: '#f8fafc',
+                                        borderBottom: '2px solid #cbd5e1',
+                                        borderRight: '2px solid #cbd5e1',
+                                        boxShadow: '4px 0 8px -2px rgba(0, 0, 0, 0.08)',
+                                        boxSizing: 'border-box'
+                                    }}>
+                                        Consolidated Metric
+                                    </th>
+                                    {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => {
+                                        const isToday = (d === todayDay);
+                                        return (
+                                            <th
+                                                key={d}
+                                                style={{
+                                                    width: '34px',
+                                                    minWidth: '34px',
+                                                    maxWidth: '34px',
+                                                    padding: '4px',
+                                                    height: '40px',
+                                                    textAlign: 'center',
+                                                    verticalAlign: 'middle',
+                                                    background: isToday ? '#ecfdf5' : '#f8fafc',
+                                                    color: isToday ? '#059669' : '#334155',
+                                                    fontWeight: isToday ? 900 : 700,
+                                                    borderRight: '1px solid #e2e8f0',
+                                                    borderBottom: '2px solid #cbd5e1',
+                                                    boxSizing: 'border-box'
+                                                }}
+                                            >
+                                                {d}
+                                            </th>
+                                        );
+                                    })}
+                                    <th style={{
+                                        width: '90px',
+                                        minWidth: '90px',
+                                        maxWidth: '90px',
+                                        padding: '4px 6px',
+                                        height: '40px',
+                                        textAlign: 'center',
+                                        verticalAlign: 'middle',
+                                        background: '#f1f5f9',
+                                        color: '#0f172a',
+                                        fontWeight: 800,
+                                        borderLeft: '2px solid #cbd5e1',
+                                        borderBottom: '2px solid #cbd5e1',
+                                        boxSizing: 'border-box'
+                                    }}>
+                                        Total Month
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {/* Row 1: Total Marked Shifts Fulfilled */}
+                                <tr style={{ height: '42px', background: '#ecfdf5', color: '#047857', fontWeight: 900 }}>
+                                    <td style={{
+                                        position: 'sticky',
+                                        left: 0,
+                                        zIndex: 5,
+                                        width: '362px',
+                                        minWidth: '362px',
+                                        maxWidth: '362px',
+                                        padding: '6px 12px',
+                                        height: '42px',
+                                        textAlign: 'left',
+                                        verticalAlign: 'middle',
+                                        background: '#ecfdf5',
+                                        borderBottom: '1px solid #a7f3d0',
+                                        borderRight: '2px solid #cbd5e1',
+                                        boxShadow: '4px 0 8px -2px rgba(0, 0, 0, 0.08)',
+                                        boxSizing: 'border-box'
+                                    }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                            <div style={{ fontWeight: 800, color: '#047857', fontSize: '0.84rem', whiteSpace: 'nowrap' }}>
+                                                Total Marked Shifts Fulfilled
                                             </div>
-                                        </td>
-                                    </tr>
-
-                                    {/* Row 2: Daily Variance / Difference */}
-                                    <tr style={{ height: '42px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                                        <td style={{ padding: '6px 12px', height: '42px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0' }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                                                <div style={{ fontWeight: 800, color: '#1e293b', fontSize: '0.85rem' }}>
-                                                    Daily Variance / Difference
-                                                </div>
-                                                <span style={{ fontSize: '0.7rem', background: '#e2e8f0', color: '#334155', padding: '2px 6px', borderRadius: '4px', fontWeight: 700 }}>
-                                                    Fulfilled − Required
-                                                </span>
-                                            </div>
-                                        </td>
-                                    </tr>
-
-                                    {/* Row 3: Total Shifts Required */}
-                                    <tr style={{ height: '42px', background: '#f1f5f9' }}>
-                                        <td style={{ padding: '6px 12px', height: '42px', verticalAlign: 'middle', borderRight: '1px solid #cbd5e1' }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                                                <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.85rem' }}>
-                                                    Total Shifts Required
-                                                </div>
-                                                <span style={{ fontSize: '0.7rem', background: '#cbd5e1', color: '#1e293b', padding: '2px 6px', borderRadius: '4px', fontWeight: 700 }}>
-                                                    Sum All Sites
-                                                </span>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
-
-                        {/* Scrollable Days Columns (1..daysInMonth + Total) */}
-                        <div style={{ flex: '1 1 0px', minWidth: 0, maxWidth: '100%', overflowX: 'auto', boxSizing: 'border-box' }}>
-                            <table style={{ width: `${daysInMonth * 34 + 90}px`, minWidth: `${daysInMonth * 34 + 90}px`, tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, fontSize: '0.82rem', textAlign: 'center', boxSizing: 'border-box' }}>
-                                <thead>
-                                    <tr style={{ height: '40px', background: '#f8fafc', borderBottom: '2px solid #cbd5e1' }}>
-                                        {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => {
-                                            const isToday = (d === todayDay);
-                                            return (
-                                                <th
-                                                    key={d}
-                                                    style={{
-                                                        width: '34px',
-                                                        minWidth: '34px',
-                                                        maxWidth: '34px',
-                                                        padding: '4px',
-                                                        height: '40px',
-                                                        textAlign: 'center',
-                                                        verticalAlign: 'middle',
-                                                        background: isToday ? '#ecfdf5' : '#f8fafc',
-                                                        color: isToday ? '#059669' : '#334155',
-                                                        fontWeight: isToday ? 900 : 700,
-                                                        borderRight: '1px solid #e2e8f0',
-                                                        borderBottom: '2px solid #cbd5e1',
-                                                        boxSizing: 'border-box'
-                                                    }}
-                                                >
-                                                    {d}
-                                                </th>
-                                            );
-                                        })}
-                                        <th style={{
-                                            width: '90px',
-                                            minWidth: '90px',
-                                            maxWidth: '90px',
-                                            padding: '4px 6px',
-                                            height: '40px',
-                                            textAlign: 'center',
-                                            verticalAlign: 'middle',
-                                            background: '#f1f5f9',
-                                            color: '#0f172a',
-                                            fontWeight: 800,
-                                            borderLeft: '2px solid #cbd5e1',
-                                            borderBottom: '2px solid #cbd5e1',
-                                            boxSizing: 'border-box'
-                                        }}>
-                                            Total Month
-                                        </th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {/* Row 1: Total Marked Shifts Fulfilled on that day */}
-                                    <tr style={{ height: '42px', background: '#ecfdf5', color: '#047857', fontWeight: 900 }}>
-                                        {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => {
-                                            const f = grandDailySummary.dailyFulfilled[d] || 0;
-                                            return (
-                                                <td
-                                                    key={d}
-                                                    style={{
-                                                        padding: '4px',
-                                                        width: '34px',
-                                                        minWidth: '34px',
-                                                        maxWidth: '34px',
-                                                        height: '42px',
-                                                        verticalAlign: 'middle',
-                                                        borderBottom: '1px solid #a7f3d0',
-                                                        borderRight: '1px solid #a7f3d0',
-                                                        background: '#ecfdf5',
-                                                        color: '#047857',
-                                                        fontSize: '0.88rem',
-                                                        fontWeight: 900,
-                                                        boxSizing: 'border-box'
-                                                    }}
-                                                >
-                                                    {f}
-                                                </td>
-                                            );
-                                        })}
-                                        <td style={{
-                                            padding: '4px 6px',
-                                            width: '90px',
-                                            minWidth: '90px',
-                                            maxWidth: '90px',
-                                            height: '42px',
-                                            verticalAlign: 'middle',
-                                            borderBottom: '1px solid #a7f3d0',
-                                            borderLeft: '2px solid #cbd5e1',
-                                            background: '#d1fae5',
-                                            color: '#065f46',
-                                            fontWeight: 900,
-                                            fontSize: '0.9rem',
-                                            boxSizing: 'border-box'
-                                        }}>
-                                            {grandDailySummary.monthTotalFulfilled}
-                                        </td>
-                                    </tr>
-
-                                    {/* Row 2: Showing Difference (Fulfilled - Required) */}
-                                    <tr style={{ height: '42px', background: '#ffffff' }}>
-                                        {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => {
-                                            const diff = grandDailySummary.dailyDiff[d] ?? 0;
-                                            const isPositive = diff > 0;
-
-                                            const isNegative = diff < 0;
-
-                                            return (
-                                                <td
-                                                    key={d}
-                                                    style={{
-                                                        padding: '4px',
-                                                        width: '34px',
-                                                        minWidth: '34px',
-                                                        maxWidth: '34px',
-                                                        height: '42px',
-                                                        verticalAlign: 'middle',
-                                                        borderBottom: '1px solid #e2e8f0',
-                                                        borderRight: '1px solid #e2e8f0',
-                                                        background: isNegative ? '#fee2e2' : (isPositive ? '#ecfdf5' : '#f8fafc'),
-                                                        color: isNegative ? '#dc2626' : (isPositive ? '#059669' : '#16a34a'),
-                                                        fontSize: '0.86rem',
-                                                        fontWeight: 900,
-                                                        boxSizing: 'border-box'
-                                                    }}
-                                                >
-                                                    {isPositive ? `+${diff}` : diff}
-                                                </td>
-                                            );
-                                        })}
-                                        <td style={{
-                                            padding: '4px 6px',
-                                            width: '90px',
-                                            minWidth: '90px',
-                                            maxWidth: '90px',
-                                            height: '42px',
-                                            verticalAlign: 'middle',
-                                            borderBottom: '1px solid #e2e8f0',
-                                            borderLeft: '2px solid #cbd5e1',
-                                            background: grandDailySummary.monthTotalDiff < 0 ? '#fee2e2' : '#ecfdf5',
-                                            color: grandDailySummary.monthTotalDiff < 0 ? '#dc2626' : '#059669',
-                                            fontWeight: 900,
-                                            fontSize: '0.9rem',
-                                            boxSizing: 'border-box'
-                                        }}>
-                                            {grandDailySummary.monthTotalDiff > 0 ? `+${grandDailySummary.monthTotalDiff}` : grandDailySummary.monthTotalDiff}
-                                        </td>
-                                    </tr>
-
-                                    {/* Row 3: How many shifts required in total, sum of all locations */}
-                                    <tr style={{ height: '42px', background: '#f8fafc', color: '#0f172a', fontWeight: 800 }}>
-                                        {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => (
+                                            <span style={{ fontSize: '0.68rem', background: '#d1fae5', color: '#065f46', padding: '2px 6px', borderRadius: '4px', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                                P=1 | W=1 | WP=2 | PO=2 | POD=2
+                                            </span>
+                                        </div>
+                                    </td>
+                                    {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => {
+                                        const f = grandDailySummary.dailyFulfilled[d] || 0;
+                                        return (
                                             <td
                                                 key={d}
                                                 style={{
@@ -1889,37 +1829,186 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                                     maxWidth: '34px',
                                                     height: '42px',
                                                     verticalAlign: 'middle',
+                                                    borderBottom: '1px solid #a7f3d0',
+                                                    borderRight: '1px solid #a7f3d0',
+                                                    background: '#ecfdf5',
+                                                    color: '#047857',
+                                                    fontSize: '0.88rem',
+                                                    fontWeight: 900,
+                                                    boxSizing: 'border-box'
+                                                }}
+                                            >
+                                                {f}
+                                            </td>
+                                        );
+                                    })}
+                                    <td style={{
+                                        padding: '4px 6px',
+                                        width: '90px',
+                                        minWidth: '90px',
+                                        maxWidth: '90px',
+                                        height: '42px',
+                                        verticalAlign: 'middle',
+                                        borderBottom: '1px solid #a7f3d0',
+                                        borderLeft: '2px solid #cbd5e1',
+                                        background: '#d1fae5',
+                                        color: '#065f46',
+                                        fontWeight: 900,
+                                        fontSize: '0.9rem',
+                                        boxSizing: 'border-box'
+                                    }}>
+                                        {grandDailySummary.monthTotalFulfilled}
+                                    </td>
+                                </tr>
+
+                                {/* Row 2: Daily Variance / Difference */}
+                                <tr style={{ height: '42px', background: '#ffffff' }}>
+                                    <td style={{
+                                        position: 'sticky',
+                                        left: 0,
+                                        zIndex: 5,
+                                        width: '362px',
+                                        minWidth: '362px',
+                                        maxWidth: '362px',
+                                        padding: '6px 12px',
+                                        height: '42px',
+                                        textAlign: 'left',
+                                        verticalAlign: 'middle',
+                                        background: '#f8fafc',
+                                        borderBottom: '1px solid #e2e8f0',
+                                        borderRight: '2px solid #cbd5e1',
+                                        boxShadow: '4px 0 8px -2px rgba(0, 0, 0, 0.08)',
+                                        boxSizing: 'border-box'
+                                    }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                            <div style={{ fontWeight: 800, color: '#1e293b', fontSize: '0.84rem', whiteSpace: 'nowrap' }}>
+                                                Daily Variance / Difference
+                                            </div>
+                                            <span style={{ fontSize: '0.68rem', background: '#e2e8f0', color: '#334155', padding: '2px 6px', borderRadius: '4px', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                                Fulfilled − Required
+                                            </span>
+                                        </div>
+                                    </td>
+                                    {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => {
+                                        const diff = grandDailySummary.dailyDiff[d] ?? 0;
+                                        const isPositive = diff > 0;
+                                        const isNegative = diff < 0;
+                                        return (
+                                            <td
+                                                key={d}
+                                                style={{
+                                                    padding: '4px',
+                                                    width: '34px',
+                                                    minWidth: '34px',
+                                                    maxWidth: '34px',
+                                                    height: '42px',
+                                                    verticalAlign: 'middle',
+                                                    borderBottom: '1px solid #e2e8f0',
                                                     borderRight: '1px solid #e2e8f0',
-                                                    background: '#f8fafc',
-                                                    color: '#0f172a',
+                                                    background: isNegative ? '#fee2e2' : (isPositive ? '#ecfdf5' : '#f8fafc'),
+                                                    color: isNegative ? '#dc2626' : (isPositive ? '#059669' : '#16a34a'),
+                                                    fontSize: '0.86rem',
+                                                    fontWeight: 900,
+                                                    boxSizing: 'border-box'
+                                                }}
+                                            >
+                                                {isPositive ? `+${diff}` : diff}
+                                            </td>
+                                        );
+                                    })}
+                                    <td style={{
+                                        padding: '4px 6px',
+                                        width: '90px',
+                                        minWidth: '90px',
+                                        maxWidth: '90px',
+                                        height: '42px',
+                                        verticalAlign: 'middle',
+                                        borderBottom: '1px solid #e2e8f0',
+                                        borderLeft: '2px solid #cbd5e1',
+                                        background: grandDailySummary.monthTotalDiff < 0 ? '#fee2e2' : '#ecfdf5',
+                                        color: grandDailySummary.monthTotalDiff < 0 ? '#dc2626' : '#059669',
+                                        fontWeight: 900,
+                                        fontSize: '0.9rem',
+                                        boxSizing: 'border-box'
+                                    }}>
+                                        {grandDailySummary.monthTotalDiff > 0 ? `+${grandDailySummary.monthTotalDiff}` : grandDailySummary.monthTotalDiff}
+                                    </td>
+                                </tr>
+
+                                {/* Row 3: Total Shifts Required */}
+                                <tr style={{ height: '42px', background: '#f8fafc', color: '#0f172a', fontWeight: 800 }}>
+                                    <td style={{
+                                        position: 'sticky',
+                                        left: 0,
+                                        zIndex: 5,
+                                        width: '362px',
+                                        minWidth: '362px',
+                                        maxWidth: '362px',
+                                        padding: '6px 12px',
+                                        height: '42px',
+                                        textAlign: 'left',
+                                        verticalAlign: 'middle',
+                                        background: '#f1f5f9',
+                                        borderRight: '2px solid #cbd5e1',
+                                        boxShadow: '4px 0 8px -2px rgba(0, 0, 0, 0.08)',
+                                        boxSizing: 'border-box'
+                                    }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                            <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.84rem', whiteSpace: 'nowrap' }}>
+                                                Total Shifts Required
+                                            </div>
+                                            <span style={{ fontSize: '0.68rem', background: '#cbd5e1', color: '#1e293b', padding: '2px 6px', borderRadius: '4px', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                                Sum All Sites
+                                            </span>
+                                        </div>
+                                    </td>
+                                    {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => {
+                                        const dayReq = grandDailySummary.dailyRequired[d] ?? 0;
+                                        const prevReq = d > 1 ? (grandDailySummary.dailyRequired[d - 1] ?? dayReq) : dayReq;
+                                        const changedHere = d > 1 && dayReq !== prevReq;
+                                        return (
+                                            <td
+                                                key={d}
+                                                title={changedHere ? `Requirement changed on Day ${d}: ${prevReq} → ${dayReq}` : undefined}
+                                                style={{
+                                                    padding: '4px',
+                                                    width: '34px',
+                                                    minWidth: '34px',
+                                                    maxWidth: '34px',
+                                                    height: '42px',
+                                                    verticalAlign: 'middle',
+                                                    borderRight: '1px solid #e2e8f0',
+                                                    borderLeft: changedHere ? '2px solid #f59e0b' : undefined,
+                                                    background: changedHere ? '#fef3c7' : '#f8fafc',
+                                                    color: changedHere ? '#92400e' : '#0f172a',
                                                     fontSize: '0.86rem',
                                                     fontWeight: 800,
                                                     boxSizing: 'border-box'
                                                 }}
                                             >
-                                                {grandDailySummary.totalRequiredDaily}
+                                                {dayReq}
                                             </td>
-                                        ))}
-                                        <td style={{
-                                            padding: '4px 6px',
-                                            width: '90px',
-                                            minWidth: '90px',
-                                            maxWidth: '90px',
-                                            height: '42px',
-                                            verticalAlign: 'middle',
-                                            borderLeft: '2px solid #cbd5e1',
-                                            background: '#f1f5f9',
-                                            color: '#0f172a',
-                                            fontWeight: 900,
-                                            fontSize: '0.9rem',
-                                            boxSizing: 'border-box'
-                                        }}>
-                                            {grandDailySummary.monthTotalRequired}
-                                        </td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
+                                        );
+                                    })}
+                                    <td style={{
+                                        padding: '4px 6px',
+                                        width: '90px',
+                                        minWidth: '90px',
+                                        maxWidth: '90px',
+                                        height: '42px',
+                                        verticalAlign: 'middle',
+                                        borderLeft: '2px solid #cbd5e1',
+                                        background: '#f1f5f9',
+                                        color: '#0f172a',
+                                        fontWeight: 900,
+                                        fontSize: '0.9rem',
+                                        boxSizing: 'border-box'
+                                    }}>
+                                        {grandDailySummary.monthTotalRequired}
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
                     </div>
                 </div>
             )}
@@ -1992,11 +2081,29 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                     <i className='bx bx-building'></i>
                                 </div>
                                 <div>
-                                    <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 800, letterSpacing: '0.3px', color: '#ffffff' }}>
-                                        {site.site_name}
-                                    </h3>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                        <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 800, letterSpacing: '0.3px', color: '#ffffff' }}>
+                                            {site.site_name}
+                                        </h3>
+                                        {site.inactive_effective_date && (
+                                            <span style={{
+                                                fontSize: '0.72rem',
+                                                fontWeight: 700,
+                                                padding: '2px 8px',
+                                                borderRadius: '999px',
+                                                background: site.is_active === false ? 'rgba(225, 29, 72, 0.9)' : 'rgba(245, 158, 11, 0.95)',
+                                                color: '#ffffff',
+                                                letterSpacing: '0.2px',
+                                            }}>
+                                                Inactive from {site.inactive_effective_date}
+                                            </span>
+                                        )}
+                                    </div>
                                     <span style={{ fontSize: '0.8rem', opacity: 0.9 }}>
-                                        Client: {site.customer_name} &nbsp;•&nbsp; <strong>{site.guards.length} Guards</strong>
+                                        Client: {site.customer_name} &nbsp;•&nbsp; <strong>{site.guards.filter(g => !g.is_relieved).length} Guards</strong>
+                                        {site.guards.some(g => g.is_relieved) && (
+                                            <span> &nbsp;•&nbsp; {site.guards.filter(g => g.is_relieved).length} Relieved (Past Duties)</span>
+                                        )}
                                     </span>
                                 </div>
                             </div>
@@ -2043,6 +2150,18 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                             return <strong>{fallbackStr}</strong>;
                                         })()}
                                     </div>
+                                    {site.requirement_periods && site.requirement_periods.length > 1 && (
+                                        <span style={{
+                                            fontSize: '0.72rem',
+                                            background: 'rgba(245, 158, 11, 0.92)',
+                                            color: '#ffffff',
+                                            padding: '2px 8px',
+                                            borderRadius: '999px',
+                                            fontWeight: 700
+                                        }} title="Requirement changed mid-month">
+                                            {site.requirement_periods.map(p => `D${p.start_day}–${p.end_day}: ${p.total_required}`).join(' → ')}
+                                        </span>
+                                    )}
                                 </div>
 
                                 {!isFrozen && (
@@ -2208,420 +2327,443 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                     No guards currently deployed at this site for {month}/{year}. {!isFrozen && <span>Click <strong>[ + Add Guard ]</strong> above to assign personnel.</span>}
                                 </div>
                             ) : (
-                                <div style={{ 
-                                    display: 'flex', 
-                                    width: '100%', 
-                                    maxWidth: '100%', 
-                                    position: 'relative',
-                                    boxSizing: 'border-box'
-                                }}>
-                                    {/* Left Frozen Pane (362px): # (40px), Code (72px), Desig (60px), Guard Name (190px) */}
-                                    <div style={{
-                                        width: '362px',
-                                        minWidth: '362px',
-                                        maxWidth: '362px',
-                                        flexShrink: 0,
-                                        background: '#ffffff',
-                                        borderRight: '2px solid #cbd5e1',
-                                        boxShadow: '4px 0 8px rgba(0, 0, 0, 0.08)',
-                                        zIndex: 5,
+                                <div
+                                    ref={(el) => { bodyRefs.current[site.site_id] = el; }}
+                                    onScroll={(e) => syncHeaderScroll(site.site_id, e.currentTarget.scrollLeft)}
+                                    style={{
+                                        width: '100%',
+                                        maxWidth: '100%',
+                                        overflowX: 'auto',
+                                        position: 'relative',
+                                        background: 'var(--color-surface, #ffffff)',
+                                        boxSizing: 'border-box'
+                                    }}
+                                >
+                                    <table style={{
+                                        width: `${362 + daysInMonth * 34 + 296}px`,
+                                        minWidth: `${362 + daysInMonth * 34 + 296}px`,
+                                        maxWidth: `${362 + daysInMonth * 34 + 296}px`,
+                                        tableLayout: 'fixed',
+                                        borderCollapse: 'separate',
+                                        borderSpacing: 0,
+                                        fontSize: '0.82rem',
+                                        textAlign: 'center',
                                         boxSizing: 'border-box'
                                     }}>
-                                        <table style={{
-                                            width: '362px',
-                                            minWidth: '362px',
-                                            maxWidth: '362px',
-                                            tableLayout: 'fixed',
-                                            borderCollapse: 'separate',
-                                            borderSpacing: 0,
-                                            fontSize: '0.82rem',
-                                            textAlign: 'center',
-                                            boxSizing: 'border-box'
-                                        }}>
-                                            <colgroup>
-                                                <col style={{ width: '40px' }} />
-                                                <col style={{ width: '72px' }} />
-                                                <col style={{ width: '60px' }} />
-                                                <col style={{ width: '190px' }} />
-                                            </colgroup>
-                                            <tbody>
-                                                {site.guards.map((guard, idx) => {
-                                                    const rowKey = `${site.site_id}_${guard.employee_id}`;
-                                                    const isHovered = (hoveredRowKey === rowKey);
-                                                    const rowBg = isHovered ? '#f1f5f9' : (idx % 2 === 0 ? '#ffffff' : '#f8fafc');
-                                                    return (
-                                                        <tr
-                            key={guard.employee_id}
-                            onMouseEnter={() => setHoveredRowKey(rowKey)}
-                            onMouseLeave={() => setHoveredRowKey(null)}
-                            style={{ height: '44px', background: rowBg, transition: 'background-color 0.1s ease' }}
-                        >
-                            <td style={{
-                                padding: '6px 4px',
-                                width: '40px',
-                                minWidth: '40px',
-                                maxWidth: '40px',
-                                height: '44px',
-                                color: '#94a3b8',
-                                fontWeight: 600,
-                                textAlign: 'center',
-                                verticalAlign: 'middle',
-                                borderBottom: '1px solid #e2e8f0',
-                                borderRight: '1px solid #e2e8f0',
-                                boxSizing: 'border-box'
-                            }}>
-                                {idx + 1}
-                            </td>
-                            <td style={{
-                                padding: '6px 8px',
-                                width: '72px',
-                                minWidth: '72px',
-                                maxWidth: '72px',
-                                height: '44px',
-                                fontWeight: 800,
-                                color: '#0284c7',
-                                textAlign: 'left',
-                                verticalAlign: 'middle',
-                                borderBottom: '1px solid #e2e8f0',
-                                borderRight: '1px solid #e2e8f0',
-                                boxSizing: 'border-box'
-                            }}>
-                                {guard.employee_code}
-                            </td>
-                            <td style={{
-                                padding: '4px 2px',
-                                width: '60px',
-                                minWidth: '60px',
-                                maxWidth: '60px',
-                                height: '44px',
-                                textAlign: 'center',
-                                verticalAlign: 'middle',
-                                borderBottom: '1px solid #e2e8f0',
-                                borderRight: '1px solid #e2e8f0',
-                                boxSizing: 'border-box'
-                            }}>
-                                {(() => {
-                                    const dCode = normalizeDesigCode(guard.designation_full, guard.designation);
-                                    const style = getDesigBadgeStyle(dCode);
-                                    const sub = getGuardSubBadge(guard, site.requirements);
-                                    const subStyle = sub ? getSubBadgeStyle(sub) : null;
-                                    return (
-                                        <div style={{
-                                            display: 'inline-flex',
-                                            flexDirection: 'column',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            gap: '2px',
-                                            lineHeight: 1
-                                        }}>
-                                            <span style={{ 
-                                                padding: '2px 6px', 
-                                                borderRadius: '4px', 
-                                                fontSize: '0.72rem', 
-                                                fontWeight: 800, 
-                                                background: style.bg, 
-                                                color: style.color, 
-                                                border: `1px solid ${style.border}`, 
-                                                letterSpacing: '0.3px', 
-                                                lineHeight: 1.1 
-                                            }}>
-                                                {dCode}
-                                            </span>
-                                            {sub && subStyle && (
-                                                <span 
-                                                    title={`${dCode} (${subStyle.label})`} 
-                                                    style={{ 
-                                                        padding: '1px 4px', 
-                                                        borderRadius: '3px', 
-                                                        fontSize: '0.58rem', 
-                                                        fontWeight: 800, 
-                                                        letterSpacing: '0.4px', 
-                                                        lineHeight: 1, 
-                                                        background: subStyle.bg, 
-                                                        color: subStyle.color, 
-                                                        border: `1px solid ${subStyle.border}`, 
-                                                        boxShadow: '0 1px 2px rgba(0,0,0,0.04)' 
+                                        <colgroup>
+                                            <col style={{ width: '40px' }} />
+                                            <col style={{ width: '72px' }} />
+                                            <col style={{ width: '60px' }} />
+                                            <col style={{ width: '190px' }} />
+                                            {Array.from({ length: daysInMonth }).map((_, i) => (
+                                                <col key={i} style={{ width: '34px' }} />
+                                            ))}
+                                            <col style={{ width: '40px' }} />
+                                            <col style={{ width: '40px' }} />
+                                            <col style={{ width: '40px' }} />
+                                            <col style={{ width: '40px' }} />
+                                            <col style={{ width: '45px' }} />
+                                            <col style={{ width: '55px' }} />
+                                            <col style={{ width: '36px' }} />
+                                        </colgroup>
+                                        <tbody>
+                                            {site.guards.map((guard, idx) => {
+                                                const rowKey = `${site.site_id}_${guard.employee_id}`;
+                                                const isHovered = (hoveredRowKey === rowKey);
+                                                const rowBg = isHovered ? '#f1f5f9' : (idx % 2 === 0 ? '#ffffff' : '#f8fafc');
+                                                return (
+                                                    <tr
+                                                        key={guard.employee_id}
+                                                        onMouseEnter={() => setHoveredRowKey(rowKey)}
+                                                        onMouseLeave={() => setHoveredRowKey(null)}
+                                                        style={{ height: '44px', background: rowBg, transition: 'background-color 0.1s ease' }}
+                                                    >
+                                                        <td style={{
+                                                            position: 'sticky',
+                                                            left: 0,
+                                                            zIndex: 5,
+                                                            padding: '4px',
+                                                            width: '40px',
+                                                            minWidth: '40px',
+                                                            maxWidth: '40px',
+                                                            height: '44px',
+                                                            color: '#94a3b8',
+                                                            fontWeight: 600,
+                                                            textAlign: 'center',
+                                                            verticalAlign: 'middle',
+                                                            background: rowBg,
+                                                            borderBottom: '1px solid #e2e8f0',
+                                                            borderRight: '1px solid #e2e8f0',
+                                                            boxSizing: 'border-box'
+                                                        }}>
+                                                            {idx + 1}
+                                                        </td>
+                                                        <td style={{
+                                                            position: 'sticky',
+                                                            left: '40px',
+                                                            zIndex: 5,
+                                                            padding: '4px 8px',
+                                                            width: '72px',
+                                                            minWidth: '72px',
+                                                            maxWidth: '72px',
+                                                            height: '44px',
+                                                            fontWeight: 800,
+                                                            color: '#0284c7',
+                                                            textAlign: 'left',
+                                                            verticalAlign: 'middle',
+                                                            background: rowBg,
+                                                            borderBottom: '1px solid #e2e8f0',
+                                                            borderRight: '1px solid #e2e8f0',
+                                                            whiteSpace: 'nowrap',
+                                                            overflow: 'hidden',
+                                                            textOverflow: 'ellipsis',
+                                                            boxSizing: 'border-box'
+                                                        }}>
+                                                            {guard.employee_code}
+                                                        </td>
+                                                        <td style={{
+                                                            position: 'sticky',
+                                                            left: '112px',
+                                                            zIndex: 5,
+                                                            padding: '2px',
+                                                            width: '60px',
+                                                            minWidth: '60px',
+                                                            maxWidth: '60px',
+                                                            height: '44px',
+                                                            textAlign: 'center',
+                                                            verticalAlign: 'middle',
+                                                            background: rowBg,
+                                                            borderBottom: '1px solid #e2e8f0',
+                                                            borderRight: '1px solid #e2e8f0',
+                                                            boxSizing: 'border-box'
+                                                        }}>
+                                                            {(() => {
+                                                                const dCode = normalizeDesigCode(guard.designation_full, guard.designation);
+                                                                const style = getDesigBadgeStyle(dCode);
+                                                                const sub = getGuardSubBadge(guard, site.requirements);
+                                                                const subStyle = sub ? getSubBadgeStyle(sub) : null;
+                                                                return (
+                                                                    <div style={{
+                                                                        display: 'inline-flex',
+                                                                        flexDirection: 'column',
+                                                                        alignItems: 'center',
+                                                                        justifyContent: 'center',
+                                                                        gap: '2px',
+                                                                        lineHeight: 1
+                                                                    }}>
+                                                                        <span style={{
+                                                                            padding: '2px 6px',
+                                                                            borderRadius: '4px',
+                                                                            fontSize: '0.72rem',
+                                                                            fontWeight: 800,
+                                                                            background: style.bg,
+                                                                            color: style.color,
+                                                                            border: `1px solid ${style.border}`,
+                                                                            letterSpacing: '0.3px',
+                                                                            lineHeight: 1.1
+                                                                        }}>
+                                                                            {dCode}
+                                                                        </span>
+                                                                        {sub && subStyle && (
+                                                                            <span
+                                                                                title={`${dCode} (${subStyle.label})`}
+                                                                                style={{
+                                                                                    padding: '1px 4px',
+                                                                                    borderRadius: '3px',
+                                                                                    fontSize: '0.58rem',
+                                                                                    fontWeight: 800,
+                                                                                    letterSpacing: '0.4px',
+                                                                                    lineHeight: 1,
+                                                                                    background: subStyle.bg,
+                                                                                    color: subStyle.color,
+                                                                                    border: `1px solid ${subStyle.border}`,
+                                                                                    boxShadow: '0 1px 2px rgba(0,0,0,0.04)'
+                                                                                }}
+                                                                            >
+                                                                                {sub}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                );
+                                                            })()}
+                                                        </td>
+                                                        <td style={{
+                                                            position: 'sticky',
+                                                            left: '172px',
+                                                            zIndex: 5,
+                                                            padding: '4px 12px',
+                                                            width: '190px',
+                                                            minWidth: '190px',
+                                                            maxWidth: '190px',
+                                                            height: '44px',
+                                                            textAlign: 'left',
+                                                            verticalAlign: 'middle',
+                                                            fontWeight: 700,
+                                                            color: 'var(--color-text, #0f172a)',
+                                                            background: rowBg,
+                                                            whiteSpace: 'nowrap',
+                                                            overflow: 'hidden',
+                                                            textOverflow: 'ellipsis',
+                                                            borderBottom: '1px solid #e2e8f0',
+                                                            borderRight: '2px solid #cbd5e1',
+                                                            boxShadow: '4px 0 8px -2px rgba(0, 0, 0, 0.08)',
+                                                            boxSizing: 'border-box'
+                                                        }} title={guard.name}>
+                                                            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', overflow: 'hidden' }}>
+                                                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', opacity: guard.is_relieved ? 0.72 : 1 }}>
+                                                                    {guard.name}
+                                                                </span>
+                                                                {guard.is_relieved ? (
+                                                                    <span
+                                                                        style={{
+                                                                            display: 'inline-flex',
+                                                                            alignItems: 'center',
+                                                                            gap: '2px',
+                                                                            fontSize: '0.6rem',
+                                                                            fontWeight: 800,
+                                                                            padding: '1px 5px',
+                                                                            borderRadius: '4px',
+                                                                            background: '#fef3c7',
+                                                                            color: '#92400e',
+                                                                            border: '1px solid #fcd34d',
+                                                                            textTransform: 'uppercase',
+                                                                            flexShrink: 0,
+                                                                            letterSpacing: '0.3px'
+                                                                        }}
+                                                                        title={`Relieved from ${site.site_name} effective ${guard.relieved_date || 'N/A'}${guard.current_deployed_site_name ? ` — Currently deployed at ${guard.current_deployed_site_name}` : ''}`}
+                                                                    >
+                                                                        Relieved
+                                                                    </span>
+                                                                ) : guard.is_restricted ? (
+                                                                    <span
+                                                                        style={{
+                                                                            display: 'inline-flex',
+                                                                            alignItems: 'center',
+                                                                            gap: '2px',
+                                                                            fontSize: '0.62rem',
+                                                                            fontWeight: 800,
+                                                                            padding: '1px 5px',
+                                                                            borderRadius: '4px',
+                                                                            background: '#fff1f2',
+                                                                            color: '#e11d48',
+                                                                            border: '1px solid #fecdd3',
+                                                                            textTransform: 'uppercase',
+                                                                            flexShrink: 0,
+                                                                            letterSpacing: '0.3px'
+                                                                        }}
+                                                                        title="Restricted Guard: Locked to this location exclusively by HR"
+                                                                    >
+                                                                        <i className='bx bx-lock-alt' style={{ fontSize: '0.7rem' }}></i> Restricted
+                                                                    </span>
+                                                                ) : null}
+                                                            </div>
+                                                        </td>
+
+                                                        {/* Days 1 to 31 Interactive Input Cells */}
+                                                        {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => {
+                                                            const cellVal = guard.days[String(d)] || '';
+                                                            const isDayClosed = isDayLockedByInactivation(site, d);
+                                                            const isDayRelieved = isDayLockedByRelief(guard, d);
+                                                            const isCellLocked = isFrozen || isDayClosed || isDayRelieved;
+
+                                                            let cellBg = 'transparent';
+                                                            let cellColor = '#334155';
+
+                                                            if (cellVal === 'P' || cellVal === '1') {
+                                                                cellBg = '#dcfce7';
+                                                                cellColor = '#15803d';
+                                                            } else if (cellVal === 'O' || cellVal === 'OT') {
+                                                                cellBg = '#dbeafe';
+                                                                cellColor = '#1d4ed8';
+                                                            } else if (cellVal === 'OD') {
+                                                                cellBg = '#ede9fe';
+                                                                cellColor = '#6d28d9';
+                                                            } else if (cellVal === 'PO') {
+                                                                cellBg = '#f3e8ff';
+                                                                cellColor = '#7e22ce';
+                                                            } else if (cellVal === 'POD') {
+                                                                cellBg = '#fae8ff';
+                                                                cellColor = '#a21caf';
+                                                            } else if (cellVal === 'WP' || cellVal === 'D' || cellVal === 'WO+OT' || cellVal === 'DS') {
+                                                                cellBg = '#ccfbf1';
+                                                                cellColor = '#0f766e';
+                                                            } else if (cellVal === 'W' || cellVal === 'WO') {
+                                                                cellBg = '#f1f5f9';
+                                                                cellColor = '#64748b';
+                                                            } else if (cellVal === 'A') {
+                                                                cellBg = '#fee2e2';
+                                                                cellColor = '#b91c1c';
+                                                            } else if (['L', 'PL', 'SL'].includes(cellVal)) {
+                                                                cellBg = '#fdf2f8';
+                                                                cellColor = '#db2777';
+                                                            }
+                                                            if (isDayClosed || isDayRelieved) {
+                                                                cellBg = '#e2e8f0';
+                                                                cellColor = '#94a3b8';
+                                                            }
+
+                                                            return (
+                                                                <td
+                                                                    key={d}
+                                                                    title={
+                                                                        isDayClosed
+                                                                            ? `Location inactive effective ${site.inactive_effective_date} — editing/deleting blocked from this date onward`
+                                                                            : isDayRelieved
+                                                                                ? `Guard relieved from this site on ${guard.relieved_date}`
+                                                                                : undefined
+                                                                    }
+                                                                    style={{
+                                                                        padding: '2px',
+                                                                        width: '34px',
+                                                                        minWidth: '34px',
+                                                                        maxWidth: '34px',
+                                                                        height: '44px',
+                                                                        verticalAlign: 'middle',
+                                                                        borderBottom: '1px solid #e2e8f0',
+                                                                        borderRight: '1px solid #e2e8f0',
+                                                                        background: cellBg,
+                                                                        opacity: (isDayClosed || isDayRelieved) ? 0.65 : 1,
+                                                                        position: 'relative',
+                                                                        boxSizing: 'border-box'
+                                                                    }}
+                                                                >
+                                                                    <input
+                                                                        type="text"
+                                                                        value={cellVal}
+                                                                        disabled={isCellLocked}
+                                                                        readOnly={isCellLocked}
+                                                                        onChange={(e) => handleCellChange(site.site_id, guard.employee_id, d, e.target.value)}
+                                                                        style={{
+                                                                            width: '100%',
+                                                                            height: '28px',
+                                                                            background: 'transparent',
+                                                                            border: 'none',
+                                                                            textAlign: 'center',
+                                                                            color: cellColor,
+                                                                            fontWeight: 800,
+                                                                            fontSize: '0.85rem',
+                                                                            outline: 'none',
+                                                                            cursor: isCellLocked ? 'not-allowed' : 'pointer'
+                                                                        }}
+                                                                    />
+                                                                </td>
+                                                            );
+                                                        })}
+
+                                                        <td style={{ padding: '4px', width: '40px', minWidth: '40px', maxWidth: '40px', height: '44px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0', borderLeft: '2px solid #cbd5e1', fontWeight: 800, color: '#15803d', background: '#f0fdf4', boxSizing: 'border-box' }}>{guard.total_present}</td>
+                                                        <td style={{ padding: '4px', width: '40px', minWidth: '40px', maxWidth: '40px', height: '44px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0', fontWeight: 800, color: '#2563eb', background: '#eff6ff', boxSizing: 'border-box' }}>{guard.total_ot}</td>
+                                                        <td style={{ padding: '4px', width: '40px', minWidth: '40px', maxWidth: '40px', height: '44px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0', fontWeight: 800, color: '#6d28d9', background: '#f5f3ff', boxSizing: 'border-box' }}>{guard.total_od || 0}</td>
+                                                        <td style={{ padding: '4px', width: '40px', minWidth: '40px', maxWidth: '40px', height: '44px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0', fontWeight: 800, color: '#0f766e', background: '#f0fdfa', boxSizing: 'border-box' }}>{guard.total_ds}</td>
+                                                        <td style={{ padding: '4px', width: '45px', minWidth: '45px', maxWidth: '45px', height: '44px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0', fontWeight: 700, color: '#64748b', boxSizing: 'border-box' }}>{guard.total_wo + guard.total_leave}</td>
+                                                        <td style={{ padding: '4px', width: '55px', minWidth: '55px', maxWidth: '55px', height: '44px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0', fontWeight: 800, color: '#059669', background: '#ecfdf5', boxSizing: 'border-box' }}>{guard.payable_days}</td>
+                                                        <td style={{ padding: '4px', width: '36px', minWidth: '36px', maxWidth: '36px', height: '44px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0', boxSizing: 'border-box' }}>
+                                                            {!isFrozen ? (
+                                                                guard.is_relieved ? (
+                                                                    <span
+                                                                        style={{ color: '#d97706', fontSize: '1.05rem', display: 'inline-flex', alignItems: 'center' }}
+                                                                        title={`Relieved on ${guard.relieved_date || 'N/A'} — past earned duties preserved`}
+                                                                    >
+                                                                        <i className='bx bx-history'></i>
+                                                                    </span>
+                                                                ) : guard.is_restricted ? (
+                                                                    <button
+                                                                        disabled
+                                                                        style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'not-allowed', padding: '2px', fontSize: '1.1rem' }}
+                                                                        title="Restricted Guard: Operations cannot remove this employee. Only HR has authority to relieve or reassign."
+                                                                    >
+                                                                        <i className='bx bx-lock-alt' style={{ color: '#e11d48' }}></i>
+                                                                    </button>
+                                                                ) : (
+                                                                    <button
+                                                                        onClick={() => handleRemoveGuard(site.site_id, guard.employee_id, guard.name)}
+                                                                        style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', padding: '2px', fontSize: '1.1rem' }}
+                                                                        title="Remove Guard from site roster"
+                                                                    >
+                                                                        <i className='bx bx-trash'></i>
+                                                                    </button>
+                                                                )
+                                                            ) : (
+                                                                <i className='bx bx-lock-alt' style={{ color: '#94a3b8', fontSize: '0.95rem' }} title="Month is frozen (Locked)"></i>
+                                                            )}
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })}
+
+                                            {/* Red Paid Vacations Summary Row */}
+                                            <tr style={{ background: '#fef2f2', color: '#b91c1c', fontWeight: 800, height: '38px' }}>
+                                                <td
+                                                    colSpan={4}
+                                                    style={{
+                                                        position: 'sticky',
+                                                        left: 0,
+                                                        zIndex: 5,
+                                                        width: '362px',
+                                                        minWidth: '362px',
+                                                        maxWidth: '362px',
+                                                        padding: '6px 14px',
+                                                        textAlign: 'left',
+                                                        verticalAlign: 'middle',
+                                                        height: '38px',
+                                                        background: '#fef2f2',
+                                                        borderTop: '2px solid #fca5a5',
+                                                        borderBottom: '1px solid #fecaca',
+                                                        borderRight: '2px solid #cbd5e1',
+                                                        boxShadow: '4px 0 8px -2px rgba(0, 0, 0, 0.08)',
+                                                        whiteSpace: 'nowrap',
+                                                        boxSizing: 'border-box'
                                                     }}
                                                 >
-                                                    {sub}
-                                                </span>
-                                            )}
-                                        </div>
-                                    );
-                                })()}
-                            </td>
-                            <td style={{
-                                padding: '6px 12px',
-                                width: '190px',
-                                minWidth: '190px',
-                                maxWidth: '190px',
-                                height: '44px',
-                                textAlign: 'left',
-                                verticalAlign: 'middle',
-                                fontWeight: 700,
-                                color: 'var(--color-text, #0f172a)',
-                                whiteSpace: 'nowrap',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                borderBottom: '1px solid #e2e8f0',
-                                boxSizing: 'border-box'
-                            }} title={guard.name}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', overflow: 'hidden' }}>
-                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                        {guard.name}
-                                    </span>
-                                    {guard.is_restricted && (
-                                        <span
-                                            style={{
-                                                display: 'inline-flex',
-                                                alignItems: 'center',
-                                                gap: '2px',
-                                                fontSize: '0.62rem',
-                                                fontWeight: 800,
-                                                padding: '1px 5px',
-                                                borderRadius: '4px',
-                                                background: '#fff1f2',
-                                                color: '#e11d48',
-                                                border: '1px solid #fecdd3',
-                                                textTransform: 'uppercase',
-                                                flexShrink: 0,
-                                                letterSpacing: '0.3px'
-                                            }}
-                                            title="Restricted Guard: Locked to this location exclusively by HR"
-                                        >
-                                            <i className='bx bx-lock-alt' style={{ fontSize: '0.7rem' }}></i> Restricted
-                                        </span>
-                                    )}
+                                                    Paid Vac / Leaves
+                                                </td>
+                                                {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => (
+                                                    <td key={d} style={{ padding: '4px', height: '38px', verticalAlign: 'middle', borderTop: '2px solid #fca5a5', borderBottom: '1px solid #fecaca', borderRight: '1px solid #fecaca', width: '34px', minWidth: '34px', maxWidth: '34px', boxSizing: 'border-box' }}>
+                                                        {site.daily_vacations[String(d)] || 0}
+                                                    </td>
+                                                ))}
+                                                <td colSpan={7} style={{ height: '38px', borderTop: '2px solid #fca5a5', borderBottom: '1px solid #fecaca', borderLeft: '2px solid #cbd5e1', background: '#fef2f2', boxSizing: 'border-box' }}></td>
+                                            </tr>
+
+                                            {/* Daily Shifts Fulfilled Row */}
+                                            <tr style={{ background: '#ecfdf5', color: '#047857', fontWeight: 900, height: '38px' }}>
+                                                <td
+                                                    colSpan={4}
+                                                    style={{
+                                                        position: 'sticky',
+                                                        left: 0,
+                                                        zIndex: 5,
+                                                        width: '362px',
+                                                        minWidth: '362px',
+                                                        maxWidth: '362px',
+                                                        padding: '6px 14px',
+                                                        textAlign: 'left',
+                                                        verticalAlign: 'middle',
+                                                        height: '38px',
+                                                        background: '#ecfdf5',
+                                                        borderTop: '2px solid #6ee7b7',
+                                                        borderBottom: '1px solid #a7f3d0',
+                                                        borderRight: '2px solid #cbd5e1',
+                                                        boxShadow: '4px 0 8px -2px rgba(0, 0, 0, 0.08)',
+                                                        boxSizing: 'border-box'
+                                                    }}
+                                                >
+                                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', whiteSpace: 'nowrap' }}>
+                                                        <span>Total Shifts Fulfilled</span>
+                                                        <span style={{ fontSize: '0.68rem', fontWeight: 700, opacity: 0.85, background: 'rgba(5, 150, 105, 0.15)', padding: '2px 6px', borderRadius: '4px', whiteSpace: 'nowrap' }}>
+                                                            P=1 | W=1 | WP=2 | PO=2 | POD=2
+                                                        </span>
+                                                    </div>
+                                                </td>
+                                                {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => (
+                                                    <td key={d} style={{ padding: '4px', height: '38px', verticalAlign: 'middle', borderTop: '2px solid #6ee7b7', borderBottom: '1px solid #a7f3d0', borderRight: '1px solid #a7f3d0', width: '34px', minWidth: '34px', maxWidth: '34px', boxSizing: 'border-box' }}>
+                                                        {site.daily_totals[String(d)] || 0}
+                                                    </td>
+                                                ))}
+                                                <td colSpan={7} style={{ height: '38px', borderTop: '2px solid #6ee7b7', borderBottom: '1px solid #a7f3d0', borderLeft: '2px solid #cbd5e1', background: '#ecfdf5', boxSizing: 'border-box' }}></td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
                                 </div>
-                            </td>
-                        </tr>
-                    );
-                })}
-
-                {/* Red Paid Vacations Summary Row (Left side label) */}
-                <tr style={{ background: '#fef2f2', color: '#b91c1c', fontWeight: 800, height: '38px' }}>
-                    <td 
-                        colSpan={4} 
-                        style={{ 
-                            padding: '8px 14px', 
-                            textAlign: 'left', 
-                            verticalAlign: 'middle',
-                            height: '38px',
-                            borderTop: '2px solid #fca5a5',
-                            borderBottom: '1px solid #fecaca',
-                            boxSizing: 'border-box'
-                        }}
-                    >
-                        Paid Vac / Leaves
-                    </td>
-                </tr>
-
-                {/* Daily Shifts Fulfilled Row (Left side label) */}
-                <tr style={{ background: '#ecfdf5', color: '#047857', fontWeight: 900, height: '38px' }}>
-                    <td 
-                        colSpan={4} 
-                        style={{ 
-                            padding: '8px 14px', 
-                            textAlign: 'left', 
-                            verticalAlign: 'middle',
-                            height: '38px',
-                            borderTop: '2px solid #6ee7b7',
-                            borderBottom: '1px solid #a7f3d0',
-                            boxSizing: 'border-box'
-                        }}
-                    >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                            <span>Total Shifts Fulfilled</span>
-                            <span style={{ fontSize: '0.7rem', fontWeight: 700, opacity: 0.85, background: 'rgba(5, 150, 105, 0.15)', padding: '2px 6px', borderRadius: '4px' }}>
-                                P=1 | W=1 | WP=2 | PO=2 | POD=2
-                            </span>
-                        </div>
-                    </td>
-                </tr>
-            </tbody>
-        </table>
-    </div>
-
-    {/* Right Scrollable Pane (Days 1..31 + Summaries) */}
-    <div 
-        ref={(el) => { bodyRefs.current[site.site_id] = el; }}
-        onScroll={(e) => syncHeaderScroll(site.site_id, e.currentTarget.scrollLeft)}
-        style={{ 
-            flex: '1 1 0px', 
-            minWidth: 0,
-            maxWidth: '100%',
-            overflowX: 'auto', 
-            background: 'var(--color-surface, #ffffff)',
-            boxSizing: 'border-box'
-        }}
-    >
-        <table style={{ 
-            width: `${daysInMonth * 34 + 296}px`, 
-            minWidth: `${daysInMonth * 34 + 296}px`, 
-            maxWidth: `${daysInMonth * 34 + 296}px`, 
-            borderCollapse: 'separate', 
-            borderSpacing: 0, 
-            fontSize: '0.82rem', 
-            textAlign: 'center',
-            tableLayout: 'fixed',
-            boxSizing: 'border-box'
-        }}>
-            <colgroup>
-                {Array.from({ length: daysInMonth }).map((_, i) => (
-                    <col key={i} style={{ width: '34px' }} />
-                ))}
-                <col style={{ width: '40px' }} />
-                <col style={{ width: '40px' }} />
-                <col style={{ width: '40px' }} />
-                <col style={{ width: '40px' }} />
-                <col style={{ width: '45px' }} />
-                <col style={{ width: '55px' }} />
-                <col style={{ width: '36px' }} />
-            </colgroup>
-            <tbody>
-                {site.guards.map((guard, idx) => {
-                    const rowKey = `${site.site_id}_${guard.employee_id}`;
-                    const isHovered = (hoveredRowKey === rowKey);
-                    const rowBg = isHovered ? '#f1f5f9' : (idx % 2 === 0 ? '#ffffff' : '#f8fafc');
-                    return (
-                        <tr 
-                            key={guard.employee_id} 
-                            onMouseEnter={() => setHoveredRowKey(rowKey)}
-                            onMouseLeave={() => setHoveredRowKey(null)}
-                            style={{ height: '44px', background: rowBg, transition: 'background-color 0.1s ease' }}
-                        >
-                            {/* Days 1 to 31 Interactive Input Cells */}
-                            {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => {
-                                const cellVal = guard.days[String(d)] || '';
-
-                                let cellBg = 'transparent';
-                                let cellColor = '#334155';
-
-                                if (cellVal === 'P' || cellVal === '1') {
-                                    cellBg = '#dcfce7';
-                                    cellColor = '#15803d';
-                                } else if (cellVal === 'O' || cellVal === 'OT') {
-                                    cellBg = '#dbeafe';
-                                    cellColor = '#1d4ed8';
-                                } else if (cellVal === 'OD') {
-                                    cellBg = '#ede9fe';
-                                    cellColor = '#6d28d9';
-                                } else if (cellVal === 'PO') {
-                                    cellBg = '#f3e8ff';
-                                    cellColor = '#7e22ce';
-                                } else if (cellVal === 'POD') {
-                                    cellBg = '#fae8ff';
-                                    cellColor = '#a21caf';
-                                } else if (cellVal === 'WP' || cellVal === 'D' || cellVal === 'WO+OT' || cellVal === 'DS') {
-                                    cellBg = '#ccfbf1';
-                                    cellColor = '#0f766e';
-                                } else if (cellVal === 'W' || cellVal === 'WO') {
-                                    cellBg = '#f1f5f9';
-                                    cellColor = '#64748b';
-                                } else if (cellVal === 'A') {
-                                    cellBg = '#fee2e2';
-                                    cellColor = '#b91c1c';
-                                } else if (['L', 'PL', 'SL'].includes(cellVal)) {
-                                    cellBg = '#fdf2f8';
-                                    cellColor = '#db2777';
-                                }
-
-                                return (
-                                    <td 
-                                        key={d} 
-                                        style={{ 
-                                            padding: '2px', 
-                                            width: '34px',
-                                            minWidth: '34px',
-                                            maxWidth: '34px', 
-                                            height: '44px',
-                                            verticalAlign: 'middle',
-                                            borderBottom: '1px solid #e2e8f0',
-                                            borderRight: '1px solid #e2e8f0',
-                                            background: cellBg,
-                                            position: 'relative',
-                                            boxSizing: 'border-box'
-                                        }}
-                                    >
-                                        <input
-                                            type="text"
-                                            value={cellVal}
-                                            disabled={isFrozen}
-                                            readOnly={isFrozen}
-                                            onChange={(e) => handleCellChange(site.site_id, guard.employee_id, d, e.target.value)}
-                                            style={{
-                                                width: '100%',
-                                                height: '28px',
-                                                background: 'transparent',
-                                                border: 'none',
-                                                textAlign: 'center',
-                                                color: cellColor,
-                                                fontWeight: 800,
-                                                fontSize: '0.85rem',
-                                                outline: 'none',
-                                                cursor: isFrozen ? 'not-allowed' : 'pointer'
-                                            }}
-                                        />
-                                    </td>
-                                );
-                            })}
-
-                            <td style={{ padding: '6px 4px', width: '40px', minWidth: '40px', maxWidth: '40px', height: '44px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0', borderLeft: '2px solid #cbd5e1', fontWeight: 800, color: '#15803d', background: '#f0fdf4', boxSizing: 'border-box' }}>{guard.total_present}</td>
-                            <td style={{ padding: '6px 4px', width: '40px', minWidth: '40px', maxWidth: '40px', height: '44px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0', fontWeight: 800, color: '#2563eb', background: '#eff6ff', boxSizing: 'border-box' }}>{guard.total_ot}</td>
-                            <td style={{ padding: '6px 4px', width: '40px', minWidth: '40px', maxWidth: '40px', height: '44px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0', fontWeight: 800, color: '#6d28d9', background: '#f5f3ff', boxSizing: 'border-box' }}>{guard.total_od || 0}</td>
-                            <td style={{ padding: '6px 4px', width: '40px', minWidth: '40px', maxWidth: '40px', height: '44px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0', fontWeight: 800, color: '#0f766e', background: '#f0fdfa', boxSizing: 'border-box' }}>{guard.total_ds}</td>
-                            <td style={{ padding: '6px 4px', width: '45px', minWidth: '45px', maxWidth: '45px', height: '44px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0', fontWeight: 700, color: '#64748b', boxSizing: 'border-box' }}>{guard.total_wo + guard.total_leave}</td>
-                            <td style={{ padding: '6px 4px', width: '55px', minWidth: '55px', maxWidth: '55px', height: '44px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0', fontWeight: 800, color: '#059669', background: '#ecfdf5', boxSizing: 'border-box' }}>{guard.payable_days}</td>
-                            <td style={{ padding: '6px 4px', width: '36px', minWidth: '36px', maxWidth: '36px', height: '44px', verticalAlign: 'middle', borderBottom: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0', boxSizing: 'border-box' }}>
-                                {!isFrozen ? (
-                                    guard.is_restricted ? (
-                                        <button
-                                            disabled
-                                            style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'not-allowed', padding: '2px', fontSize: '1.1rem' }}
-                                            title="Restricted Guard: Operations cannot remove this employee. Only HR has authority to relieve or reassign."
-                                        >
-                                            <i className='bx bx-lock-alt' style={{ color: '#e11d48' }}></i>
-                                        </button>
-                                    ) : (
-                                        <button
-                                            onClick={() => handleRemoveGuard(site.site_id, guard.employee_id, guard.name)}
-                                            style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', padding: '2px', fontSize: '1.1rem' }}
-                                            title="Remove Guard from site roster"
-                                        >
-                                            <i className='bx bx-trash'></i>
-                                        </button>
-                                    )
-                                ) : (
-                                    <i className='bx bx-lock-alt' style={{ color: '#94a3b8', fontSize: '0.95rem' }} title="Month is frozen (Locked)"></i>
-                                )}
-                            </td>
-                        </tr>
-                    );
-                })}
-
-                {/* Red Paid Vacations Summary Row */}
-                <tr style={{ background: '#fef2f2', color: '#b91c1c', fontWeight: 800, height: '38px' }}>
-                    {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => (
-                        <td key={d} style={{ padding: '4px', height: '38px', verticalAlign: 'middle', borderTop: '2px solid #fca5a5', borderBottom: '1px solid #fecaca', borderRight: '1px solid #fecaca', width: '34px', minWidth: '34px', maxWidth: '34px', boxSizing: 'border-box' }}>
-                            {site.daily_vacations[String(d)] || 0}
-                        </td>
-                    ))}
-                    <td colSpan={7} style={{ height: '38px', borderTop: '2px solid #fca5a5', borderBottom: '1px solid #fecaca', borderLeft: '2px solid #cbd5e1', background: '#fef2f2', boxSizing: 'border-box' }}></td>
-                </tr>
-
-                {/* Daily Shifts Fulfilled Row */}
-                <tr style={{ background: '#ecfdf5', color: '#047857', fontWeight: 900, height: '38px' }}>
-                    {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(d => (
-                        <td key={d} style={{ padding: '4px', height: '38px', verticalAlign: 'middle', borderTop: '2px solid #6ee7b7', borderBottom: '1px solid #a7f3d0', borderRight: '1px solid #a7f3d0', width: '34px', minWidth: '34px', maxWidth: '34px', boxSizing: 'border-box' }}>
-                            {site.daily_totals[String(d)] || 0}
-                        </td>
-                    ))}
-                    <td colSpan={7} style={{ height: '38px', borderTop: '2px solid #6ee7b7', borderBottom: '1px solid #a7f3d0', borderLeft: '2px solid #cbd5e1', background: '#ecfdf5', boxSizing: 'border-box' }}></td>
-                </tr>
-            </tbody>
-        </table>
-    </div>
-</div>
                             )}
                         </div>
                     )}

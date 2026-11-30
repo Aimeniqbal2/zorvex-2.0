@@ -24,6 +24,7 @@ from billing.models import (
     ClientInvoice,
     ClientInvoiceLine,
     ClientInvoiceStatus,
+    RecoveryStatus,
 )
 from billing.services.invoice_template_service import (
     amount_to_words_pkr,
@@ -148,6 +149,54 @@ class InvoiceGeneratorService:
         invoice.save(update_fields=['status', 'issued_at', 'issued_by', 'updated_at'])
 
         logger.info("Issued ClientInvoice %s by %s", invoice.invoice_number, user)
+        return invoice
+
+    @classmethod
+    @transaction.atomic
+    def revert_invoice_to_draft(cls, invoice: ClientInvoice, user=None) -> ClientInvoice:
+        """
+        Reverses an ISSUED or SENT unpaid ClientInvoice back to DRAFT, removing it
+        from AR Recovery worklists and clearing issue/dispatch metadata.
+        """
+        if invoice.status == ClientInvoiceStatus.DRAFT:
+            raise ValidationError(
+                f"Invoice '{invoice.invoice_number}' is already in DRAFT status."
+            )
+        if invoice.status not in [ClientInvoiceStatus.ISSUED, ClientInvoiceStatus.SENT]:
+            raise ValidationError(
+                f"Cannot revert invoice '{invoice.invoice_number}' to Draft because its status is {invoice.status}."
+            )
+        if Decimal(str(invoice.paid_amount or 0)) > Decimal('0.00'):
+            raise ValidationError(
+                f"Cannot revert invoice '{invoice.invoice_number}' because payments totaling {invoice.paid_amount} have been recorded. Reverse receipts first."
+            )
+        if invoice.receipt_allocations.filter(
+            is_deleted=False,
+            receipt__is_deleted=False,
+        ).exclude(receipt__status='REVERSED').exists():
+            raise ValidationError(
+                f"Cannot revert invoice '{invoice.invoice_number}' because receipt allocations exist. Reverse the client receipt first."
+            )
+
+        invoice.status = ClientInvoiceStatus.DRAFT
+        invoice.recovery_status = RecoveryStatus.NOT_DUE
+        invoice.issued_at = None
+        invoice.issued_by = None
+        invoice.sent_at = None
+        invoice.sent_by = None
+        invoice.save(
+            update_fields=[
+                'status',
+                'recovery_status',
+                'issued_at',
+                'issued_by',
+                'sent_at',
+                'sent_by',
+                'updated_at',
+            ]
+        )
+
+        logger.info("Reverted ClientInvoice %s back to DRAFT by %s", invoice.invoice_number, user)
         return invoice
 
     @classmethod
@@ -584,6 +633,8 @@ class InvoiceGeneratorService:
         else:
             effective_tax_rate = Decimal('0.00')
 
+        is_cash_mode = (template_mode == 'CASH')
+        food_per_guard = Decimal('0.00')
         food_allowance = Decimal('0.00')
         try:
             from security_crm.models import ClientLocation
@@ -597,77 +648,133 @@ class InvoiceGeneratorService:
                             cloc = cand
                             break
             if cloc:
-                food_allowance = Decimal(str(cloc.food_allowance or 0)).quantize(Decimal('0.01'))
+                food_per_guard = Decimal(str(cloc.food_allowance or 0)).quantize(Decimal('0.01'))
         except Exception:
             pass
 
-        if sc_per_guard > 0 and total_guard_qty > 0:
-            total_service_charges = (sc_per_guard * total_guard_qty).quantize(Decimal('0.01'))
+        if food_per_guard > 0 and total_guard_qty > 0:
+            food_allowance = (food_per_guard * total_guard_qty).quantize(Decimal('0.01'))
 
-        # Calculate exact tax rate applied to Service Charges (e.g. 8.00% nominal SRB/PRA)
-        sc_tax_rate = nominal_tax_rate
-        if total_service_charges > 0 and tax_amt_dec > 0 and (nominal_tax_rate <= 0 or sc_tax_rate < 1):
-            sc_tax_rate = ((tax_amt_dec / total_service_charges) * Decimal('100.00')).quantize(Decimal('0.01'))
-        elif sc_tax_rate <= 0:
-            sc_tax_rate = effective_tax_rate
-
-        final_display_tax_rate = sc_tax_rate if (total_service_charges > 0) else (nominal_tax_rate if nominal_tax_rate > 0 else effective_tax_rate)
-
-        # Ensure Service Charges and Food Allowance are represented in flat_lines
-        has_sc_line = any(l.get('line_type') == 'SERVICE_CHARGES' or 'service charges' in (l.get('description') or '').lower() for l in flat_lines)
-        has_food_line = any(l.get('line_type') in ('FOOD_ALLOWANCE', 'ALLOWANCE') or 'food allowance' in (l.get('description') or '').lower() for l in flat_lines)
-
-        if not has_sc_line and total_service_charges > 0:
-            sc_tax_val = tax_amt_dec if sales_tax_basis == 'SERVICE_CHARGES' else Decimal('0.00')
-            sc_eff_r = sc_tax_rate if sales_tax_basis == 'SERVICE_CHARGES' else Decimal('0.00')
-            sc_dict = {
-                'id': f"sc-{invoice.id}",
-                'line_type': 'SERVICE_CHARGES',
-                'line_type_display': 'Service Charges',
-                'description': f"Service Charges: {int(total_guard_qty)} Guards @ Rs {sc_per_guard:,.0f} = Rs {total_service_charges:,.0f}",
-                'site_name': primary_site.name if primary_site else 'General Site',
-                'designation': None,
-                'billing_unit': 'MONTHLY',
-                'quantity': float(total_guard_qty),
-                'unit_price': float(sc_per_guard),
-                'unit_rate': float(sc_per_guard),
-                'line_subtotal': float(total_service_charges),
-                'subtotal': float(total_service_charges),
-                'tax_rate': float(sc_eff_r),
-                'tax_amount': float(sc_tax_val),
-                'total_amount': float(total_service_charges + sc_tax_val),
-            }
-            flat_lines.append(sc_dict)
+        if is_cash_mode:
+            sc_per_guard = Decimal('0.00')
+            total_service_charges = Decimal('0.00')
+            sc_tax_rate = Decimal('0.00')
+            final_display_tax_rate = Decimal('0.00')
+            # Exclude service charges and tax in CASH format
+            flat_lines = [
+                l for l in flat_lines
+                if l.get('line_type') != 'SERVICE_CHARGES' and 'service charges' not in (l.get('description') or '').lower()
+            ]
+            for l in flat_lines:
+                l['tax_rate'] = 0.0
+                l['tax_amount'] = 0.0
+                l['total_amount'] = l['line_subtotal']
             if invoice.status == ClientInvoiceStatus.DRAFT:
                 try:
-                    ClientInvoiceLine.objects.create(
-                        company=company,
-                        invoice=invoice,
-                        line_type='SERVICE_CHARGES',
-                        description=sc_dict['description'],
-                        site=primary_site,
-                        quantity=Decimal(str(total_guard_qty)),
-                        unit_rate=sc_per_guard,
-                        line_subtotal=total_service_charges,
-                        tax_rate=sc_eff_r,
-                        tax_amount=sc_tax_val,
-                        total_amount=total_service_charges + sc_tax_val,
-                    )
+                    invoice.lines.filter(is_deleted=False, line_type='SERVICE_CHARGES').delete()
                 except Exception:
                     pass
+        else:
+            if sc_per_guard > 0 and total_guard_qty > 0:
+                total_service_charges = (sc_per_guard * total_guard_qty).quantize(Decimal('0.01'))
 
-        if not has_food_line and food_allowance > 0:
+            # Calculate exact tax rate applied to Service Charges (e.g. 8.00% nominal SRB/PRA)
+            sc_tax_rate = nominal_tax_rate
+            if total_service_charges > 0 and tax_amt_dec > 0 and (nominal_tax_rate <= 0 or sc_tax_rate < 1):
+                sc_tax_rate = ((tax_amt_dec / total_service_charges) * Decimal('100.00')).quantize(Decimal('0.01'))
+            elif sc_tax_rate <= 0:
+                sc_tax_rate = effective_tax_rate
+
+            final_display_tax_rate = sc_tax_rate if (total_service_charges > 0) else (nominal_tax_rate if nominal_tax_rate > 0 else effective_tax_rate)
+
+            # Ensure Service Charges line is represented in flat_lines for CHEQUE
+            has_sc_line = any(l.get('line_type') == 'SERVICE_CHARGES' or 'service charges' in (l.get('description') or '').lower() for l in flat_lines)
+            if not has_sc_line and total_service_charges > 0:
+                sc_tax_val = tax_amt_dec if sales_tax_basis == 'SERVICE_CHARGES' else Decimal('0.00')
+                sc_eff_r = sc_tax_rate if sales_tax_basis == 'SERVICE_CHARGES' else Decimal('0.00')
+                sc_dict = {
+                    'id': f"sc-{invoice.id}",
+                    'line_type': 'SERVICE_CHARGES',
+                    'line_type_display': 'Service Charges',
+                    'description': f"Service Charges: {int(total_guard_qty)} Guards @ Rs {sc_per_guard:,.0f} = Rs {total_service_charges:,.0f}",
+                    'site_name': primary_site.name if primary_site else 'General Site',
+                    'designation': None,
+                    'billing_unit': 'MONTHLY',
+                    'quantity': float(total_guard_qty),
+                    'unit_price': float(sc_per_guard),
+                    'unit_rate': float(sc_per_guard),
+                    'line_subtotal': float(total_service_charges),
+                    'subtotal': float(total_service_charges),
+                    'tax_rate': float(sc_eff_r),
+                    'tax_amount': float(sc_tax_val),
+                    'total_amount': float(total_service_charges + sc_tax_val),
+                }
+                flat_lines.append(sc_dict)
+                if invoice.status == ClientInvoiceStatus.DRAFT:
+                    try:
+                        ClientInvoiceLine.objects.create(
+                            company=company,
+                            invoice=invoice,
+                            line_type='SERVICE_CHARGES',
+                            description=sc_dict['description'],
+                            site=primary_site,
+                            quantity=Decimal(str(total_guard_qty)),
+                            unit_rate=sc_per_guard,
+                            line_subtotal=total_service_charges,
+                            tax_rate=sc_eff_r,
+                            tax_amount=sc_tax_val,
+                            total_amount=total_service_charges + sc_tax_val,
+                        )
+                    except Exception:
+                        pass
+
+        # Ensure Food Allowance (strength * food_per_guard) is accurately represented in flat_lines
+        existing_food_line = next(
+            (l for l in flat_lines if l.get('line_type') in ('FOOD_ALLOWANCE', 'ALLOWANCE') or 'food allowance' in (l.get('description') or '').lower()),
+            None
+        )
+        site_label_disp = primary_site.name if primary_site else 'Location'
+        fa_desc_full = (
+            f"Food Allowance ({site_label_disp}): {int(total_guard_qty)} Guards @ Rs {food_per_guard:,.0f} = Rs {food_allowance:,.0f}"
+            if (food_per_guard > 0 and total_guard_qty > 0)
+            else f"Food Allowance ({site_label_disp})"
+        )
+
+        if existing_food_line and food_allowance > 0 and Decimal(str(existing_food_line.get('line_subtotal') or 0)).quantize(Decimal('0.01')) != food_allowance:
+            # Update stale single-unit Food Allowance line in-memory & DRAFT DB to strength * food_per_guard
+            existing_food_line['description'] = fa_desc_full
+            existing_food_line['quantity'] = float(total_guard_qty)
+            existing_food_line['unit_price'] = float(food_per_guard)
+            existing_food_line['unit_rate'] = float(food_per_guard)
+            existing_food_line['line_subtotal'] = float(food_allowance)
+            existing_food_line['subtotal'] = float(food_allowance)
+            existing_food_line['total_amount'] = float(food_allowance)
+            if invoice.status == ClientInvoiceStatus.DRAFT:
+                try:
+                    db_fa = invoice.lines.filter(is_deleted=False, line_type='FOOD_ALLOWANCE').first()
+                    if db_fa:
+                        db_fa.description = fa_desc_full
+                        db_fa.quantity = total_guard_qty
+                        db_fa.unit_rate = food_per_guard
+                        db_fa.line_subtotal = food_allowance
+                        db_fa.tax_rate = Decimal('0.00')
+                        db_fa.tax_amount = Decimal('0.00')
+                        db_fa.total_amount = food_allowance
+                        db_fa.save(update_fields=['description', 'quantity', 'unit_rate', 'line_subtotal', 'tax_rate', 'tax_amount', 'total_amount', 'updated_at'])
+                except Exception:
+                    pass
+        elif not existing_food_line and food_allowance > 0:
             food_dict = {
                 'id': f"food-{invoice.id}",
                 'line_type': 'FOOD_ALLOWANCE',
                 'line_type_display': 'Food Allowance',
-                'description': f"Food Allowance ({primary_site.name if primary_site else 'Location'})",
+                'description': fa_desc_full,
                 'site_name': primary_site.name if primary_site else 'General Site',
                 'designation': None,
                 'billing_unit': 'MONTHLY',
-                'quantity': 1.0,
-                'unit_price': float(food_allowance),
-                'unit_rate': float(food_allowance),
+                'quantity': float(total_guard_qty),
+                'unit_price': float(food_per_guard),
+                'unit_rate': float(food_per_guard),
                 'line_subtotal': float(food_allowance),
                 'subtotal': float(food_allowance),
                 'tax_rate': 0.0,
@@ -683,8 +790,8 @@ class InvoiceGeneratorService:
                         line_type='FOOD_ALLOWANCE',
                         description=food_dict['description'],
                         site=primary_site,
-                        quantity=Decimal('1.00'),
-                        unit_rate=food_allowance,
+                        quantity=total_guard_qty,
+                        unit_rate=food_per_guard,
                         line_subtotal=food_allowance,
                         tax_rate=Decimal('0.00'),
                         tax_amount=Decimal('0.00'),
@@ -693,15 +800,21 @@ class InvoiceGeneratorService:
                 except Exception:
                     pass
 
+        if food_allowance <= 0 and existing_food_line:
+            food_allowance = Decimal(str(existing_food_line.get('line_subtotal') or 0)).quantize(Decimal('0.01'))
+
         calc_subtotal = sum(Decimal(str(l['line_subtotal'])) for l in flat_lines).quantize(Decimal('0.01'))
-        calc_tax = Decimal(str(invoice.tax_amount or 0)).quantize(Decimal('0.01'))
+        calc_tax = Decimal('0.00') if is_cash_mode else Decimal(str(invoice.tax_amount or 0)).quantize(Decimal('0.01'))
         calc_grand = (calc_subtotal + calc_tax).quantize(Decimal('0.01'))
 
-        if invoice.status == ClientInvoiceStatus.DRAFT and (invoice.subtotal != calc_subtotal or invoice.grand_total != calc_grand):
+        if invoice.status == ClientInvoiceStatus.DRAFT and (
+            invoice.subtotal != calc_subtotal or invoice.tax_amount != calc_tax or invoice.grand_total != calc_grand
+        ):
             invoice.subtotal = calc_subtotal
+            invoice.tax_amount = calc_tax
             invoice.grand_total = calc_grand
             try:
-                invoice.save(update_fields=['subtotal', 'grand_total', 'updated_at'])
+                invoice.save(update_fields=['subtotal', 'tax_amount', 'grand_total', 'updated_at'])
             except Exception:
                 pass
 
@@ -836,6 +949,7 @@ class InvoiceGeneratorService:
                 'sheet_number': sheet.sheet_number if sheet else '',
             } if sheet else None,
             'sites_breakdown': site_groups,
+            'food_allowance_per_guard': float(food_per_guard),
             'food_allowance': float(food_allowance),
             'bank_details': bank_details,
             'templates': {
@@ -859,7 +973,16 @@ class InvoiceGeneratorService:
         sc = context['service_charges']
         curr = tpl.get('currency_label') or context['currency'] or 'PKR'
 
-        esc = html_escape.escape
+        raw_esc = html_escape.escape
+
+        def esc(val):
+            s = raw_esc(str(val or ''))
+            return re.sub(
+                r'(\d[\d,./:%-]*\d|\d+)',
+                r'<span style="font-family: Arial, \'Segoe UI\', sans-serif; font-variant-numeric: lining-nums tabular-nums;">\1</span>',
+                s,
+            )
+
         logo_src = tpl.get('custom_logo_url') or comp.get('logo_url') or ''
 
         # Format date dd-mm-yyyy and month label like "September - 2026"
@@ -871,7 +994,7 @@ class InvoiceGeneratorService:
         header_html = ""
         if tpl.get('show_header'):
             logo_block = (
-                f'<img src="{esc(logo_src)}" alt="Logo" style="max-height: 76px; max-width: 140px; object-fit: contain;" />'
+                f'<img src="{raw_esc(logo_src)}" alt="Logo" style="max-height: 76px; max-width: 140px; object-fit: contain;" />'
                 if (tpl.get('show_logo') and logo_src)
                 else f'<div style="font-size: 16px; font-weight: 800; color: #0f172a;">{esc(tpl.get("company_name") or comp["name"])}</div>'
             )
@@ -892,71 +1015,81 @@ class InvoiceGeneratorService:
 
         rows_html = ""
         display_lines = context.get('lines') or []
-        if not display_lines:
+
+        def _is_sc_line(ln):
+            return ln.get('line_type') == 'SERVICE_CHARGES' or 'service charges' in (ln.get('description') or '').lower()
+
+        def _is_food_line(ln):
+            return ln.get('line_type') in ('FOOD_ALLOWANCE', 'ALLOWANCE') or 'food allowance' in (ln.get('description') or '').lower()
+
+        staff_lines = [l for l in display_lines if not _is_sc_line(l) and not _is_food_line(l)]
+        food_lines = [l for l in display_lines if _is_food_line(l)]
+        sc_lines = [l for l in display_lines if _is_sc_line(l)] if mode == 'CHEQUE' else []
+
+        if not staff_lines:
             rows_html = f"""
             <tr>
-                <td style="border: 1px solid #0f172a; padding: 8px; text-align: center;">1</td>
+                <td style="border: 1px solid #0f172a; padding: 8px; text-align: center;">{esc('1')}</td>
                 <td style="border: 1px solid #0f172a; padding: 8px;">Security Services</td>
-                <td style="border: 1px solid #0f172a; padding: 8px; text-align: center;">1</td>
-                <td style="border: 1px solid #0f172a; padding: 8px; text-align: right;">{context['subtotal']:,.0f}</td>
-                <td style="border: 1px solid #0f172a; padding: 8px; text-align: right;">{context['subtotal']:,.0f}</td>
+                <td style="border: 1px solid #0f172a; padding: 8px; text-align: center;">{esc('1')}</td>
+                <td style="border: 1px solid #0f172a; padding: 8px; text-align: right;">{esc(f"{context['subtotal']:,.0f}")}</td>
+                <td style="border: 1px solid #0f172a; padding: 8px; text-align: right;">{esc(f"{context['subtotal']:,.0f}")}</td>
             </tr>
             """
         else:
-            for idx, ln in enumerate(display_lines, 1):
+            for idx, ln in enumerate(staff_lines, 1):
                 desc = re.sub(r'\s*\(CRM Rate[^)]*\)', '', ln.get('description') or '').strip()
                 rows_html += f"""
                 <tr>
-                    <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: center;">{idx}</td>
+                    <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: center;">{esc(idx)}</td>
                     <td style="border: 1px solid #0f172a; padding: 6px 8px;">{esc(desc)}</td>
-                    <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: center;">{ln['quantity']:g}</td>
-                    <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{ln['unit_rate']:,.0f}</td>
-                    <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{ln['line_subtotal']:,.0f}</td>
+                    <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: center;">{esc(f"{ln['quantity']:g}")}</td>
+                    <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{esc(f"{ln['unit_rate']:,.0f}")}</td>
+                    <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{esc(f"{ln['line_subtotal']:,.0f}")}</td>
                 </tr>
                 """
 
-        extra_rows_html = ""
-        has_sc_in_lines = any(l.get('line_type') == 'SERVICE_CHARGES' or 'service charges' in (l.get('description') or '').lower() for l in display_lines)
-        has_food_in_lines = any(l.get('line_type') in ('FOOD_ALLOWANCE', 'ALLOWANCE') or 'food allowance' in (l.get('description') or '').lower() for l in display_lines)
+        # Separate Summary / Add-on Rows after service descriptions (without S/No, all bordered)
+        summary_rows = []
         food_allowance_val = float(context.get('food_allowance') or 0)
-        next_sno = len(display_lines) + 1
+        food_rate_val = float(context.get('food_allowance_per_guard') or 0)
+        total_guard_cnt = float(sc.get('quantity') or sum(float(l.get('quantity') or 0) for l in staff_lines) or 1)
 
-        if not has_sc_in_lines and sc.get('has_breakdown') and sc.get('amount', 0) > 0:
-            extra_rows_html += f"""
-            <tr>
-                <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: center;">{next_sno}</td>
-                <td style="border: 1px solid #0f172a; padding: 6px 8px;">{esc(tpl.get('service_charges_label', 'Service Charges'))}: {sc['quantity']:g} Guards @ Rs {sc['per_guard']:,.0f}</td>
-                <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: center;">{sc['quantity']:g}</td>
-                <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{sc['per_guard']:,.0f}</td>
-                <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{sc['amount']:,.0f}</td>
-            </tr>
-            """
-            next_sno += 1
-
-        if not has_food_in_lines and food_allowance_val > 0:
-            extra_rows_html += f"""
-            <tr>
-                <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: center;">{next_sno}</td>
-                <td style="border: 1px solid #0f172a; padding: 6px 8px;">Food Allowance</td>
-                <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: center;">1</td>
-                <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{food_allowance_val:,.0f}</td>
-                <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{food_allowance_val:,.0f}</td>
-            </tr>
-            """
-            next_sno += 1
+        if food_lines:
+            for fl in food_lines:
+                desc = re.sub(r'\s*\(CRM Rate[^)]*\)', '', fl.get('description') or '').strip()
+                summary_rows.append((desc, f"{fl['quantity']:g}", f"{fl['unit_rate']:,.0f}", f"{fl['line_subtotal']:,.0f}"))
+        elif food_allowance_val > 0:
+            fa_q = total_guard_cnt if food_rate_val > 0 else 1
+            fa_r = food_rate_val if food_rate_val > 0 else food_allowance_val
+            summary_rows.append(("Food Allowance", f"{fa_q:g}", f"{fa_r:,.0f}", f"{food_allowance_val:,.0f}"))
 
         if mode == 'CHEQUE':
+            if sc_lines:
+                for sl in sc_lines:
+                    desc = re.sub(r'\s*\(CRM Rate[^)]*\)', '', sl.get('description') or '').strip()
+                    summary_rows.append((desc, f"{sl['quantity']:g}", f"{sl['unit_rate']:,.0f}", f"{sl['line_subtotal']:,.0f}"))
+            elif sc.get('has_breakdown') and sc.get('amount', 0) > 0:
+                sc_desc = f"{tpl.get('service_charges_label', 'Service Charges')}: {sc['quantity']:g} Guards @ Rs {sc['per_guard']:,.0f} = Rs {sc['amount']:,.0f}"
+                summary_rows.append((sc_desc, f"{sc['quantity']:g}", f"{sc['per_guard']:,.0f}", f"{sc['amount']:,.0f}"))
+
             if context['tax_amount'] > 0 or context['tax_rate'] > 0:
                 display_tax_rate = sc.get('sales_tax_rate') if (sc.get('has_breakdown') and sc.get('sales_tax_rate', 0) > 0) else context['tax_rate']
-                extra_rows_html += f"""
-                <tr>
-                    <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: center;">{next_sno}</td>
-                    <td style="border: 1px solid #0f172a; padding: 6px 8px;">{esc(tpl.get('sales_tax_label', 'Add: Sales Tax'))} {display_tax_rate:g}%</td>
-                    <td style="border: 1px solid #0f172a; padding: 6px 8px;"></td>
-                    <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{display_tax_rate:g}%</td>
-                    <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{context['tax_amount']:,.0f}</td>
-                </tr>
-                """
+                tax_desc = f"{tpl.get('sales_tax_label', 'Add: Sales Tax on Service')} {display_tax_rate:g}%"
+                summary_rows.append((tax_desc, "", f"{display_tax_rate:g}%", f"{context['tax_amount']:,.0f}"))
+
+        extra_rows_html = ""
+        for s_idx, (s_desc, s_qty, s_rate, s_amt) in enumerate(summary_rows):
+            top_b = "border-top: 2px solid #0f172a; " if s_idx == 0 else ""
+            extra_rows_html += f"""
+            <tr style="background: #f8fafc;">
+                <td style="border: 1px solid #0f172a; {top_b}padding: 6px 8px; text-align: center;"></td>
+                <td style="border: 1px solid #0f172a; {top_b}padding: 6px 8px; font-weight: 600;">{esc(s_desc)}</td>
+                <td style="border: 1px solid #0f172a; {top_b}padding: 6px 8px; text-align: center;">{esc(s_qty)}</td>
+                <td style="border: 1px solid #0f172a; {top_b}padding: 6px 8px; text-align: right;">{esc(s_rate)}</td>
+                <td style="border: 1px solid #0f172a; {top_b}padding: 6px 8px; text-align: right; font-weight: 600;">{esc(s_amt)}</td>
+            </tr>
+            """
 
         bank_html = ""
         if tpl.get('show_bank_details'):
@@ -1014,7 +1147,6 @@ class InvoiceGeneratorService:
             </td>
             """
 
-        contract_row = ""
         cust_ntn_row = (
             f'<tr><td style="padding: 2px 6px; font-weight: 600;">{esc(tpl.get("customer_ntn_label", "Customer NTN #"))}</td><td>: &nbsp;<strong>{esc(client.get("ntn", ""))}</strong></td></tr>'
             if tpl.get('show_customer_ntn') else ''
@@ -1025,7 +1157,7 @@ class InvoiceGeneratorService:
         <html>
         <head>
             <meta charset="utf-8"/>
-            <title>{esc(display_title)} {esc(invoice.invoice_number)}</title>
+            <title>{raw_esc(display_title)} {raw_esc(invoice.invoice_number)}</title>
         </head>
         <body style="font-family: Georgia, 'Times New Roman', serif; background: #ffffff; color: #0f172a; margin: 0; padding: 24px;">
             <div style="max-width: 780px; margin: 0 auto;">
@@ -1049,26 +1181,26 @@ class InvoiceGeneratorService:
                     </tr>
                 </table>
 
-                <table style="width: 100%; border-collapse: collapse; border: 2px solid #0f172a; font-size: 13px;">
+                <table style="width: 100%; border-collapse: collapse; border: 1.5px solid #0f172a; font-size: 13px;">
                     <thead>
                         <tr>
-                            <th style="border: 1px solid #0f172a; padding: 6px 8px; width: 48px;">{esc(tpl.get('col_sno_label', 'S/No'))}</th>
-                            <th style="border: 1px solid #0f172a; padding: 6px 8px;">{esc(tpl.get('col_description_label', 'Detail of Security Staff Provided'))}</th>
-                            <th style="border: 1px solid #0f172a; padding: 6px 8px; width: 64px;">{esc(tpl.get('col_qty_label', 'Qty'))}</th>
-                            <th style="border: 1px solid #0f172a; padding: 6px 8px; width: 110px;">{esc(tpl.get('col_rate_label', 'Rate'))}<br/><span style="font-size: 11px; font-weight: 400;">Per Head</span></th>
-                            <th style="border: 1px solid #0f172a; padding: 6px 8px; width: 120px;">{esc(tpl.get('col_amount_label', 'Amount'))}<br/><span style="font-size: 11px; font-weight: 400;">{esc(tpl.get('col_amount_sublabel', 'PKR Rupees'))}</span></th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px 8px; width: 48px;">{esc(tpl.get('col_sno_label', 'S/No'))}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px 8px;">{esc(tpl.get('col_description_label', 'Detail of Security Staff Provided'))}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px 8px; width: 64px;">{esc(tpl.get('col_qty_label', 'Qty'))}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px 8px; width: 110px;">{esc(tpl.get('col_rate_label', 'Rate'))}<br/><span style="font-size: 11px; font-weight: 400;">Per Head</span></th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px 8px; width: 120px;">{esc(tpl.get('col_amount_label', 'Amount'))}<br/><span style="font-size: 11px; font-weight: 400;">{esc(tpl.get('col_amount_sublabel', 'PKR Rupees'))}</span></th>
                         </tr>
                     </thead>
                     <tbody>
                         {rows_html}
                         {extra_rows_html}
                         <tr>
-                            <td colspan="4" style="border-top: 2px solid #0f172a; padding: 6px 8px; font-weight: 800;">TOTAL:</td>
-                            <td style="border-top: 2px solid #0f172a; border-left: 1px solid #0f172a; padding: 6px 8px; font-weight: 800;">{esc(curr)}</td>
+                            <td colspan="4" style="border: 1px solid #0f172a; border-top: 2px solid #0f172a; border-left: 1.5px solid #0f172a; padding: 6px 8px; font-weight: 800;">TOTAL:</td>
+                            <td style="border: 1px solid #0f172a; border-top: 2px solid #0f172a; border-right: 1.5px solid #0f172a; padding: 6px 8px; font-weight: 800;">{esc(curr)}</td>
                         </tr>
                         <tr>
-                            <td colspan="4" style="border-bottom: 2px solid #0f172a; padding: 4px 8px 8px 8px; font-weight: 700;">(Rupees: {esc(context['amount_in_words'])})</td>
-                            <td style="border-bottom: 2px solid #0f172a; border-left: 1px solid #0f172a; padding: 4px 8px 8px 8px; text-align: right; font-weight: 800; font-size: 15px;">{context['grand_total']:,.0f}</td>
+                            <td colspan="4" style="border: 1px solid #0f172a; border-bottom: 1.5px solid #0f172a; border-left: 1.5px solid #0f172a; padding: 4px 8px 8px 8px; font-weight: 700;">(Rupees: {esc(context['amount_in_words'])})</td>
+                            <td style="border: 1px solid #0f172a; border-bottom: 1.5px solid #0f172a; border-right: 1.5px solid #0f172a; padding: 4px 8px 8px 8px; text-align: right; font-weight: 800; font-size: 15px;">{esc(f"{context['grand_total']:,.0f}")}</td>
                         </tr>
                     </tbody>
                 </table>
@@ -1188,5 +1320,6 @@ class InvoiceGeneratorService:
 
 generate_client_invoice_from_sheet = InvoiceGeneratorService.generate_client_invoice_from_sheet
 issue_client_invoice = InvoiceGeneratorService.issue_client_invoice
+revert_invoice_to_draft = InvoiceGeneratorService.revert_invoice_to_draft
 render_invoice_context = InvoiceGeneratorService.render_invoice_context
 send_client_invoice_email = InvoiceGeneratorService.send_client_invoice_email

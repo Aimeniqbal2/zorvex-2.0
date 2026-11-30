@@ -20,12 +20,14 @@ import {
   fetchLiveAttendanceSalaries,
   finalizeAndSyncPayrollMonth,
   payGuardSalaries,
+  toggleSalaryHold,
 } from '../api';
 import { PayrollAccountingPreviewModal } from './PayrollAccountingPreviewModal';
 import { SalaryBatchWorkspaceModal } from './SalaryBatchWorkspaceModal';
 import { NewSalaryBatchModal } from './NewSalaryBatchModal';
 import { PayrollMappingsModal } from './PayrollMappingsModal';
 import { SalarySheetWorkspace } from './SalarySheetWorkspace';
+import { SalaryHoldsTab } from './SalaryHoldsTab';
 
 interface PayrollFinanceTabProps {
   bankAccounts?: BankAccount[];
@@ -39,8 +41,9 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
   const [liveData, setLiveData] = useState<LiveAttendanceSalariesResponse | null>(null);
   const [selectedMonth, setSelectedMonth] = useState<string>('AUTO');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [payFilter, setPayFilter] = useState<'ALL' | 'UNPAID' | 'PAID'>('ALL');
+  const [payFilter, setPayFilter] = useState<'ALL' | 'UNPAID' | 'HOLD' | 'PAID'>('ALL');
   const [selectedEmpIds, setSelectedEmpIds] = useState<string[]>([]);
+  const [holdingEmpId, setHoldingEmpId] = useState<string | null>(null);
 
   const [integrations, setIntegrations] = useState<PayrollAccountingIntegrationItem[]>([]);
   const [batches, setBatches] = useState<SalaryPaymentBatchItem[]>([]);
@@ -50,7 +53,7 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [activeSubTab, setActiveSubTab] = useState<'SALARY_SHEETS' | 'LIVE_SALARIES' | 'INTEGRATIONS' | 'BATCHES'>('SALARY_SHEETS');
+  const [activeSubTab, setActiveSubTab] = useState<'SALARY_SHEETS' | 'LIVE_SALARIES' | 'HOLD_SALARIES' | 'INTEGRATIONS' | 'BATCHES'>('SALARY_SHEETS');
   const skipNextMonthEffectRef = useRef(false);
   const initialLoadedRef = useRef(false);
 
@@ -179,9 +182,11 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
   };
 
   const openPayModalForEmployees = (empList: LiveAttendanceEmployeeSalaryRow[]) => {
-    const unpaid = empList.filter((e) => e.payment_status !== 'PAID' && e.net_salary > 0);
+    const unpaid = empList.filter(
+      (e) => e.payment_status !== 'PAID' && !e.is_on_hold && e.payment_status !== 'HOLD' && e.net_salary > 0
+    );
     if (unpaid.length === 0) {
-      alert('No unpaid employees with positive net salary selected.');
+      alert('No eligible unpaid (non-hold) employees with positive net salary selected.');
       return;
     }
     const totalAmt = unpaid.reduce((acc, e) => acc + e.net_salary, 0);
@@ -194,6 +199,41 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
     setPayRef('');
     setPayNotes(`Guard Salary Payment (${liveData?.month || selectedMonth})`);
     setPayModalOpen(true);
+  };
+
+  const handleToggleEmpHold = async (emp: LiveAttendanceEmployeeSalaryRow) => {
+    const m = liveData?.month || (selectedMonth !== 'AUTO' ? selectedMonth : '');
+    if (!m) {
+      alert('Please select a billing month first.');
+      return;
+    }
+    const currentlyHeld = Boolean(emp.is_on_hold || emp.payment_status === 'HOLD');
+    let reason = '';
+    if (!currentlyHeld) {
+      const input = window.prompt(
+        `Place ${emp.employee_name}'s ${m} salary ON HOLD?\nWhile held, salary stays Pending and cannot be paid or settled in Full & Final.\n\nReason (optional):`,
+        'Verification Pending'
+      );
+      if (input === null) return;
+      reason = input;
+    } else {
+      if (!window.confirm(`Release Salary Hold (Unhold) for ${emp.employee_name} (${m})?`)) return;
+    }
+    setHoldingEmpId(emp.employee_id);
+    try {
+      await toggleSalaryHold({
+        employee_id: emp.employee_id,
+        billing_month: m,
+        reason,
+        held_amount: emp.net_salary,
+      });
+      setSelectedEmpIds((prev) => prev.filter((id) => id !== emp.employee_id));
+      await loadData(m, true);
+    } catch (err: any) {
+      alert(err?.response?.data?.detail || err.message || 'Failed to update salary hold.');
+    } finally {
+      setHoldingEmpId(null);
+    }
   };
 
   const handleConfirmGuardPayment = async (e: React.FormEvent) => {
@@ -260,14 +300,18 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
       emp.employee_code.toLowerCase().includes(q) ||
       emp.designation_name.toLowerCase().includes(q) ||
       emp.sites.some((s) => s.toLowerCase().includes(q));
+    const isHold = Boolean(emp.is_on_hold || emp.payment_status === 'HOLD');
     const matchesPay =
       payFilter === 'ALL' ||
       (payFilter === 'PAID' && emp.payment_status === 'PAID') ||
+      (payFilter === 'HOLD' && isHold) ||
       (payFilter === 'UNPAID' && emp.payment_status !== 'PAID');
     return matchesSearch && matchesPay;
   });
 
-  const selectableUnpaid = filteredEmployees.filter((e) => e.payment_status !== 'PAID' && e.net_salary > 0);
+  const selectableUnpaid = filteredEmployees.filter(
+    (e) => e.payment_status !== 'PAID' && !e.is_on_hold && e.payment_status !== 'HOLD' && e.net_salary > 0
+  );
   const allUnpaidSelected =
     selectableUnpaid.length > 0 && selectableUnpaid.every((e) => selectedEmpIds.includes(e.employee_id));
 
@@ -481,7 +525,12 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
             PKR {remainingNet.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
           <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted, #64748b)', marginTop: '4px' }}>
-            {summary?.unpaid_count || 0} guards awaiting payment
+            {summary?.unpaid_count || 0} pending
+            {(summary?.hold_count || 0) > 0 && (
+              <span style={{ color: '#dc2626', fontWeight: 700, marginLeft: '6px' }}>
+                ({summary?.hold_count} ON HOLD — PKR {Number(summary?.total_held || 0).toLocaleString()})
+              </span>
+            )}
           </div>
         </div>
 
@@ -540,6 +589,22 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
         </button>
 
         <button
+          onClick={() => setActiveSubTab('HOLD_SALARIES')}
+          style={{
+            padding: '8px 16px',
+            background: 'transparent',
+            border: 'none',
+            borderBottom: activeSubTab === 'HOLD_SALARIES' ? '2px solid #dc2626' : '2px solid transparent',
+            color: activeSubTab === 'HOLD_SALARIES' ? '#dc2626' : 'var(--color-text-muted, #64748b)',
+            fontWeight: 700,
+            fontSize: '0.9rem',
+            cursor: 'pointer',
+          }}
+        >
+          Hold Salaries ({summary?.hold_count || 0})
+        </button>
+
+        <button
           onClick={() => setActiveSubTab('INTEGRATIONS')}
           style={{
             padding: '8px 16px',
@@ -579,6 +644,14 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
         />
       )}
 
+      {/* Sub-tab 1B: Dedicated Hold Salaries Register (Finance Full Control) */}
+      {activeSubTab === 'HOLD_SALARIES' && (
+        <SalaryHoldsTab
+          readOnly={false}
+          onHoldsChanged={() => loadData(selectedMonth, true)}
+        />
+      )}
+
       {/* Sub-tab 1: Live Operations Attendance Salaries */}
       {activeSubTab === 'LIVE_SALARIES' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -606,7 +679,7 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                 padding: '8px 12px',
                 borderRadius: '6px',
                 border: '1px solid var(--color-border, #cbd5e1)',
-                background: 'var(--color-bg, #f8fafc)',
+                background: 'var(--color-background)',
                 color: 'var(--color-text, #0f172a)',
                 fontSize: '13px',
               }}
@@ -614,7 +687,7 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
               <select
                 value={payFilter}
-                onChange={(e) => setPayFilter(e.target.value as 'ALL' | 'UNPAID' | 'PAID')}
+                onChange={(e) => setPayFilter(e.target.value as 'ALL' | 'UNPAID' | 'HOLD' | 'PAID')}
                 style={{
                   padding: '8px 12px',
                   borderRadius: '6px',
@@ -625,7 +698,8 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                 }}
               >
                 <option value="ALL">All Statuses</option>
-                <option value="UNPAID">Unpaid Only</option>
+                <option value="UNPAID">Pending / Unpaid (incl. On Hold)</option>
+                <option value="HOLD">On Hold Only</option>
                 <option value="PAID">Paid Only</option>
               </select>
 
@@ -685,11 +759,18 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                 <tbody>
                   {filteredEmployees.map((emp) => {
                     const isPaid = emp.payment_status === 'PAID';
+                    const isHold = Boolean(emp.is_on_hold || emp.payment_status === 'HOLD');
                     const isChecked = selectedEmpIds.includes(emp.employee_id);
                     return (
-                      <tr key={emp.employee_id} style={{ borderBottom: '1px solid var(--color-border, #e2e8f0)' }}>
+                      <tr
+                        key={emp.employee_id}
+                        style={{
+                          borderBottom: '1px solid var(--color-border, #e2e8f0)',
+                          background: isHold ? 'rgba(220, 38, 38, 0.05)' : undefined,
+                        }}
+                      >
                         <td style={{ padding: '12px', textAlign: 'center' }}>
-                          {!isPaid && emp.net_salary > 0 && (
+                          {!isPaid && !isHold && emp.net_salary > 0 && (
                             <input
                               type="checkbox"
                               checked={isChecked}
@@ -745,14 +826,21 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                               borderRadius: '12px',
                               background: isPaid
                                 ? 'rgba(34, 197, 94, 0.14)'
+                                : isHold
+                                ? 'rgba(220, 38, 38, 0.14)'
                                 : emp.is_finalized
                                 ? 'rgba(234, 179, 8, 0.15)'
                                 : 'rgba(59, 130, 246, 0.12)',
-                              color: isPaid ? '#16a34a' : emp.is_finalized ? '#d97706' : '#0284c7',
+                              color: isPaid ? '#16a34a' : isHold ? '#dc2626' : emp.is_finalized ? '#d97706' : '#0284c7',
                             }}
                           >
-                            {isPaid ? 'PAID' : emp.is_finalized ? 'FINALIZED • UNPAID' : 'ATTENDANCE LIVE'}
+                            {isPaid ? 'PAID' : isHold ? 'ON HOLD (PENDING)' : emp.is_finalized ? 'FINALIZED • UNPAID' : 'ATTENDANCE LIVE'}
                           </span>
+                          {isHold && emp.hold_reason && (
+                            <div style={{ fontSize: '0.7rem', color: '#dc2626', marginTop: '2px' }}>
+                              Reason: {emp.hold_reason}
+                            </div>
+                          )}
                           {isPaid && emp.payment_reference && (
                             <div style={{ fontSize: '0.7rem', color: 'var(--color-text-muted, #64748b)', marginTop: '2px' }}>
                               Ref: {emp.payment_reference}
@@ -760,26 +848,46 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                           )}
                         </td>
                         <td style={{ padding: '12px 14px', textAlign: 'right' }}>
-                          {!isPaid && emp.net_salary > 0 ? (
-                            <button
-                              onClick={() => openPayModalForEmployees([emp])}
-                              style={{
-                                padding: '5px 12px',
-                                borderRadius: '6px',
-                                border: 'none',
-                                background: '#16a34a',
-                                color: '#ffffff',
-                                fontSize: '0.78rem',
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                              }}
-                            >
-                              Pay Salary
-                            </button>
-                          ) : isPaid ? (
-                            <span style={{ fontSize: '0.78rem', color: '#16a34a', fontWeight: 600 }}>Disbursed</span>
+                          {!isPaid ? (
+                            <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', justifyContent: 'flex-end' }}>
+                              <button
+                                type="button"
+                                disabled={holdingEmpId === emp.employee_id}
+                                onClick={() => handleToggleEmpHold(emp)}
+                                title={isHold ? 'Release salary hold so it can be paid' : 'Hold salary in Pending (blocks payment & Full & Final)'}
+                                style={{
+                                  padding: '5px 10px',
+                                  borderRadius: '6px',
+                                  border: `1px solid ${isHold ? '#16a34a' : '#dc2626'}`,
+                                  background: isHold ? 'rgba(22, 163, 74, 0.1)' : 'rgba(220, 38, 38, 0.08)',
+                                  color: isHold ? '#16a34a' : '#dc2626',
+                                  fontSize: '0.76rem',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                {holdingEmpId === emp.employee_id ? '...' : isHold ? 'Unhold' : 'Hold'}
+                              </button>
+                              {!isHold && emp.net_salary > 0 && (
+                                <button
+                                  onClick={() => openPayModalForEmployees([emp])}
+                                  style={{
+                                    padding: '5px 12px',
+                                    borderRadius: '6px',
+                                    border: 'none',
+                                    background: '#16a34a',
+                                    color: '#ffffff',
+                                    fontSize: '0.78rem',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  Pay Salary
+                                </button>
+                              )}
+                            </div>
                           ) : (
-                            <span style={{ fontSize: '0.78rem', color: 'var(--color-text-muted, #64748b)' }}>—</span>
+                            <span style={{ fontSize: '0.78rem', color: '#16a34a', fontWeight: 600 }}>Disbursed</span>
                           )}
                         </td>
                       </tr>

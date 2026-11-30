@@ -4,6 +4,9 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from erp_core.permissions import RolePermission
 from erp_core.views import TenantModelViewSet
+from datetime import date
+from decimal import Decimal
+from django.db import models
 from django.db.models import Sum
 from django.db import transaction
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -106,6 +109,7 @@ from .models import (
 from .serializers import (
     AccountGroupSerializer, ChartOfAccountSerializer, FiscalYearSerializer,
     AccountingPeriodSerializer, JournalSerializer, JournalEntrySerializer,
+    ManualJournalCreateSerializer, JournalReversalRequestSerializer,
     JournalEntryLineSerializer, CurrencySerializer, ExchangeRateSerializer,
     TaxGroupSerializer, TaxCodeSerializer, CostCenterSerializer,
     ProfitCenterSerializer, FinancialTagSerializer,
@@ -1451,7 +1455,7 @@ class SecurityFinanceConfigurationViewSet(BaseFinanceViewSet):
 # PHASE S-4E: EXPENSES, PETTY CASH, EMPLOYEE CLAIMS & ADVANCES
 # ==============================================================================
 from .models import (
-    ExpenseCategory, Expense, ExpenseAllocation, EmployeeAdvance,
+    PaymentMethod, ExpenseCategory, Expense, ExpenseAllocation, EmployeeAdvance,
     AdvanceStatus, AdvanceRecoveryMethod, PettyCashCustodian
 )
 from .serializers import (
@@ -2516,13 +2520,18 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                     if key not in stat_enroll_by_emp_scheme:
                         stat_enroll_by_emp_scheme[key] = enr
 
+        from .services.salary_hold_service import SalaryHoldService
+        held_map = SalaryHoldService.get_held_employee_map(company, billing_month=selected_month)
+
         rows = []
         total_gross = Decimal('0.00')
         total_deductions = Decimal('0.00')
         total_net = Decimal('0.00')
         total_paid = Decimal('0.00')
+        total_held = Decimal('0.00')
         paid_count = 0
         unpaid_count = 0
+        hold_count = 0
         all_finalized = bool(snaps_by_emp) and len(snaps_by_emp) >= len(all_emp_ids)
 
         for eid in sorted(all_emp_ids, key=lambda x: (employees_map[x].first_name if x in employees_map else '').lower()):
@@ -2702,12 +2711,20 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                 if net_salary < Decimal('0.00'):
                     blockers.append(f"Net payable salary is negative (Rs {net_salary}).")
 
+            hold_info = held_map.get(eid)
+            is_on_hold = bool(hold_info) and payment_status != 'PAID'
+            effective_status = 'HOLD' if is_on_hold else payment_status
+
             total_gross += gross
             total_deductions += deductions
             total_net += net_salary
-            if payment_status == 'PAID':
+            if effective_status == 'PAID':
                 total_paid += net_salary
                 paid_count += 1
+            elif effective_status == 'HOLD':
+                total_held += net_salary
+                hold_count += 1
+                unpaid_count += 1
             else:
                 unpaid_count += 1
 
@@ -2731,7 +2748,11 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                 'outstanding_advance': float(adv_by_emp.get(eid, Decimal('0.00'))),
                 'net_salary': float(net_salary),
                 'is_finalized': is_finalized_emp,
-                'payment_status': payment_status,
+                'payment_status': effective_status,
+                'is_on_hold': is_on_hold,
+                'hold_reason': hold_info.get('reason', '') if is_on_hold else '',
+                'hold_id': hold_info.get('id') if is_on_hold else None,
+                'held_at': hold_info.get('held_at') if is_on_hold else None,
                 'snapshot_id': snapshot_id,
                 'integration_id': integ_id,
                 'calculation_id': str(calc.id) if calc else None,
@@ -2764,9 +2785,11 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                 'total_deductions': float(total_deductions),
                 'total_net_payable': float(total_net),
                 'total_paid': float(total_paid),
+                'total_held': float(total_held),
                 'remaining_payable': float(max(Decimal('0.00'), total_net - total_paid)),
                 'paid_count': paid_count,
                 'unpaid_count': unpaid_count,
+                'hold_count': hold_count,
             },
             'employees': rows
         })
@@ -2983,6 +3006,16 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                 else:
                     target_set = set(str(s.employee_id) for s in existing_snaps_qs)
 
+                from .services.salary_hold_service import SalaryHoldService
+                if employee_ids:
+                    SalaryHoldService.assert_no_active_hold_for_payment(
+                        company, list(target_set), billing_month=selected_month
+                    )
+                else:
+                    held_map = SalaryHoldService.get_held_employee_map(company, billing_month=selected_month)
+                    target_set = target_set - set(held_map.keys())
+                    existing_snaps_qs = existing_snaps_qs.exclude(employee_id__in=list(held_map.keys()))
+
                 finalized_emp_ids = set(str(eid) for eid in existing_snaps_qs.values_list('employee_id', flat=True))
                 missing_emp_ids = target_set - finalized_emp_ids
 
@@ -3193,12 +3226,14 @@ class PayrollDisbursementProviderConfigViewSet(BaseFinanceViewSet):
 
 from .models import (
     TaxAuthority, CompanyTaxProfile, TaxPeriod, TaxTransaction,
-    ClientWithholdingCertificate, VendorWithholdingRecord, TaxPaymentVoucher, TaxAdjustment
+    ClientWithholdingCertificate, VendorWithholdingRecord, TaxPaymentVoucher, TaxAdjustment,
+    SalesTaxSplitRecord
 )
 from .serializers import (
     TaxAuthoritySerializer, CompanyTaxProfileSerializer, TaxPeriodSerializer,
     TaxTransactionSerializer, ClientWithholdingCertificateSerializer,
-    VendorWithholdingRecordSerializer, TaxPaymentVoucherSerializer, TaxAdjustmentSerializer
+    VendorWithholdingRecordSerializer, TaxPaymentVoucherSerializer, TaxAdjustmentSerializer,
+    SalesTaxSplitRecordSerializer
 )
 from .services.tax_service import TaxService
 
@@ -3263,10 +3298,10 @@ class TaxTransactionViewSet(BaseFinanceViewSet):
 
 
 class ClientWithholdingCertificateViewSet(BaseFinanceViewSet):
-    queryset = ClientWithholdingCertificate.objects.all().select_related('client', 'client_invoice', 'tax_code', 'tax_period')
+    queryset = ClientWithholdingCertificate.objects.all().select_related('client', 'client_invoice', 'receipt', 'tax_code', 'tax_period', 'confirmed_by')
     serializer_class = ClientWithholdingCertificateSerializer
-    search_fields = ['certificate_number', 'cpr_challan_no', 'client__name']
-    filterset_fields = ['verification_status', 'tax_code', 'client']
+    search_fields = ['certificate_number', 'cpr_challan_no', 'client__name', 'client_invoice__invoice_number']
+    filterset_fields = ['verification_status', 'payment_status', 'challan_status', 'tax_code', 'client']
 
     @action(detail=True, methods=['post'])
     def verify_certificate(self, request, pk=None):
@@ -3277,6 +3312,178 @@ class ClientWithholdingCertificateViewSet(BaseFinanceViewSet):
             return Response(self.get_serializer(cert).data)
         except Exception as e:
             return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=True, methods=['post'], url_path='confirm-paid')
+    def confirm_paid(self, request, pk=None):
+        """
+        POST /api/finance/client-withholding-certificates/{id}/confirm-paid/
+        Confirms WHT Paid & Challan Received by authorized Finance user.
+        """
+        from datetime import datetime
+        from django.utils import timezone
+        from .models import WithholdingVerificationStatus
+
+        cert = self.get_object()
+        challan_no = (request.data.get('cpr_challan_no') or request.data.get('challan_number') or cert.cpr_challan_no or '').strip()
+        challan_date_str = request.data.get('challan_date')
+        bank_name = (request.data.get('bank_name') or cert.bank_name or '').strip()
+        notes = (request.data.get('notes') or '').strip()
+
+        if not challan_no:
+            return Response({'detail': 'Challan / CPR number is required to confirm payment.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        challan_date = cert.challan_date or timezone.now().date()
+        if challan_date_str:
+            try:
+                challan_date = datetime.strptime(str(challan_date_str).strip()[:10], '%Y-%m-%d').date()
+            except ValueError:
+                pass
+
+        now = timezone.now()
+        cert.cpr_challan_no = challan_no
+        cert.challan_date = challan_date
+        cert.bank_name = bank_name
+        cert.payment_status = 'PAID'
+        cert.challan_status = 'CHALLAN_RECEIVED'
+        cert.verification_status = WithholdingVerificationStatus.VERIFIED
+        cert.confirmed_by = request.user
+        cert.confirmed_at = now
+        cert.verified_by = request.user
+        cert.verified_at = now
+        if notes:
+            cert.notes = f"{cert.notes} | {notes}".strip(' |')
+        cert.save()
+        return Response(self.get_serializer(cert).data, status=status.HTTP_200_OK)
+
+
+class SalesTaxSplitRecordViewSet(BaseFinanceViewSet):
+    """
+    Manages Client Sales Tax (e.g. 20%) & Company Sales Tax (e.g. 80%) records
+    with independent Payment Status & Challan Confirmation tracking.
+    """
+    queryset = SalesTaxSplitRecord.objects.all().select_related(
+        'client', 'invoice', 'receipt', 'treasury_account', 'recorded_by', 'confirmed_by'
+    )
+    serializer_class = SalesTaxSplitRecordSerializer
+    search_fields = ['client__name', 'invoice__invoice_number', 'challan_number', 'psid_cpr_number']
+    filterset_fields = ['portion_type', 'payment_status', 'challan_status', 'client', 'invoice']
+
+    @action(detail=True, methods=['post'], url_path='confirm-client-challan')
+    def confirm_client_challan(self, request, pk=None):
+        """
+        POST /api/finance/sales-tax-splits/{id}/confirm-client-challan/
+        Confirms Client's 20% Sales Tax challan was received & verified (Paid + Challan Received).
+        """
+        from datetime import datetime
+        from django.utils import timezone
+
+        rec = self.get_object()
+        if rec.portion_type != 'CLIENT':
+            return Response({'detail': 'This action is only valid for Client Sales Tax records.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        challan_no = (request.data.get('challan_number') or rec.challan_number or '').strip()
+        psid_cpr = (request.data.get('psid_cpr_number') or rec.psid_cpr_number or '').strip()
+        bank_name = (request.data.get('bank_name') or rec.bank_name or '').strip()
+        challan_date_str = request.data.get('challan_date')
+        notes = (request.data.get('notes') or '').strip()
+
+        if not challan_no and not psid_cpr:
+            return Response({'detail': 'Challan number or CPR/PSID number is required for confirmation.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        c_date = rec.challan_date or timezone.now().date()
+        if challan_date_str:
+            try:
+                c_date = datetime.strptime(str(challan_date_str).strip()[:10], '%Y-%m-%d').date()
+            except ValueError:
+                pass
+
+        rec.payment_status = 'PAID'
+        rec.challan_status = 'CHALLAN_RECEIVED'
+        rec.challan_number = challan_no
+        rec.psid_cpr_number = psid_cpr
+        rec.bank_name = bank_name
+        rec.challan_date = c_date
+        rec.confirmed_by = request.user
+        rec.confirmed_at = timezone.now()
+        if notes:
+            rec.notes = f"{rec.notes} | {notes}".strip(' |')
+        rec.save()
+        return Response(self.get_serializer(rec).data, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], url_path='pay-company-st')
+    def pay_company_st(self, request, pk=None):
+        """
+        POST /api/finance/sales-tax-splits/{id}/pay-company-st/
+        Records payment & challan confirmation of Company's 80% Sales Tax portion to the government.
+        Optionally records Treasury MONEY_OUT if treasury_account_id and deduct_treasury=True are provided.
+        """
+        from datetime import datetime
+        from decimal import Decimal
+        from django.db import transaction
+        from django.utils import timezone
+        from .models import BankAccount, TreasuryTransactionType
+        from .services.treasury_service import TreasuryService
+
+        rec = self.get_object()
+        if rec.portion_type != 'COMPANY':
+            return Response({'detail': 'This action is only valid for Company Sales Tax records.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        challan_no = (request.data.get('challan_number') or rec.challan_number or '').strip()
+        psid_cpr = (request.data.get('psid_cpr_number') or rec.psid_cpr_number or '').strip()
+        bank_name = (request.data.get('bank_name') or rec.bank_name or '').strip()
+        challan_date_str = request.data.get('challan_date')
+        treasury_account_id = request.data.get('treasury_account_id')
+        confirm_challan = str(request.data.get('confirm_challan', True)).lower() in ('true', '1', 'yes')
+        deduct_treasury = str(request.data.get('deduct_treasury', False)).lower() in ('true', '1', 'yes')
+        notes = (request.data.get('notes') or '').strip()
+
+        if not challan_no and not psid_cpr:
+            return Response({'detail': 'Challan number or PSID/CPR is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        c_date = rec.challan_date or timezone.now().date()
+        if challan_date_str:
+            try:
+                c_date = datetime.strptime(str(challan_date_str).strip()[:10], '%Y-%m-%d').date()
+            except ValueError:
+                pass
+
+        with transaction.atomic():
+            treasury_acc = None
+            if treasury_account_id:
+                treasury_acc = BankAccount.objects.filter(id=treasury_account_id, company=rec.company, is_deleted=False).first()
+                if not treasury_acc:
+                    return Response({'detail': 'Treasury account not found.'}, status=status.HTTP_404_NOT_FOUND)
+                if not bank_name:
+                    bank_name = treasury_acc.bank_name or treasury_acc.account_title
+
+            if deduct_treasury and treasury_acc and rec.payment_status != 'PAID':
+                TreasuryService.record_treasury_movement(
+                    bank_account=treasury_acc,
+                    transaction_type=TreasuryTransactionType.MONEY_OUT,
+                    money_in=Decimal('0.0000'),
+                    money_out=Decimal(str(rec.tax_amount)),
+                    reference=challan_no or psid_cpr or rec.invoice.invoice_number,
+                    description=f"Company Sales Tax Deposit ({rec.share_percentage}%) - Invoice {rec.invoice.invoice_number}",
+                    transaction_date=c_date,
+                    user=request.user,
+                )
+
+            rec.payment_status = 'PAID'
+            rec.challan_status = 'CHALLAN_RECEIVED' if confirm_challan else 'PENDING_CHALLAN'
+            rec.challan_number = challan_no
+            rec.psid_cpr_number = psid_cpr
+            rec.bank_name = bank_name
+            rec.challan_date = c_date
+            if treasury_acc:
+                rec.treasury_account = treasury_acc
+            if confirm_challan:
+                rec.confirmed_by = request.user
+                rec.confirmed_at = timezone.now()
+            if notes:
+                rec.notes = f"{rec.notes} | {notes}".strip(' |')
+            rec.save()
+
+        return Response(self.get_serializer(rec).data, status=status.HTTP_200_OK)
 
 
 class VendorWithholdingRecordViewSet(BaseFinanceViewSet):
@@ -4101,6 +4308,122 @@ class AdvanceSheetViewSet(BaseFinanceViewSet):
             return Response(res, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+from .models import SalaryHold
+from .serializers import SalaryHoldSerializer
+from .services.salary_hold_service import SalaryHoldService
+
+
+class SalaryHoldViewSet(BaseFinanceViewSet):
+    """
+    Manages employee Salary Holds per month.
+    While held, salaries remain Pending for that month and cannot be paid or
+    settled in Full & Final until explicitly released (unheld).
+    """
+    queryset = SalaryHold.objects.filter(is_deleted=False).select_related('employee', 'employee__designation', 'held_by', 'released_by')
+    serializer_class = SalaryHoldSerializer
+    search_fields = ['billing_month', 'reason', 'employee__first_name', 'employee__last_name', 'employee__employee_code']
+    filterset_fields = ['billing_month', 'status', 'employee']
+
+    def get_queryset(self):
+        SalaryHoldService._ensure_salary_hold_table()
+        qs = super().get_queryset()
+        bm = self.request.query_params.get('billing_month')
+        if bm and bm.upper() != 'ALL':
+            qs = qs.filter(billing_month=bm)
+        emp_id = self.request.query_params.get('employee_id') or self.request.query_params.get('employee')
+        if emp_id:
+            qs = qs.filter(employee_id=emp_id)
+        st = self.request.query_params.get('status')
+        if st and st.upper() != 'ALL':
+            qs = qs.filter(status=st.upper())
+        return qs.order_by('-billing_month', '-held_at')
+
+    @action(detail=False, methods=['get'], url_path='active-holds')
+    def active_holds(self, request):
+        company = self.get_company()
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        bm = request.query_params.get('billing_month')
+        emp_id = request.query_params.get('employee_id')
+        st = request.query_params.get('status', 'HELD')
+        data = SalaryHoldService.get_all_holds(
+            company,
+            employee_id=emp_id or None,
+            billing_month=None if (not bm or bm.upper() == 'ALL') else bm,
+            status_filter=st,
+        )
+        return Response(data, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['post'], url_path='place')
+    def place(self, request):
+        company = self.get_company()
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            res = SalaryHoldService.place_hold(
+                company=company,
+                user=request.user,
+                employee_id=request.data.get('employee_id'),
+                billing_month=request.data.get('billing_month'),
+                reason=request.data.get('reason', ''),
+                held_amount=request.data.get('held_amount'),
+            )
+            return Response(res, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['post'], url_path='release')
+    def release(self, request):
+        company = self.get_company()
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            res = SalaryHoldService.release_hold(
+                company=company,
+                user=request.user,
+                employee_id=request.data.get('employee_id'),
+                billing_month=request.data.get('billing_month', ''),
+                release_notes=request.data.get('reason', '') or request.data.get('release_notes', ''),
+            )
+            return Response(res, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['post'], url_path='toggle')
+    def toggle(self, request):
+        company = self.get_company()
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            res = SalaryHoldService.toggle_hold(
+                company=company,
+                user=request.user,
+                employee_id=request.data.get('employee_id'),
+                billing_month=request.data.get('billing_month'),
+                reason=request.data.get('reason', ''),
+                held_amount=request.data.get('held_amount'),
+            )
+            return Response(res, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['get'], url_path='employee-status')
+    def employee_status(self, request):
+        company = self.get_company()
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        emp_id = request.query_params.get('employee_id')
+        if not emp_id:
+            return Response({'detail': 'employee_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        holds = SalaryHoldService.get_active_holds(company, employee_id=emp_id)
+        return Response({
+            'employee_id': emp_id,
+            'has_active_holds': bool(holds),
+            'can_process_full_and_final': not bool(holds),
+            'active_holds': holds,
+        }, status=status.HTTP_200_OK)
 
 
 

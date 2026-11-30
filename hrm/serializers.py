@@ -324,6 +324,11 @@ class EmployeeSerializer(BaseTenantSerializer):
             return 'NONE'
         if getattr(obj, 'doc_charges_paid', False):
             return 'PAID'
+        bulk_paid = self.context.get('_bulk_paid_doc_pairs')
+        if bulk_paid is not None:
+            if (str(obj.id), (getattr(obj, 'doc_charges_month', '') or '').strip()) in bulk_paid:
+                return 'PAID'
+            return 'PENDING'
         try:
             from finance.models import SalarySheetLine
             paid_line_exists = SalarySheetLine.objects.filter(
@@ -342,6 +347,19 @@ class EmployeeSerializer(BaseTenantSerializer):
         return 'PENDING'
 
     def get_is_blacklisted(self, obj):
+        bulk_bl = self.context.get('_bulk_blacklist')
+        if bulk_bl is not None:
+            if str(obj.id) in bulk_bl.get('emp_ids', ()):
+                return True
+            if obj.cnic_number and str(obj.cnic_number).strip() in bulk_bl.get('cnics', ()):
+                return True
+            obj_phone = getattr(obj, 'phone', None) or getattr(obj, 'telephone_number', None)
+            if obj_phone:
+                digits = ''.join(ch for ch in str(obj_phone) if ch.isdigit())
+                tail = digits[-10:] if len(digits) >= 7 else str(obj_phone).strip()
+                if tail and any(tail in bp or bp in tail for bp in bulk_bl.get('phones10', ())):
+                    return True
+            return False
         try:
             from hrm.models import BlacklistedIndividual
             from django.db.models import Q
@@ -364,9 +382,14 @@ class EmployeeSerializer(BaseTenantSerializer):
 
     def get_preferred_payment_destination(self, obj):
         try:
-            dest = obj.payment_destinations.filter(is_active=True, is_preferred=True).first()
-            if not dest:
-                dest = obj.payment_destinations.filter(is_active=True).first()
+            prefetched = getattr(obj, '_prefetched_objects_cache', {})
+            if 'payment_destinations' in prefetched:
+                active_dests = [d for d in obj.payment_destinations.all() if getattr(d, 'is_active', False)]
+                dest = next((d for d in active_dests if getattr(d, 'is_preferred', False)), None) or (active_dests[0] if active_dests else None)
+            else:
+                dest = obj.payment_destinations.filter(is_active=True, is_preferred=True).first()
+                if not dest:
+                    dest = obj.payment_destinations.filter(is_active=True).first()
             if dest:
                 return {
                     'id': str(dest.id),
@@ -384,6 +407,10 @@ class EmployeeSerializer(BaseTenantSerializer):
         return None
 
     def get_deployed_site_name(self, obj):
+        bulk_deps = self.context.get('_bulk_active_deployments')
+        if bulk_deps is not None:
+            entry = bulk_deps.get(str(obj.id))
+            return entry[1] if entry else 'Undeployed'
         try:
             from operations.models import Deployment, DeploymentStatus
             dep = Deployment.objects.filter(
@@ -400,6 +427,10 @@ class EmployeeSerializer(BaseTenantSerializer):
         return "Undeployed"
 
     def get_deployment_status(self, obj):
+        bulk_deps = self.context.get('_bulk_active_deployments')
+        if bulk_deps is not None:
+            entry = bulk_deps.get(str(obj.id))
+            return entry[0] if entry else 'UNDEPLOYED'
         try:
             from operations.models import Deployment, DeploymentStatus
             if Deployment.objects.filter(
@@ -929,6 +960,11 @@ class ConfirmOSLActionSerializer(serializers.Serializer):
 class BlacklistedIndividualSerializer(serializers.ModelSerializer):
     blacklisted_by_name = serializers.SerializerMethodField()
     removed_by_name = serializers.SerializerMethodField()
+    father_name = serializers.SerializerMethodField()
+    designation_name = serializers.SerializerMethodField()
+    department_name = serializers.SerializerMethodField()
+    employment_status = serializers.SerializerMethodField()
+    blacklisted_date = serializers.SerializerMethodField()
 
     class Meta:
         from hrm.models import BlacklistedIndividual
@@ -938,12 +974,17 @@ class BlacklistedIndividualSerializer(serializers.ModelSerializer):
             'company',
             'employee',
             'full_name',
+            'father_name',
             'cnic_number',
             'phone_number',
             'previous_employee_code',
+            'designation_name',
+            'department_name',
+            'employment_status',
             'reason',
             'category',
             'blacklisted_at',
+            'blacklisted_date',
             'blacklisted_by',
             'blacklisted_by_name',
             'is_active_blacklist',
@@ -957,11 +998,41 @@ class BlacklistedIndividualSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'company', 'blacklisted_at', 'blacklisted_by', 'removed_at', 'removed_by', 'created_at', 'updated_at']
 
     def get_blacklisted_by_name(self, obj):
-        return obj.blacklisted_by.get_full_name() if obj.blacklisted_by else None
+        return obj.blacklisted_by.get_full_name() or obj.blacklisted_by.username if obj.blacklisted_by else None
 
     def get_removed_by_name(self, obj):
-        return obj.removed_by.get_full_name() if obj.removed_by else None
+        return obj.removed_by.get_full_name() or obj.removed_by.username if obj.removed_by else None
+
+    def get_father_name(self, obj):
+        return obj.employee.father_name if obj.employee else ''
+
+    def get_designation_name(self, obj):
+        return obj.employee.designation.name if (obj.employee and obj.employee.designation) else ''
+
+    def get_department_name(self, obj):
+        return obj.employee.department.name if (obj.employee and obj.employee.department) else ''
+
+    def get_employment_status(self, obj):
+        return obj.employee.employment_status if obj.employee else ''
+
+    def get_blacklisted_date(self, obj):
+        return obj.blacklisted_at.strftime('%Y-%m-%d') if obj.blacklisted_at else None
 
 
 class DelistBlacklistActionSerializer(serializers.Serializer):
     removal_reason = serializers.CharField(required=True)
+
+
+class FullAndFinalSettlementSerializer(serializers.ModelSerializer):
+    processed_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        from hrm.models import FullAndFinalSettlement
+        model = FullAndFinalSettlement
+        fields = '__all__'
+        read_only_fields = ['id', 'company', 'settlement_number', 'processed_by', 'processed_at', 'created_at', 'updated_at']
+
+    def get_processed_by_name(self, obj):
+        if obj.processed_by:
+            return obj.processed_by.get_full_name() or obj.processed_by.username or obj.processed_by.email
+        return None

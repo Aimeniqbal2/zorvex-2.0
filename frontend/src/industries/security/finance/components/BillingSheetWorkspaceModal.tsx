@@ -166,7 +166,7 @@ export const BillingSheetWorkspaceModal: React.FC<Props> = ({ sheetId, onClose, 
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            background: 'var(--color-bg-subtle, rgba(0,0,0,0.02))'
+            background: 'var(--color-surface-secondary))'
           }}
         >
           <div>
@@ -235,7 +235,7 @@ export const BillingSheetWorkspaceModal: React.FC<Props> = ({ sheetId, onClose, 
                   borderRadius: '6px',
                   border: 'none',
                   background: '#22c55e',
-                  color: '#ffffff',
+                  color: 'var(--color-text)',
                   fontSize: '12px',
                   fontWeight: 600,
                   cursor: 'pointer'
@@ -326,7 +326,7 @@ export const BillingSheetWorkspaceModal: React.FC<Props> = ({ sheetId, onClose, 
             gap: '12px',
             padding: '16px 24px',
             borderBottom: '1px solid var(--color-border)',
-            background: 'var(--color-bg)'
+            background: 'var(--color-background)'
           }}
         >
           <div style={{ padding: '10px', background: 'var(--color-surface)', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
@@ -494,7 +494,7 @@ export const BillingSheetWorkspaceModal: React.FC<Props> = ({ sheetId, onClose, 
               </div>
 
               {sheet.adjustments?.length === 0 ? (
-                <div style={{ padding: '30px', textAlign: 'center', color: 'var(--color-text-muted)', background: 'var(--color-bg)', borderRadius: '8px' }}>
+                <div style={{ padding: '30px', textAlign: 'center', color: 'var(--color-text-muted)', background: 'var(--color-background)', borderRadius: '8px' }}>
                   No manual adjustments added to this billing sheet yet.
                 </div>
               ) : (
@@ -551,17 +551,17 @@ export const BillingSheetWorkspaceModal: React.FC<Props> = ({ sheetId, onClose, 
           {activeTab === 'audit' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', fontSize: '13px' }}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '14px' }}>
-                <div style={{ padding: '14px', background: 'var(--color-bg)', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
+                <div style={{ padding: '14px', background: 'var(--color-background)', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
                   <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', fontWeight: 600 }}>PREPARED BY</div>
                   <div style={{ fontWeight: 600, color: 'var(--color-text)', marginTop: '4px' }}>{sheet.prepared_by_name || 'System / Admin'}</div>
                   <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '2px' }}>{sheet.prepared_at ? new Date(sheet.prepared_at).toLocaleString() : '—'}</div>
                 </div>
-                <div style={{ padding: '14px', background: 'var(--color-bg)', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
+                <div style={{ padding: '14px', background: 'var(--color-background)', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
                   <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', fontWeight: 600 }}>REVIEWED BY</div>
                   <div style={{ fontWeight: 600, color: 'var(--color-text)', marginTop: '4px' }}>{sheet.reviewed_by_name || 'Pending Review'}</div>
                   <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '2px' }}>{sheet.reviewed_at ? new Date(sheet.reviewed_at).toLocaleString() : '—'}</div>
                 </div>
-                <div style={{ padding: '14px', background: 'var(--color-bg)', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
+                <div style={{ padding: '14px', background: 'var(--color-background)', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
                   <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', fontWeight: 600 }}>APPROVED BY</div>
                   <div style={{ fontWeight: 600, color: 'var(--color-text)', marginTop: '4px' }}>{sheet.approved_by_name || 'Pending Approval'}</div>
                   <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '2px' }}>{sheet.approved_at ? new Date(sheet.approved_at).toLocaleString() : '—'}</div>
@@ -572,7 +572,7 @@ export const BillingSheetWorkspaceModal: React.FC<Props> = ({ sheetId, onClose, 
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--color-text-muted)', marginBottom: '4px' }}>
                   Billing Sheet Notes
                 </label>
-                <div style={{ padding: '12px', background: 'var(--color-bg)', borderRadius: '6px', border: '1px solid var(--color-border)', color: 'var(--color-text)' }}>
+                <div style={{ padding: '12px', background: 'var(--color-background)', borderRadius: '6px', border: '1px solid var(--color-border)', color: 'var(--color-text)' }}>
                   {sheet.notes || 'No special notes recorded.'}
                 </div>
               </div>
@@ -628,7 +628,7 @@ export const BillingSheetWorkspaceModal: React.FC<Props> = ({ sheetId, onClose, 
                   <select
                     value={adjType}
                     onChange={(e) => setAdjType(e.target.value as AdjustmentType)}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-bg)', color: 'var(--color-text)' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-background)', color: 'var(--color-text)' }}
                   >
                     <option value="ADDITIONAL_CHARGE">Additional Surcharge / Charge</option>
                     <option value="DEDUCTION">Operational Deduction</option>
@@ -647,7 +647,7 @@ export const BillingSheetWorkspaceModal: React.FC<Props> = ({ sheetId, onClose, 
                     placeholder="e.g. VIP Guard Protocol Vehicle surcharge"
                     value={adjReason}
                     onChange={(e) => setAdjReason(e.target.value)}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-bg)', color: 'var(--color-text)' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-background)', color: 'var(--color-text)' }}
                   />
                 </div>
 
@@ -663,7 +663,7 @@ export const BillingSheetWorkspaceModal: React.FC<Props> = ({ sheetId, onClose, 
                     placeholder="0.00"
                     value={adjAmount}
                     onChange={(e) => setAdjAmount(e.target.value)}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-bg)', color: 'var(--color-text)' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-background)', color: 'var(--color-text)' }}
                   />
                 </div>
 
@@ -745,7 +745,7 @@ export const BillingSheetWorkspaceModal: React.FC<Props> = ({ sheetId, onClose, 
                       required
                       value={invoiceDate}
                       onChange={(e) => setInvoiceDate(e.target.value)}
-                      style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-bg)', color: 'var(--color-text)' }}
+                      style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-background)', color: 'var(--color-text)' }}
                     />
                   </div>
 
@@ -757,7 +757,7 @@ export const BillingSheetWorkspaceModal: React.FC<Props> = ({ sheetId, onClose, 
                       type="date"
                       value={dueDate}
                       onChange={(e) => setDueDate(e.target.value)}
-                      style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-bg)', color: 'var(--color-text)' }}
+                      style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-background)', color: 'var(--color-text)' }}
                     />
                   </div>
                 </div>
@@ -769,7 +769,7 @@ export const BillingSheetWorkspaceModal: React.FC<Props> = ({ sheetId, onClose, 
                   <select
                     value={paymentTerms}
                     onChange={(e) => setPaymentTerms(e.target.value)}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-bg)', color: 'var(--color-text)' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-background)', color: 'var(--color-text)' }}
                   >
                     <option value="DUE_ON_RECEIPT">Due on Receipt</option>
                     <option value="NET_15">Net 15 Days</option>

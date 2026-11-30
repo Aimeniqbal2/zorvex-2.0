@@ -172,18 +172,18 @@ export const PurchasingIntegrationTab: React.FC = () => {
         <div
           style={{
             padding: '16px 20px',
-            backgroundColor: 'var(--color-surface, #1e293b)',
+            backgroundColor: 'var(--color-surface)',
             borderRadius: '10px',
-            border: '1px solid var(--color-border, #334155)',
+            border: '1px solid var(--color-border)',
           }}
         >
-          <div style={{ fontSize: '12px', color: 'var(--color-text-secondary, #94a3b8)', marginBottom: '4px' }}>
+          <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: '4px' }}>
             Vendor Bills Ready
           </div>
           <div style={{ fontSize: '22px', fontWeight: 700, color: '#4ade80' }}>
             {metrics?.total_bills_ready || 0}
           </div>
-          <div style={{ fontSize: '11px', color: 'var(--color-text-secondary, #94a3b8)', marginTop: '4px' }}>
+          <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '4px' }}>
             PKR {(metrics?.ready_amount || 0).toLocaleString()} ready for GL
           </div>
         </div>
@@ -191,18 +191,18 @@ export const PurchasingIntegrationTab: React.FC = () => {
         <div
           style={{
             padding: '16px 20px',
-            backgroundColor: 'var(--color-surface, #1e293b)',
+            backgroundColor: 'var(--color-surface)',
             borderRadius: '10px',
-            border: '1px solid var(--color-border, #334155)',
+            border: '1px solid var(--color-border)',
           }}
         >
-          <div style={{ fontSize: '12px', color: 'var(--color-text-secondary, #94a3b8)', marginBottom: '4px' }}>
+          <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: '4px' }}>
             Blocked Bills / Action Needed
           </div>
           <div style={{ fontSize: '22px', fontWeight: 700, color: '#f87171' }}>
             {metrics?.total_bills_blocked || 0}
           </div>
-          <div style={{ fontSize: '11px', color: 'var(--color-text-secondary, #94a3b8)', marginTop: '4px' }}>
+          <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '4px' }}>
             PKR {(metrics?.blocked_amount || 0).toLocaleString()} blocked
           </div>
         </div>
@@ -210,18 +210,18 @@ export const PurchasingIntegrationTab: React.FC = () => {
         <div
           style={{
             padding: '16px 20px',
-            backgroundColor: 'var(--color-surface, #1e293b)',
+            backgroundColor: 'var(--color-surface)',
             borderRadius: '10px',
-            border: '1px solid var(--color-border, #334155)',
+            border: '1px solid var(--color-border)',
           }}
         >
-          <div style={{ fontSize: '12px', color: 'var(--color-text-secondary, #94a3b8)', marginBottom: '4px' }}>
+          <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: '4px' }}>
             Payments Integrated
           </div>
           <div style={{ fontSize: '22px', fontWeight: 700, color: '#38bdf8' }}>
             {metrics?.payments_integrated || 0}
           </div>
-          <div style={{ fontSize: '11px', color: 'var(--color-text-secondary, #94a3b8)', marginTop: '4px' }}>
+          <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '4px' }}>
             Bank / Cash Treasury Vouchers
           </div>
         </div>
@@ -229,18 +229,18 @@ export const PurchasingIntegrationTab: React.FC = () => {
         <div
           style={{
             padding: '16px 20px',
-            backgroundColor: 'var(--color-surface, #1e293b)',
+            backgroundColor: 'var(--color-surface)',
             borderRadius: '10px',
-            border: '1px solid var(--color-border, #334155)',
+            border: '1px solid var(--color-border)',
           }}
         >
-          <div style={{ fontSize: '12px', color: 'var(--color-text-secondary, #94a3b8)', marginBottom: '4px' }}>
+          <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginBottom: '4px' }}>
             Returns & Vendor Credits
           </div>
           <div style={{ fontSize: '22px', fontWeight: 700, color: '#c084fc' }}>
             {(metrics?.returns_integrated || 0) + (metrics?.unallocated_credits || 0)}
           </div>
-          <div style={{ fontSize: '11px', color: 'var(--color-text-secondary, #94a3b8)', marginTop: '4px' }}>
+          <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '4px' }}>
             AP Reversals & Credit Notes
           </div>
         </div>
@@ -255,9 +255,9 @@ export const PurchasingIntegrationTab: React.FC = () => {
           flexWrap: 'wrap',
           gap: '12px',
           padding: '14px 18px',
-          backgroundColor: 'var(--color-surface, #1e293b)',
+          backgroundColor: 'var(--color-surface)',
           borderRadius: '10px',
-          border: '1px solid var(--color-border, #334155)',
+          border: '1px solid var(--color-border)',
         }}
       >
         {/* Navigation Sub-Tabs */}
@@ -276,9 +276,9 @@ export const PurchasingIntegrationTab: React.FC = () => {
                 padding: '6px 14px',
                 borderRadius: '6px',
                 border: '1px solid',
-                borderColor: activeSubTab === tab.key ? 'var(--color-primary, #3b82f6)' : 'var(--color-border, #334155)',
+                borderColor: activeSubTab === tab.key ? 'var(--color-primary, #3b82f6)' : 'var(--color-border)',
                 backgroundColor: activeSubTab === tab.key ? 'rgba(59, 130, 246, 0.15)' : 'transparent',
-                color: activeSubTab === tab.key ? 'var(--color-text, #f8fafc)' : 'var(--color-text-secondary, #94a3b8)',
+                color: activeSubTab === tab.key ? 'var(--color-text)' : 'var(--color-text-muted)',
                 fontSize: '12px',
                 fontWeight: activeSubTab === tab.key ? 600 : 400,
                 cursor: 'pointer',
@@ -299,9 +299,9 @@ export const PurchasingIntegrationTab: React.FC = () => {
             style={{
               padding: '6px 12px',
               borderRadius: '6px',
-              backgroundColor: 'var(--color-surface-sunken, #0f172a)',
-              border: '1px solid var(--color-border, #334155)',
-              color: 'var(--color-text, #f8fafc)',
+              backgroundColor: 'var(--color-background)',
+              border: '1px solid var(--color-border)',
+              color: 'var(--color-text)',
               fontSize: '12px',
               minWidth: '220px',
             }}
@@ -312,9 +312,9 @@ export const PurchasingIntegrationTab: React.FC = () => {
             style={{
               padding: '6px 12px',
               borderRadius: '6px',
-              backgroundColor: 'var(--color-surface-hover, #334155)',
+              backgroundColor: 'var(--color-surface-secondary)',
               border: '1px solid var(--color-border, #475569)',
-              color: 'var(--color-text, #f8fafc)',
+              color: 'var(--color-text)',
               fontSize: '12px',
               fontWeight: 500,
               cursor: 'pointer',
@@ -367,9 +367,9 @@ export const PurchasingIntegrationTab: React.FC = () => {
       {/* Main Table */}
       <div
         style={{
-          backgroundColor: 'var(--color-surface, #1e293b)',
+          backgroundColor: 'var(--color-surface)',
           borderRadius: '10px',
-          border: '1px solid var(--color-border, #334155)',
+          border: '1px solid var(--color-border)',
           overflow: 'hidden',
         }}
       >
@@ -377,9 +377,9 @@ export const PurchasingIntegrationTab: React.FC = () => {
           <thead>
             <tr
               style={{
-                backgroundColor: 'var(--color-surface-sunken, #0f172a)',
-                borderBottom: '1px solid var(--color-border, #334155)',
-                color: 'var(--color-text-secondary, #94a3b8)',
+                backgroundColor: 'var(--color-background)',
+                borderBottom: '1px solid var(--color-border)',
+                color: 'var(--color-text-muted)',
               }}
             >
               <th style={{ textAlign: 'left', padding: '12px 14px', fontWeight: 500 }}>Source & Ref</th>
@@ -395,13 +395,13 @@ export const PurchasingIntegrationTab: React.FC = () => {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={8} style={{ textAlign: 'center', padding: '36px', color: 'var(--color-text-secondary, #94a3b8)' }}>
+                <td colSpan={8} style={{ textAlign: 'center', padding: '36px', color: 'var(--color-text-muted)' }}>
                   Loading purchasing integration records...
                 </td>
               </tr>
             ) : filteredIntegrations.length === 0 ? (
               <tr>
-                <td colSpan={8} style={{ textAlign: 'center', padding: '36px', color: 'var(--color-text-secondary, #94a3b8)' }}>
+                <td colSpan={8} style={{ textAlign: 'center', padding: '36px', color: 'var(--color-text-muted)' }}>
                   No integration records found matching the current criteria.
                 </td>
               </tr>
@@ -410,20 +410,20 @@ export const PurchasingIntegrationTab: React.FC = () => {
                 <tr
                   key={item.id}
                   style={{
-                    borderBottom: '1px solid var(--color-border, #334155)',
+                    borderBottom: '1px solid var(--color-border)',
                     backgroundColor: item.status === 'BLOCKED' ? 'rgba(239, 68, 68, 0.04)' : 'transparent',
                   }}
                 >
                   {/* Source & Ref */}
                   <td style={{ padding: '12px 14px' }}>
-                    <div style={{ fontWeight: 600, color: 'var(--color-text, #f8fafc)' }}>{item.source_number}</div>
+                    <div style={{ fontWeight: 600, color: 'var(--color-text)' }}>{item.source_number}</div>
                     {item.purchase_order_number && (
-                      <div style={{ fontSize: '11px', color: 'var(--color-text-secondary, #94a3b8)' }}>
+                      <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
                         PO: {item.purchase_order_number}
                       </div>
                     )}
                     {item.grn_number && (
-                      <div style={{ fontSize: '11px', color: 'var(--color-text-secondary, #94a3b8)' }}>
+                      <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
                         GRN: {item.grn_number}
                       </div>
                     )}
@@ -461,7 +461,7 @@ export const PurchasingIntegrationTab: React.FC = () => {
                   </td>
 
                   {/* Date */}
-                  <td style={{ padding: '12px 14px', color: 'var(--color-text-secondary, #94a3b8)', whiteSpace: 'nowrap' }}>
+                  <td style={{ padding: '12px 14px', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
                     {item.transaction_date}
                   </td>
 
@@ -476,7 +476,7 @@ export const PurchasingIntegrationTab: React.FC = () => {
                         <span style={{ fontWeight: 600, color: '#4ade80' }}>Voucher:</span> {item.voucher_number}
                       </div>
                     ) : (
-                      <span style={{ color: 'var(--color-text-secondary, #94a3b8)' }}>—</span>
+                      <span style={{ color: 'var(--color-text-muted)' }}>—</span>
                     )}
                   </td>
 
@@ -524,9 +524,9 @@ export const PurchasingIntegrationTab: React.FC = () => {
                         style={{
                           padding: '4px 10px',
                           borderRadius: '6px',
-                          backgroundColor: 'var(--color-surface-hover, #334155)',
+                          backgroundColor: 'var(--color-surface-secondary)',
                           border: '1px solid var(--color-border, #475569)',
-                          color: 'var(--color-text, #f8fafc)',
+                          color: 'var(--color-text)',
                           fontSize: '11px',
                           cursor: 'pointer',
                         }}
@@ -539,9 +539,9 @@ export const PurchasingIntegrationTab: React.FC = () => {
                         style={{
                           padding: '4px 8px',
                           borderRadius: '6px',
-                          backgroundColor: 'var(--color-surface-hover, #334155)',
+                          backgroundColor: 'var(--color-surface-secondary)',
                           border: '1px solid var(--color-border, #475569)',
-                          color: 'var(--color-text-secondary, #94a3b8)',
+                          color: 'var(--color-text-muted)',
                           fontSize: '11px',
                           cursor: 'pointer',
                         }}

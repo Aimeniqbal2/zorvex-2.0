@@ -19,7 +19,7 @@ from .models import (
     AssessmentRiskFinding, AssessmentStaffingRecommendation,
     AssessmentEquipmentRecommendation, AssessmentAttachment, RiskLevel,
     ContractEquipmentRequirement, ProposalAdditionalCharge,
-    ProposalSignedDocument, SecurityCostingSetting
+    ProposalSignedDocument, SecurityCostingSetting, LocationEffectiveRevision
 )
 from .serializers import (
     SecurityProposalSerializer, SecurityServiceTypeSerializer, 
@@ -32,9 +32,14 @@ from .serializers import (
     AssessmentEquipmentRecommendationSerializer,
     AssessmentAttachmentSerializer, ContractEquipmentRequirementSerializer,
     ProposalAdditionalChargeSerializer, ProposalSignedDocumentSerializer,
-    SecurityCostingSettingSerializer
+    SecurityCostingSettingSerializer, LocationEffectiveRevisionSerializer
 )
 from .services.workflow import SecurityProposalWorkflowService
+from .services.location_revisions import (
+    parse_effective_date, validate_effective_date_not_locked,
+    snapshot_from_live_state, ensure_baseline_revision,
+    record_location_revision, _revision_to_snapshot_dict
+)
 
 
 class SecurityServiceTypeViewSet(TenantModelViewSet):
@@ -58,6 +63,8 @@ class ClientLocationViewSet(TenantModelViewSet):
     ordering_fields = ['name', 'created_at']
 
     def get_queryset(self):
+        from security_crm.services.location_lifecycle import sync_scheduled_location_inactivations
+        sync_scheduled_location_inactivations()
         qs = super().get_queryset()
         qs = qs.filter(is_deleted=False)
         customer_id = self.request.query_params.get('customer') or self.request.query_params.get('customer_id')
@@ -96,15 +103,20 @@ class ClientLocationViewSet(TenantModelViewSet):
         loc = serializer.save(company_id=company_id)
         try:
             from operations.models import OperationalSite
-            OperationalSite.objects.get_or_create(
+            site, created = OperationalSite.objects.get_or_create(
                 company=loc.company,
                 crm_entity=loc.customer,
                 name=loc.name,
                 defaults={
                     'address': (loc.crm_address.line1 if loc.crm_address else (loc.notes or loc.name)),
-                    'is_active': loc.is_active
+                    'is_active': loc.is_active,
+                    'inactive_effective_date': loc.inactive_effective_date,
                 }
             )
+            if not created:
+                site.is_active = loc.is_active
+                site.inactive_effective_date = loc.inactive_effective_date
+                site.save(update_fields=['is_active', 'inactive_effective_date', 'updated_at'])
         except Exception as e:
             logger.warning(f"Could not auto-create OperationalSite for location {loc.name}: {e}")
 
@@ -151,15 +163,101 @@ class ClientLocationViewSet(TenantModelViewSet):
                     company=loc.company,
                     crm_entity=loc.customer,
                     name=old_name
-                ).update(name=loc.name, is_active=loc.is_active)
+                ).update(
+                    name=loc.name,
+                    is_active=loc.is_active,
+                    inactive_effective_date=loc.inactive_effective_date,
+                )
             else:
                 OperationalSite.objects.filter(
                     company=loc.company,
                     crm_entity=loc.customer,
                     name=loc.name
-                ).update(is_active=loc.is_active)
+                ).update(
+                    is_active=loc.is_active,
+                    inactive_effective_date=loc.inactive_effective_date,
+                )
         except Exception as e:
             logger.warning(f"Could not auto-update OperationalSite for location {loc.name}: {e}")
+
+    def update(self, request, *args, **kwargs):
+        from decimal import Decimal
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+        commercial_fields = (
+            'food_allowance', 'eobi_enabled', 'eobi_rate',
+            'sessi_enabled', 'sessi_minimum_wage', 'sessi_percentage',
+            'admin_charges_enabled', 'admin_charges_percentage',
+            'insurance_enabled', 'insurance_percentage',
+        )
+        old_vals = {f: getattr(instance, f) for f in commercial_fields}
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+
+        vd = serializer.validated_data
+        changed_commercial = {}
+        for f in commercial_fields:
+            if f in vd:
+                old_v = old_vals[f]
+                new_v = vd[f]
+                if isinstance(old_v, Decimal) or isinstance(new_v, Decimal):
+                    if Decimal(str(old_v or 0)) != Decimal(str(new_v or 0)):
+                        changed_commercial[f] = new_v
+                elif bool(old_v) != bool(new_v):
+                    changed_commercial[f] = new_v
+
+        eff_date = None
+        if changed_commercial:
+            eff_date = parse_effective_date(request.data.get('effective_from'), required=True)
+            validate_effective_date_not_locked(instance.company, instance, eff_date)
+            ensure_baseline_revision(instance, before_date=eff_date, user=request.user)
+            today = timezone.now().date()
+            if eff_date > today:
+                # Preserve currently active live commercial fields until effective_from arrives
+                for f in changed_commercial:
+                    serializer.validated_data[f] = old_vals[f]
+
+        self.perform_update(serializer)
+        loc = serializer.instance
+
+        if changed_commercial and eff_date is not None:
+            from security_crm.models import LocationEffectiveRevision
+            base_rev = LocationEffectiveRevision.objects.filter(
+                company=loc.company, location=loc, is_deleted=False, effective_from__lte=eff_date
+            ).order_by('-effective_from', '-revision_number', '-created_at').first()
+            if base_rev:
+                snap = _revision_to_snapshot_dict(base_rev)
+                snap['service_lines_snapshot'] = snap.pop('service_lines', [])
+                snap.pop('effective_from', None)
+            else:
+                snap = snapshot_from_live_state(loc)
+            for k, v in changed_commercial.items():
+                snap[k] = Decimal(str(v or 0)) if not isinstance(v, bool) else v
+            reason = str(request.data.get('change_summary') or request.data.get('change_reason') or '').strip()
+            record_location_revision(
+                company=loc.company,
+                customer=loc.customer,
+                location=loc,
+                effective_from=eff_date,
+                snapshot_data=snap,
+                user=request.user,
+                change_summary=reason,
+                skip_lock_check=True,
+            )
+
+        data = self.get_serializer(loc).data
+        if eff_date is not None:
+            data['revision_effective_from'] = eff_date.isoformat()
+            data['revision_pending'] = eff_date > timezone.now().date()
+        return Response(data)
+
+    @action(detail=True, methods=['get'], url_path='revisions')
+    def revisions(self, request, pk=None):
+        loc = self.get_object()
+        revs = LocationEffectiveRevision.objects.filter(
+            company=loc.company, location=loc, is_deleted=False
+        ).order_by('-effective_from', '-revision_number', '-created_at')
+        return Response(LocationEffectiveRevisionSerializer(revs, many=True).data)
 
     def destroy(self, request, *args, **kwargs):
         loc = self.get_object()
@@ -1264,6 +1362,116 @@ class ProposalVersionViewSet(TenantModelViewSet):
             raise ValidationError({'proposal': 'Proposal company mismatch.'})
         serializer.save(company=self.request.user.company)
 
+    def update(self, request, *args, **kwargs):
+        from decimal import Decimal
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+        commercial_fields = (
+            'service_charges_per_guard', 'overhead_per_guard', 'tax_rate',
+            'sales_tax_basis', 'sales_tax_override',
+            'withholding_tax_rate', 'withholding_tax_basis', 'withholding_tax_override',
+            'eobi_enabled', 'eobi_rate', 'sessi_enabled', 'sessi_minimum_wage', 'sessi_percentage',
+            'admin_charges_enabled', 'admin_charges_percentage', 'insurance_enabled', 'insurance_percentage',
+            'total_sessi', 'total_eobi', 'payment_terms',
+        )
+        old_vals = {f: getattr(instance, f) for f in commercial_fields}
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+
+        vd = serializer.validated_data
+        changed_commercial = {}
+        for f in commercial_fields:
+            if f in vd:
+                old_v = old_vals[f]
+                new_v = vd[f]
+                if isinstance(old_v, Decimal) or isinstance(new_v, Decimal):
+                    if Decimal(str(old_v or 0)) != Decimal(str(new_v or 0)):
+                        changed_commercial[f] = new_v
+                elif old_v != new_v:
+                    changed_commercial[f] = new_v
+
+        if changed_commercial:
+            eff_date = parse_effective_date(request.data.get('effective_from'), required=True)
+            reason = str(request.data.get('change_summary') or request.data.get('change_reason') or '').strip()
+            today = timezone.now().date()
+
+            # Resolve affected location(s)
+            affected_locs = []
+            if instance.proposal and instance.proposal.location and not instance.proposal.location.is_deleted:
+                affected_locs = [instance.proposal.location]
+            else:
+                line_loc_ids = list(
+                    instance.service_lines.filter(is_deleted=False, location__isnull=False)
+                    .values_list('location_id', flat=True).distinct()
+                )
+                if line_loc_ids:
+                    affected_locs = list(ClientLocation.objects.filter(id__in=line_loc_ids, is_deleted=False))
+                elif instance.proposal and instance.proposal.customer:
+                    affected_locs = list(ClientLocation.objects.filter(
+                        company=instance.company, customer=instance.proposal.customer, is_deleted=False, is_active=True
+                    ))
+
+            for loc in affected_locs:
+                validate_effective_date_not_locked(instance.company, loc, eff_date)
+
+            if eff_date > today and affected_locs:
+                # Keep live version unchanged today while saving scheduled revisions for eff_date
+                for loc in affected_locs:
+                    base_rev = LocationEffectiveRevision.objects.filter(
+                        company=loc.company, location=loc, is_deleted=False, effective_from__lte=eff_date
+                    ).order_by('-effective_from', '-revision_number', '-created_at').first()
+                    if base_rev:
+                        snap = _revision_to_snapshot_dict(base_rev)
+                        snap['service_lines_snapshot'] = snap.pop('service_lines', [])
+                        snap.pop('effective_from', None)
+                    else:
+                        snap = snapshot_from_live_state(loc, proposal=instance.proposal, version=instance)
+                    for k, v in changed_commercial.items():
+                        snap[k] = v
+                    record_location_revision(
+                        company=loc.company, customer=loc.customer, location=loc,
+                        effective_from=eff_date, snapshot_data=snap, user=request.user,
+                        change_summary=reason, skip_lock_check=True,
+                    )
+                # Save only non-commercial fields on live version
+                for f in changed_commercial:
+                    serializer.validated_data[f] = old_vals[f]
+                self.perform_update(serializer)
+                resp_data = self.get_serializer(serializer.instance).data
+                resp_data['revision_effective_from'] = eff_date.isoformat()
+                resp_data['revision_pending'] = True
+                return Response(resp_data)
+
+            # Effective today or past: capture baseline BEFORE saving, then save & record revision
+            for loc in affected_locs:
+                ensure_baseline_revision(loc, before_date=eff_date, user=request.user)
+            self.perform_update(serializer)
+            ver = serializer.instance
+            for loc in affected_locs:
+                base_rev = LocationEffectiveRevision.objects.filter(
+                    company=loc.company, location=loc, is_deleted=False, effective_from__lte=eff_date
+                ).order_by('-effective_from', '-revision_number', '-created_at').first()
+                if base_rev:
+                    snap = _revision_to_snapshot_dict(base_rev)
+                    snap['service_lines_snapshot'] = snap.pop('service_lines', [])
+                    snap.pop('effective_from', None)
+                else:
+                    snap = snapshot_from_live_state(loc, proposal=ver.proposal, version=ver)
+                for k, v in changed_commercial.items():
+                    snap[k] = v
+                record_location_revision(
+                    company=loc.company, customer=loc.customer, location=loc,
+                    effective_from=eff_date, snapshot_data=snap, user=request.user,
+                    change_summary=reason, skip_lock_check=True,
+                )
+            resp_data = self.get_serializer(ver).data
+            resp_data['revision_effective_from'] = eff_date.isoformat()
+            resp_data['revision_pending'] = False
+            return Response(resp_data)
+
+        self.perform_update(serializer)
+        return Response(self.get_serializer(serializer.instance).data)
+
     def perform_update(self, serializer):
         instance = serializer.save()
         try:
@@ -1317,6 +1525,8 @@ class ProposalServiceLineViewSet(TenantModelViewSet):
     allowed_reads = ['admin', 'manager', 'sales', 'staff']
 
     def get_queryset(self):
+        from security_crm.services.location_lifecycle import sync_scheduled_location_inactivations
+        sync_scheduled_location_inactivations()
         qs = super().get_queryset()
         qs = qs.filter(is_deleted=False).exclude(location__is_deleted=True).exclude(location__is_active=False)
         version_id = self.request.query_params.get('proposal_version') or self.request.query_params.get('proposal_version_id')
@@ -1330,6 +1540,86 @@ class ProposalServiceLineViewSet(TenantModelViewSet):
             qs = qs.filter(service_type_id=service_type)
         return qs
 
+    def _resolve_target_location(self, version, location):
+        if location:
+            return location
+        if version and version.proposal and version.proposal.location:
+            return version.proposal.location
+        if version and version.proposal and version.proposal.customer:
+            return ClientLocation.objects.filter(
+                company=version.company, customer=version.proposal.customer, is_deleted=False, is_active=True
+            ).first()
+        return None
+
+    def _apply_line_revision(self, request, location, version, eff_date, mode, line_payload=None, target_line=None):
+        from decimal import Decimal
+        company = location.company
+        validate_effective_date_not_locked(company, location, eff_date)
+        ensure_baseline_revision(location, before_date=eff_date, user=request.user)
+
+        base_rev = LocationEffectiveRevision.objects.filter(
+            company=company, location=location, is_deleted=False, effective_from__lte=eff_date
+        ).order_by('-effective_from', '-revision_number', '-created_at').first()
+        if base_rev:
+            snap = _revision_to_snapshot_dict(base_rev)
+            lines = list(snap.pop('service_lines', []))
+            snap.pop('effective_from', None)
+        else:
+            snap = snapshot_from_live_state(location, proposal=getattr(version, 'proposal', None), version=version)
+            lines = list(snap.pop('service_lines_snapshot', []))
+
+        if mode in ('create', 'update') and line_payload is not None:
+            st = line_payload['service_type']
+            new_entry = {
+                'service_type_id': str(st.id),
+                'service_type_code': (st.code or '') if st else '',
+                'service_type_name': (st.name or 'Security Personnel') if st else 'Security Personnel',
+                'quantity': int(line_payload.get('quantity') or 1),
+                'client_rate': str(Decimal(str(line_payload.get('client_rate') or 0)).quantize(Decimal('0.01'))),
+                'guard_salary': str(Decimal(str(line_payload.get('guard_salary') or 0)).quantize(Decimal('0.01'))),
+                'weapon_type': line_payload.get('weapon_type') or 'UNARMED',
+                'shift_hours': line_payload.get('shift_hours') or '12_HOURS',
+                'single_ot_rate': str(Decimal(str(line_payload.get('single_ot_rate') or 0)).quantize(Decimal('0.01'))),
+                'double_ot_rate': str(Decimal(str(line_payload.get('double_ot_rate') or 0)).quantize(Decimal('0.01'))),
+                'billing_unit': line_payload.get('billing_unit') or 'MONTHLY',
+            }
+            old_st_id = str(target_line.service_type_id) if target_line else str(st.id)
+            replaced = False
+            updated_lines = []
+            for item in lines:
+                if not replaced and str(item.get('service_type_id') or '') == old_st_id:
+                    updated_lines.append(new_entry)
+                    replaced = True
+                else:
+                    updated_lines.append(item)
+            if not replaced:
+                updated_lines.append(new_entry)
+            lines = updated_lines
+        elif mode == 'delete' and target_line is not None:
+            del_st_id = str(target_line.service_type_id)
+            lines = [item for item in lines if str(item.get('service_type_id') or '') != del_st_id]
+
+        snap['service_lines_snapshot'] = lines
+        total_qty = sum(int(x.get('quantity') or 0) for x in lines)
+        if snap.get('eobi_enabled'):
+            snap['total_eobi'] = (Decimal(str(snap.get('eobi_rate') or 1500)) * Decimal(str(total_qty))).quantize(Decimal('0.01'))
+        if snap.get('sessi_enabled'):
+            mw = Decimal(str(snap.get('sessi_minimum_wage') or 37000))
+            pct = Decimal(str(snap.get('sessi_percentage') or 6))
+            snap['total_sessi'] = ((mw * (pct / Decimal('100.00'))).quantize(Decimal('0.01')) * Decimal(str(total_qty))).quantize(Decimal('0.01'))
+
+        reason = str(request.data.get('change_summary') or request.data.get('change_reason') or '').strip()
+        return record_location_revision(
+            company=company,
+            customer=location.customer,
+            location=location,
+            effective_from=eff_date,
+            snapshot_data=snap,
+            user=request.user,
+            change_summary=reason,
+            skip_lock_check=True,
+        )
+
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -1340,37 +1630,108 @@ class ProposalServiceLineViewSet(TenantModelViewSet):
         if version and version.is_frozen:
             raise ValidationError({'detail': 'Cannot add service lines to a frozen proposal version.'})
 
-        # Check for existing line to upgrade instead of creating duplicate
+        target_loc = self._resolve_target_location(version, location)
+        if target_loc:
+            eff_date = parse_effective_date(request.data.get('effective_from'), required=True)
+            rev = self._apply_line_revision(
+                request, target_loc, version, eff_date, 'create', line_payload=serializer.validated_data
+            )
+            today = timezone.now().date()
+            if eff_date <= today:
+                live_line = ProposalServiceLine.objects.filter(
+                    proposal_version=version, location=target_loc, service_type=service_type, is_deleted=False
+                ).first()
+                if live_line:
+                    data = self.get_serializer(live_line).data
+                    data['effective_from'] = eff_date.isoformat()
+                    data['revision_pending'] = False
+                    return Response(data, status=status.HTTP_201_CREATED)
+            return Response({
+                'status': 'scheduled',
+                'effective_from': eff_date.isoformat(),
+                'revision_pending': eff_date > today,
+                'revision': LocationEffectiveRevisionSerializer(rev).data,
+            }, status=status.HTTP_201_CREATED)
+
+        # Fallback if no ClientLocation linked
         existing_line = ProposalServiceLine.objects.filter(
             proposal_version=version,
             location=location,
             service_type=service_type
         ).first()
-
-        if not existing_line and service_type:
-            st_name = (service_type.name or '').lower()
-            if st_name in ['security guard', 'security guard civil', 'security guard (civil)']:
-                existing_line = ProposalServiceLine.objects.filter(
-                    proposal_version=version,
-                    location=location,
-                    service_type__name__in=['Security Guard', 'Security Guard (Civil)', 'Security Guard Civil']
-                ).first()
-
         if existing_line:
-            # Upgrade existing line
             for field, val in serializer.validated_data.items():
                 if field not in ['proposal_version', 'location']:
                     setattr(existing_line, field, val)
             existing_line.save()
-            try:
-                SecurityProposalWorkflowService.sync_proposal_and_locations_to_operations(version.proposal)
-            except Exception as e:
-                logger.warning(f"Error auto-syncing updated service line to operations: {e}")
             return Response(self.get_serializer(existing_line).data, status=status.HTTP_200_OK)
 
         self.perform_create(serializer)
         headers = self.get_success_headers(serializer.data)
         return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        version = serializer.validated_data.get('proposal_version', instance.proposal_version)
+        location = serializer.validated_data.get('location', instance.location)
+        target_loc = self._resolve_target_location(version, location)
+
+        if target_loc:
+            eff_date = parse_effective_date(request.data.get('effective_from'), required=True)
+            merged_payload = {
+                'service_type': serializer.validated_data.get('service_type', instance.service_type),
+                'quantity': serializer.validated_data.get('quantity', instance.quantity),
+                'client_rate': serializer.validated_data.get('client_rate', instance.client_rate),
+                'guard_salary': serializer.validated_data.get('guard_salary', instance.guard_salary),
+                'weapon_type': serializer.validated_data.get('weapon_type', instance.weapon_type),
+                'shift_hours': serializer.validated_data.get('shift_hours', instance.shift_hours),
+                'single_ot_rate': serializer.validated_data.get('single_ot_rate', instance.single_ot_rate),
+                'double_ot_rate': serializer.validated_data.get('double_ot_rate', instance.double_ot_rate),
+                'billing_unit': serializer.validated_data.get('billing_unit', instance.billing_unit),
+            }
+            rev = self._apply_line_revision(
+                request, target_loc, version, eff_date, 'update', line_payload=merged_payload, target_line=instance
+            )
+            today = timezone.now().date()
+            if eff_date <= today:
+                live_line = ProposalServiceLine.objects.filter(
+                    proposal_version=version, location=target_loc, service_type=merged_payload['service_type'], is_deleted=False
+                ).first()
+                if live_line:
+                    data = self.get_serializer(live_line).data
+                    data['effective_from'] = eff_date.isoformat()
+                    data['revision_pending'] = False
+                    return Response(data, status=status.HTTP_200_OK)
+            return Response({
+                'status': 'scheduled',
+                'effective_from': eff_date.isoformat(),
+                'revision_pending': eff_date > today,
+                'revision': LocationEffectiveRevisionSerializer(rev).data,
+            }, status=status.HTTP_200_OK)
+
+        self.perform_update(serializer)
+        return Response(serializer.data)
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        target_loc = self._resolve_target_location(instance.proposal_version, instance.location)
+        if target_loc:
+            eff_raw = request.data.get('effective_from') or request.query_params.get('effective_from')
+            eff_date = parse_effective_date(eff_raw, required=True)
+            rev = self._apply_line_revision(
+                request, target_loc, instance.proposal_version, eff_date, 'delete', target_line=instance
+            )
+            return Response({
+                'status': 'scheduled' if eff_date > timezone.now().date() else 'deleted',
+                'effective_from': eff_date.isoformat(),
+                'revision_pending': eff_date > timezone.now().date(),
+                'revision': LocationEffectiveRevisionSerializer(rev).data,
+            }, status=status.HTTP_200_OK)
+        self.perform_destroy(instance)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     def perform_create(self, serializer):
         version = serializer.validated_data.get('proposal_version')
@@ -1515,6 +1876,37 @@ from crm.models import CRMEntity
 import openpyxl
 
 
+class LocationEffectiveRevisionViewSet(TenantModelViewSet):
+    queryset = LocationEffectiveRevision.objects.select_related('customer', 'location', 'recorded_by').all()
+    serializer_class = LocationEffectiveRevisionSerializer
+    permission_classes = [permissions.IsAuthenticated, RolePermission, ModulePermission]
+    required_module = 'crm'
+    allowed_roles = ['admin', 'manager', 'sales']
+    allowed_reads = ['admin', 'manager', 'sales', 'staff']
+    http_method_names = ['get', 'delete', 'head', 'options']
+
+    def get_queryset(self):
+        from security_crm.services.location_lifecycle import sync_scheduled_location_inactivations
+        sync_scheduled_location_inactivations()
+        qs = super().get_queryset().filter(is_deleted=False)
+        customer_id = self.request.query_params.get('customer') or self.request.query_params.get('customer_id')
+        location_id = self.request.query_params.get('location') or self.request.query_params.get('location_id')
+        if customer_id:
+            qs = qs.filter(customer_id=customer_id)
+        if location_id:
+            qs = qs.filter(location_id=location_id)
+        return qs.order_by('-effective_from', '-revision_number', '-created_at')
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        today = timezone.now().date()
+        if instance.is_applied_to_live or (instance.effective_from and instance.effective_from <= today):
+            raise ValidationError({'detail': 'Only future pending revisions that have not yet taken effect can be cancelled.'})
+        instance.is_deleted = True
+        instance.save(update_fields=['is_deleted', 'updated_at'])
+        return Response({'status': 'cancelled', 'id': str(instance.id)}, status=status.HTTP_200_OK)
+
+
 class SecurityCostingSettingsView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
@@ -1630,6 +2022,17 @@ class CostingGridView(APIView):
         if not company:
             return Response([], status=status.HTTP_200_OK)
 
+        from security_crm.services.location_lifecycle import sync_scheduled_location_inactivations
+        sync_scheduled_location_inactivations(company)
+
+        from collections import defaultdict
+        today_dt = timezone.now().date()
+        pending_by_loc = defaultdict(list)
+        for rev in LocationEffectiveRevision.objects.filter(
+            company=company, is_deleted=False, effective_from__gt=today_dt
+        ).order_by('effective_from', 'revision_number'):
+            pending_by_loc[str(rev.location_id)].append(rev)
+
         costing_setting = SecurityCostingSetting.objects.filter(company=company).first()
         default_eobi_rate = float(costing_setting.eobi_rate) if costing_setting else 1500.0
         default_sessi_mw = float(costing_setting.sessi_minimum_wage) if costing_setting else 37000.0
@@ -1728,6 +2131,18 @@ class CostingGridView(APIView):
                     "client_name": cust.name,
                     "location_id": loc_info["location_id"],
                     "location_name": loc_info["location_name"],
+                    "pending_revisions": [
+                        {
+                            "id": str(r.id),
+                            "effective_from": r.effective_from.isoformat(),
+                            "change_summary": r.change_summary,
+                            "total_strength": sum(int(x.get("quantity") or 0) for x in (r.service_lines_snapshot or [])),
+                            "food_allowance": float(r.food_allowance or 0),
+                            "service_charges_per_guard": float(r.service_charges_per_guard or 0),
+                            "tax_rate": float(r.tax_rate or 0),
+                        }
+                        for r in pending_by_loc.get(str(loc_info["location_id"]), [])
+                    ] if loc_info["location_id"] else [],
                     "overhead_per_guard": float(ver.overhead_per_guard if ver.overhead_per_guard is not None else 6000),
                     "service_charges_per_guard": float(ver.service_charges_per_guard if ver.service_charges_per_guard is not None else 3000),
                     "tax_wht_rate": float(ver.withholding_tax_rate if ver.withholding_tax_rate is not None else 7),
@@ -1808,6 +2223,7 @@ class CostingGridView(APIView):
         all_locations = ClientLocation.objects.filter(
             company=company,
             is_deleted=False,
+            is_active=True,
             customer__isnull=False,
             customer__is_deleted=False
         ).select_related('customer').order_by('-created_at')
@@ -1979,11 +2395,20 @@ class CostingGridBatchSyncView(APIView):
                 st_by_code[r_code.upper()] = st
                 st_by_name[r_name.strip().lower()] = st
         try:
+            today_dt = timezone.now().date()
             with transaction.atomic():
                 for row in rows:
                     client_name = str(row.get('client_name') or '').strip()
                     if not client_name:
                         continue
+
+                    eff_date = parse_effective_date(
+                        row.get('effective_from') or request.data.get('effective_from'),
+                        required=True
+                    )
+                    reason = str(
+                        row.get('change_summary') or request.data.get('change_summary') or request.data.get('change_reason') or ''
+                    ).strip()
 
                     client_id = row.get('client_id')
                     customer = None
@@ -2010,6 +2435,7 @@ class CostingGridBatchSyncView(APIView):
                     loc_name = str(row.get('location_name') or '').strip() or client_name
                     location_id = row.get('location_id')
                     location = None
+                    created_new_loc = False
                     if location_id:
                         location = ClientLocation.objects.filter(id=location_id, company=company, is_deleted=False).first()
                     if not location:
@@ -2026,6 +2452,7 @@ class CostingGridBatchSyncView(APIView):
                             name=loc_name,
                             is_active=True
                         )
+                        created_new_loc = True
 
                     # Location-specific proposal matching: strictly find non-terminal active proposal for (customer, location)
                     proposal = SecurityProposal.objects.filter(
@@ -2120,23 +2547,6 @@ class CostingGridBatchSyncView(APIView):
                     else:
                         calculated_sessi = Decimal('0.00')
 
-                    if location:
-                        location.food_allowance = food_allowance_val
-                        location.eobi_enabled = eobi_en
-                        location.eobi_rate = eobi_rt
-                        location.sessi_enabled = sessi_en
-                        location.sessi_minimum_wage = sessi_mw
-                        location.sessi_percentage = sessi_pct
-                        location.admin_charges_enabled = admin_en
-                        location.admin_charges_percentage = admin_pct
-                        location.insurance_enabled = ins_en
-                        location.insurance_percentage = ins_pct
-                        location.save(update_fields=[
-                            'food_allowance', 'eobi_enabled', 'eobi_rate', 'sessi_enabled',
-                            'sessi_minimum_wage', 'sessi_percentage', 'admin_charges_enabled',
-                            'admin_charges_percentage', 'insurance_enabled', 'insurance_percentage'
-                        ])
-
                     st_basis = 'MANUAL' if sales_tax_override is not None else row.get('sales_tax_basis', 'TOTAL_SALE')
                     if st_basis == 'INVOICE_AMOUNT':
                         st_basis = 'TOTAL_SALE'
@@ -2173,34 +2583,8 @@ class CostingGridBatchSyncView(APIView):
                             insurance_enabled=ins_en,
                             insurance_percentage=ins_pct
                         )
-                    else:
-                        version.overhead_per_guard = overhead
-                        version.service_charges_per_guard = service_charges
-                        version.withholding_tax_rate = wht
-                        version.tax_rate = st_rate
-                        version.sales_tax_override = sales_tax_override
-                        version.withholding_tax_override = withholding_tax_override
-                        if sales_tax_override is not None and row.get('sales_tax_basis') == 'MANUAL':
-                            version.sales_tax_basis = 'MANUAL'
-                        elif row.get('sales_tax_basis'):
-                            raw_st = row.get('sales_tax_basis')
-                            version.sales_tax_basis = 'TOTAL_SALE' if raw_st == 'INVOICE_AMOUNT' else raw_st
-                        if withholding_tax_override is not None and row.get('withholding_tax_basis') == 'MANUAL':
-                            version.withholding_tax_basis = 'MANUAL'
-                        elif row.get('withholding_tax_basis'):
-                            version.withholding_tax_basis = row.get('withholding_tax_basis')
-                        version.total_sessi = calculated_sessi
-                        version.total_eobi = calculated_eobi
-                        version.eobi_enabled = eobi_en
-                        version.eobi_rate = eobi_rt
-                        version.sessi_enabled = sessi_en
-                        version.sessi_minimum_wage = sessi_mw
-                        version.sessi_percentage = sessi_pct
-                        version.admin_charges_enabled = admin_en
-                        version.admin_charges_percentage = admin_pct
-                        version.insurance_enabled = ins_en
-                        version.insurance_percentage = ins_pct
-                        version.save()
+
+                    validate_effective_date_not_locked(company, location, eff_date)
 
                     loc_q = Q(location=location)
                     if loc_name:
@@ -2212,6 +2596,7 @@ class CostingGridBatchSyncView(APIView):
                         is_deleted=False
                     ).select_related('service_type'))
 
+                    snapshot_lines = []
                     for prefix, role_name, role_code, default_weapon in role_definitions:
                         raw_qty = row.get(f"{prefix}_qty")
                         raw_rate = row.get(f"{prefix}_rate")
@@ -2227,113 +2612,97 @@ class CostingGridBatchSyncView(APIView):
                         qty = int(float(raw_qty or 0))
                         rate = Decimal(str(raw_rate or 0))
                         sal = Decimal(str(raw_sal or 0))
+                        if qty <= 0:
+                            continue
 
                         st = st_by_code.get(role_code.upper()) or st_by_name.get(role_name.strip().lower())
+                        eff_ot = ot_rate_val
+                        if eff_ot <= 0 and row.get('ot_rate') is None:
+                            for cand in existing_version_lines:
+                                if cand.service_type_id == (st.id if st else None) and (cand.single_ot_rate or cand.double_ot_rate):
+                                    eff_ot = Decimal(str(cand.single_ot_rate or cand.double_ot_rate or 0))
+                                    break
 
-                        # Match existing line by canonical role category
-                        matched_lines = []
-                        for cand in existing_version_lines:
-                            cand_name = (cand.service_type.name or '').lower() if cand.service_type else ''
-                            cand_code = (cand.service_type.code or '').upper() if cand.service_type else ''
-                            is_cand_ex = ('ex' in cand_name or 'arm' in cand_name or '_EX' in cand_code)
-                            is_cand_ssg = ('ssg' in cand_name or 'commando' in cand_name or 'SSG' in cand_code)
+                        snapshot_lines.append({
+                            'service_type_id': str(st.id) if st else None,
+                            'service_type_code': (st.code or role_code) if st else role_code,
+                            'service_type_name': (st.name or role_name) if st else role_name,
+                            'quantity': qty,
+                            'client_rate': str(rate.quantize(Decimal('0.01'))),
+                            'guard_salary': str(sal.quantize(Decimal('0.01'))),
+                            'weapon_type': default_weapon,
+                            'shift_hours': '12_HOURS',
+                            'single_ot_rate': str(eff_ot.quantize(Decimal('0.01'))),
+                            'double_ot_rate': str(eff_ot.quantize(Decimal('0.01'))),
+                            'billing_unit': 'MONTHLY',
+                        })
 
-                            matched_role = None
-                            if cand_code == 'CPO_SSG' or (('cpo' in cand_name or 'close protection' in cand_name) and is_cand_ssg):
-                                matched_role = 'cpo_ssg'
-                            elif cand_code == 'CPO_EX' or (('cpo' in cand_name or 'close protection' in cand_name) and is_cand_ex):
-                                matched_role = 'cpo_ex'
-                            elif cand_code == 'CPO_CIV' or ('cpo' in cand_name or 'close protection' in cand_name):
-                                matched_role = 'cpo_civ'
-                            elif cand_code == 'SR_SUP_EX' or (('senior supervisor' in cand_name or 'sr supervisor' in cand_name) and is_cand_ex):
-                                matched_role = 'sr_sup_ex'
-                            elif cand_code == 'SR_SUP_CIV' or ('senior supervisor' in cand_name or 'sr supervisor' in cand_name):
-                                matched_role = 'sr_sup_civ'
-                            elif cand_code == 'SUP_EX' or ('sup' in cand_name and is_cand_ex):
-                                matched_role = 'sup_ex'
-                            elif cand_code == 'SUP_CIV' or 'sup' in cand_name:
-                                matched_role = 'sup_civ'
-                            elif cand_code == 'HD_GD_EX' or (('head' in cand_name or 'senior guard' in cand_name) and is_cand_ex):
-                                matched_role = 'hd_gd_ex'
-                            elif cand_code == 'HD_GD_CIV' or ('head' in cand_name or 'senior guard' in cand_name):
-                                matched_role = 'hd_gd_civ'
-                            elif cand_code in ['CCTV_OP', 'CCTV'] or ('cctv' in cand_name and 'lady' not in cand_name):
-                                matched_role = 'cctv_op'
-                            elif cand_code in ['LADY_SEARCHER', 'LADY_CCTV'] or 'lady' in cand_name or 'searcher' in cand_name:
-                                matched_role = 'lady_searcher'
-                            elif cand_code == 'DEO' or 'deo' in cand_name or 'data entry' in cand_name:
-                                matched_role = 'deo'
-                            elif cand_code == 'GD_EX' or is_cand_ex:
-                                matched_role = 'guard_ex'
-                            else:
-                                matched_role = 'guard_civ'
+                    if not proposal.approved_version_id or proposal.status != SecurityProposalStatus.ACTIVE or not proposal.is_handoff_ready:
+                        proposal.approved_version = proposal.approved_version or version
+                        proposal.status = SecurityProposalStatus.ACTIVE
+                        proposal.is_handoff_ready = True
+                        proposal.save(update_fields=['approved_version', 'status', 'is_handoff_ready'])
 
-                            if matched_role == prefix:
-                                matched_lines.append(cand)
+                    snapshot_data = {
+                        'food_allowance': food_allowance_val,
+                        'service_charges_per_guard': service_charges,
+                        'overhead_per_guard': overhead,
+                        'tax_rate': st_rate,
+                        'sales_tax_basis': st_basis,
+                        'sales_tax_override': sales_tax_override,
+                        'withholding_tax_rate': wht,
+                        'withholding_tax_basis': wht_basis,
+                        'withholding_tax_override': withholding_tax_override,
+                        'eobi_enabled': eobi_en,
+                        'eobi_rate': eobi_rt,
+                        'sessi_enabled': sessi_en,
+                        'sessi_minimum_wage': sessi_mw,
+                        'sessi_percentage': sessi_pct,
+                        'admin_charges_enabled': admin_en,
+                        'admin_charges_percentage': admin_pct,
+                        'insurance_enabled': ins_en,
+                        'insurance_percentage': ins_pct,
+                        'total_sessi': calculated_sessi,
+                        'total_eobi': calculated_eobi,
+                        'payment_terms': getattr(version, 'payment_terms', 'NET_30') or 'NET_30',
+                        'service_lines_snapshot': snapshot_lines,
+                    }
 
-                        if qty > 0:
-                            if matched_lines:
-                                target_line = matched_lines[0]
-                                target_line.service_type = st
-                                target_line.location = location
-                                target_line.quantity = qty
-                                target_line.client_rate = rate
-                                target_line.guard_salary = sal
-                                if ot_rate_val > 0 or row.get('ot_rate') is not None:
-                                    target_line.single_ot_rate = ot_rate_val
-                                    target_line.double_ot_rate = ot_rate_val
-                                target_line.save()
-                                for extra in matched_lines[1:]:
-                                    extra.delete()
-                                    if extra in existing_version_lines:
-                                        existing_version_lines.remove(extra)
-                            else:
-                                new_line = ProposalServiceLine.objects.create(
-                                    company=company,
-                                    proposal_version=version,
-                                    service_type=st,
-                                    location=location,
-                                    quantity=qty,
-                                    client_rate=rate,
-                                    guard_salary=sal,
-                                    single_ot_rate=ot_rate_val,
-                                    double_ot_rate=ot_rate_val,
-                                    weapon_type=default_weapon,
-                                    shift_hours='12_HOURS',
-                                    billing_unit='MONTHLY'
-                                )
-                                existing_version_lines.append(new_line)
-                        else:
-                            for ml in matched_lines:
-                                ml.delete()
-                                if ml in existing_version_lines:
-                                    existing_version_lines.remove(ml)
-                            ProposalServiceLine.objects.filter(
-                                Q(company=company) & Q(proposal_version=version) & Q(service_type=st) & loc_q,
-                                is_deleted=False
-                            ).delete()
-
-                    proposal.approved_version = version
-                    proposal.status = SecurityProposalStatus.ACTIVE
-                    proposal.is_handoff_ready = True
-                    proposal.save(update_fields=['approved_version', 'status', 'is_handoff_ready'])
-
-                    proposals_to_sync.add(proposal)
+                    record_location_revision(
+                        company=company,
+                        customer=customer,
+                        location=location,
+                        effective_from=eff_date,
+                        snapshot_data=snapshot_data,
+                        user=request.user,
+                        change_summary=reason,
+                        skip_lock_check=True,
+                        sync_operations=True,
+                        skip_baseline=created_new_loc,
+                    )
                     synced_count += 1
-
-                for prop in proposals_to_sync:
-                    try:
-                        from security_crm.services.workflow import SecurityProposalWorkflowService
-                        SecurityProposalWorkflowService.sync_proposal_and_locations_to_operations(prop)
-                    except Exception as sync_err:
-                        logger.warning(f"Error syncing proposal {prop.id} to operations: {sync_err}")
 
             return Response({
                 "success": True,
                 "synced_count": synced_count,
-                "message": f"Successfully synced {synced_count} client location costing sheets into CRM and Operations!"
+                "effective_from": eff_date.isoformat() if rows else None,
+                "revision_pending": bool(rows and eff_date > today_dt),
+                "message": (
+                    f"Scheduled {synced_count} location change(s) effective {eff_date.isoformat()}."
+                    if (rows and eff_date > today_dt)
+                    else f"Successfully synced {synced_count} client location costing sheet(s) effective {eff_date.isoformat()}!"
+                )
             }, status=status.HTTP_200_OK)
 
+        except ValidationError as ve:
+            detail_msg = ve.detail
+            if isinstance(detail_msg, dict):
+                first_k = next(iter(detail_msg))
+                v = detail_msg[first_k]
+                msg_str = v[0] if isinstance(v, list) else str(v)
+            else:
+                msg_str = str(detail_msg)
+            return Response({"error": msg_str, "detail": detail_msg}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response({"error": f"Failed to sync costing grid: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
 

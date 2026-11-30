@@ -87,26 +87,26 @@ export const NewTaxCodeModal: React.FC<Props> = ({
       padding: '20px'
     }}>
       <div style={{
-        background: 'var(--color-surface, #1e293b)',
-        border: '1px solid var(--color-border, #334155)',
+        background: 'var(--color-surface)',
+        border: '1px solid var(--color-border)',
         borderRadius: '12px',
         width: '100%',
         maxWidth: '560px',
         maxHeight: '90vh',
         overflowY: 'auto',
-        color: 'var(--color-text, #f8fafc)',
+        color: 'var(--color-text)',
         boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)'
       }}>
         <div style={{
           padding: '18px 24px',
-          borderBottom: '1px solid var(--color-border, #334155)',
+          borderBottom: '1px solid var(--color-border)',
           display: 'flex', justifyContent: 'space-between', alignItems: 'center'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <span style={{ fontSize: '22px' }}>⚙️</span>
             <div>
               <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 600 }}>Create New Tax Code</h3>
-              <p style={{ margin: 0, fontSize: '12px', color: 'var(--color-text-secondary, #94a3b8)' }}>
+              <p style={{ margin: 0, fontSize: '12px', color: 'var(--color-text-muted)' }}>
                 Configure statutory rate and GL ledger mapping
               </p>
             </div>
@@ -114,7 +114,7 @@ export const NewTaxCodeModal: React.FC<Props> = ({
           <button
             onClick={onClose}
             style={{
-              background: 'none', border: 'none', color: 'var(--color-text-secondary, #94a3b8)',
+              background: 'none', border: 'none', color: 'var(--color-text-muted)',
               fontSize: '20px', cursor: 'pointer'
             }}
           >×</button>
@@ -141,8 +141,8 @@ export const NewTaxCodeModal: React.FC<Props> = ({
                 required
                 style={{
                   width: '100%', padding: '10px', borderRadius: '8px',
-                  background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                  color: '#fff', fontSize: '13px', fontWeight: 600
+                  background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)', fontSize: '13px', fontWeight: 600
                 }}
               />
             </div>
@@ -158,8 +158,8 @@ export const NewTaxCodeModal: React.FC<Props> = ({
                 required
                 style={{
                   width: '100%', padding: '10px', borderRadius: '8px',
-                  background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                  color: '#fff', fontSize: '13px', fontWeight: 600
+                  background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)', fontSize: '13px', fontWeight: 600
                 }}
               />
             </div>
@@ -175,8 +175,8 @@ export const NewTaxCodeModal: React.FC<Props> = ({
               required
               style={{
                 width: '100%', padding: '10px', borderRadius: '8px',
-                background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                color: '#fff', fontSize: '13px'
+                background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                color: 'var(--color-text)', fontSize: '13px'
               }}
             />
           </div>
@@ -189,8 +189,8 @@ export const NewTaxCodeModal: React.FC<Props> = ({
                 onChange={e => setTaxCategory(e.target.value as TaxCategoryType)}
                 style={{
                   width: '100%', padding: '10px', borderRadius: '8px',
-                  background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                  color: '#fff', fontSize: '13px'
+                  background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)', fontSize: '13px'
                 }}
               >
                 <option value="OUTPUT_TAX">Output Tax (Sales Tax on Revenue)</option>
@@ -209,8 +209,8 @@ export const NewTaxCodeModal: React.FC<Props> = ({
                 onChange={e => setRecoverability(e.target.value as TaxRecoverabilityType)}
                 style={{
                   width: '100%', padding: '10px', borderRadius: '8px',
-                  background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                  color: '#fff', fontSize: '13px'
+                  background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)', fontSize: '13px'
                 }}
               >
                 <option value="RECOVERABLE">Fully Recoverable (Asset)</option>
@@ -228,8 +228,8 @@ export const NewTaxCodeModal: React.FC<Props> = ({
                 onChange={e => setAuthorityId(e.target.value)}
                 style={{
                   width: '100%', padding: '10px', borderRadius: '8px',
-                  background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                  color: '#fff', fontSize: '13px'
+                  background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)', fontSize: '13px'
                 }}
               >
                 <option value="">-- None / Generic --</option>
@@ -248,8 +248,8 @@ export const NewTaxCodeModal: React.FC<Props> = ({
                 onChange={e => setJurisdiction(e.target.value)}
                 style={{
                   width: '100%', padding: '10px', borderRadius: '8px',
-                  background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                  color: '#fff', fontSize: '13px'
+                  background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)', fontSize: '13px'
                 }}
               />
             </div>
@@ -265,8 +265,8 @@ export const NewTaxCodeModal: React.FC<Props> = ({
                 required
                 style={{
                   width: '100%', padding: '10px', borderRadius: '8px',
-                  background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                  color: '#fff', fontSize: '13px'
+                  background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)', fontSize: '13px'
                 }}
               />
             </div>
@@ -279,8 +279,8 @@ export const NewTaxCodeModal: React.FC<Props> = ({
                 onChange={e => setEffectiveTo(e.target.value)}
                 style={{
                   width: '100%', padding: '10px', borderRadius: '8px',
-                  background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                  color: '#fff', fontSize: '13px'
+                  background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)', fontSize: '13px'
                 }}
               />
             </div>
@@ -299,8 +299,8 @@ export const NewTaxCodeModal: React.FC<Props> = ({
               }}
               style={{
                 width: '100%', padding: '10px', borderRadius: '8px',
-                background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                color: '#fff', fontSize: '13px'
+                background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                color: 'var(--color-text)', fontSize: '13px'
               }}
             >
               <option value="">-- Use System Default Control Account --</option>
@@ -330,8 +330,8 @@ export const NewTaxCodeModal: React.FC<Props> = ({
               onChange={e => setDescription(e.target.value)}
               style={{
                 width: '100%', padding: '10px', borderRadius: '8px',
-                background: 'var(--color-bg, #0f172a)', border: '1px solid var(--color-border, #334155)',
-                color: '#fff', fontSize: '13px', resize: 'vertical'
+                background: 'var(--color-background)', border: '1px solid var(--color-border)',
+                color: 'var(--color-text)', fontSize: '13px', resize: 'vertical'
               }}
             />
           </div>
@@ -342,8 +342,8 @@ export const NewTaxCodeModal: React.FC<Props> = ({
               onClick={onClose}
               style={{
                 padding: '9px 16px', borderRadius: '8px',
-                background: 'transparent', border: '1px solid var(--color-border, #334155)',
-                color: 'var(--color-text-secondary, #94a3b8)', fontSize: '13px', cursor: 'pointer'
+                background: 'transparent', border: '1px solid var(--color-border)',
+                color: 'var(--color-text-muted)', fontSize: '13px', cursor: 'pointer'
               }}
             >Cancel</button>
             <button

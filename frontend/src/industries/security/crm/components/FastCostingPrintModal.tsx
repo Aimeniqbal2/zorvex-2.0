@@ -59,8 +59,10 @@ export const FastCostingPrintModal: React.FC<FastCostingPrintModalProps> = ({
         let totalSalary = 0;
         let totalExpense = 0;
         let totalServiceCharges = 0;
+        let totalFoodAllowance = 0;
         let totalSalesTax = 0;
         let totalInvoiceAmount = 0;
+        let totalCashInvoiceAmount = 0;
         let totalWht = 0;
         let totalSessi = 0;
         let totalEobi = 0;
@@ -76,9 +78,11 @@ export const FastCostingPrintModal: React.FC<FastCostingPrintModalProps> = ({
             totalSale += calc.monthlySale;
             totalSalary += calc.monthlySalary;
             totalExpense += calc.expense;
-            totalServiceCharges += calc.serviceCharges;
+            totalServiceCharges += calc.totalServiceCharges ?? (calc.totalStrength * calc.serviceCharges);
+            totalFoodAllowance += calc.totalFoodAllowance ?? (calc.totalStrength * (calc.foodAllowance || 0));
             totalSalesTax += calc.salesTax;
             totalInvoiceAmount += calc.invoiceAmount;
+            totalCashInvoiceAmount += calc.cashInvoiceAmount ?? (calc.monthlySale + (calc.totalFoodAllowance ?? 0));
             totalWht += calc.wht;
             totalSessi += calc.sessi;
             totalEobi += calc.eobi;
@@ -99,8 +103,10 @@ export const FastCostingPrintModal: React.FC<FastCostingPrintModalProps> = ({
             totalSalary,
             totalExpense,
             totalServiceCharges,
+            totalFoodAllowance,
             totalSalesTax,
             totalInvoice: totalInvoiceAmount,
+            totalCashInvoice: totalCashInvoiceAmount,
             totalWht,
             totalSessi,
             totalEobi,
@@ -421,9 +427,16 @@ export const FastCostingPrintModal: React.FC<FastCostingPrintModalProps> = ({
                             </div>
 
                             <div style={{ border: '1.5px solid #c084fc', borderRadius: '6px', padding: '6px 10px', backgroundColor: '#faf5ff' }}>
-                                <div style={{ fontSize: '10px', color: '#6b21a8', fontWeight: 700, textTransform: 'uppercase' }}>Total Invoice Amount</div>
+                                <div style={{ fontSize: '10px', color: '#6b21a8', fontWeight: 700, textTransform: 'uppercase' }}>Cheque Invoice Amount</div>
                                 <div style={{ fontSize: '14px', fontWeight: 800, color: '#7e22ce' }}>
                                     ₨ {Math.round(summary.totalInvoice).toLocaleString()}
+                                </div>
+                            </div>
+
+                            <div style={{ border: '1.5px solid #5eead4', borderRadius: '6px', padding: '6px 10px', backgroundColor: '#f0fdfa' }}>
+                                <div style={{ fontSize: '10px', color: '#115e59', fontWeight: 700, textTransform: 'uppercase' }}>Cash Invoice Amount</div>
+                                <div style={{ fontSize: '14px', fontWeight: 800, color: '#0f766e' }}>
+                                    ₨ {Math.round(summary.totalCashInvoice).toLocaleString()}
                                 </div>
                             </div>
 
@@ -479,7 +492,7 @@ export const FastCostingPrintModal: React.FC<FastCostingPrintModalProps> = ({
                                         ))}
 
                                         <th
-                                            colSpan={13}
+                                            colSpan={17}
                                             style={{
                                                 padding: '6px 8px',
                                                 border: '1px solid #334155',
@@ -511,13 +524,15 @@ export const FastCostingPrintModal: React.FC<FastCostingPrintModalProps> = ({
                                         <th style={{ padding: '5px 4px', border: '1px solid #cbd5e1', textAlign: 'right', minWidth: '55px' }}>Overhead</th>
                                         <th style={{ padding: '5px 4px', border: '1px solid #cbd5e1', textAlign: 'right', minWidth: '45px' }}>OT/Hr</th>
                                         <th style={{ padding: '5px 4px', border: '1px solid #cbd5e1', textAlign: 'right', minWidth: '55px' }}>Srv Chg</th>
+                                        <th style={{ padding: '5px 4px', border: '1px solid #cbd5e1', textAlign: 'right', minWidth: '55px', color: '#059669' }}>Food Allow</th>
                                         <th style={{ padding: '5px 4px', border: '1px solid #cbd5e1', textAlign: 'right', minWidth: '45px' }}>SESSI</th>
                                         <th style={{ padding: '5px 4px', border: '1px solid #cbd5e1', textAlign: 'right', minWidth: '45px' }}>EOBI</th>
                                         <th style={{ padding: '5px 4px', border: '1px solid #cbd5e1', textAlign: 'right', minWidth: '50px', color: '#0284c7' }}>Admin Chg</th>
                                         <th style={{ padding: '5px 4px', border: '1px solid #cbd5e1', textAlign: 'right', minWidth: '50px', color: '#16a34a' }}>Insurance</th>
                                         <th style={{ padding: '5px 4px', border: '1px solid #cbd5e1', textAlign: 'right', minWidth: '50px', color: '#7e22ce', fontWeight: 700 }}>WHT Tax</th>
                                         <th style={{ padding: '5px 4px', border: '1px solid #cbd5e1', textAlign: 'right', minWidth: '55px', color: '#a16207', fontWeight: 700 }}>Sales Tax</th>
-                                        <th style={{ padding: '5px 6px', border: '1px solid #c084fc', textAlign: 'right', minWidth: '75px', backgroundColor: '#faf5ff', color: '#6b21a8', fontWeight: 800 }}>Total Invoice</th>
+                                        <th style={{ padding: '5px 6px', border: '1px solid #c084fc', textAlign: 'right', minWidth: '75px', backgroundColor: '#faf5ff', color: '#6b21a8', fontWeight: 800 }}>Cheque Invoice</th>
+                                        <th style={{ padding: '5px 6px', border: '1px solid #5eead4', textAlign: 'right', minWidth: '75px', backgroundColor: '#f0fdfa', color: '#0f766e', fontWeight: 800 }}>Cash Invoice</th>
                                         <th style={{ padding: '5px 4px', border: '1px solid #cbd5e1', textAlign: 'right', minWidth: '60px', color: '#15803d', fontWeight: 700 }}>Gross Margin</th>
                                         <th style={{ padding: '5px 4px', border: '1px solid #cbd5e1', textAlign: 'right', minWidth: '60px', color: '#15803d', fontWeight: 700 }}>Net Profit</th>
                                     </tr>
@@ -525,7 +540,7 @@ export const FastCostingPrintModal: React.FC<FastCostingPrintModalProps> = ({
                                 <tbody>
                                     {displayRows.length === 0 ? (
                                         <tr>
-                                            <td colSpan={3 + (visibleRoles.length * 3) + 15} style={{ padding: '30px', textAlign: 'center', color: '#64748b' }}>
+                                            <td colSpan={3 + (visibleRoles.length * 3) + 17} style={{ padding: '30px', textAlign: 'center', color: '#64748b' }}>
                                                 No costing data found for the selected company/client.
                                             </td>
                                         </tr>
@@ -584,6 +599,9 @@ export const FastCostingPrintModal: React.FC<FastCostingPrintModalProps> = ({
                                                     <td style={{ padding: '4px 4px', border: '1px solid #e2e8f0', textAlign: 'right', color: '#475569' }}>
                                                         {Math.round(calc.totalStrength * calc.serviceCharges).toLocaleString()}
                                                     </td>
+                                                    <td style={{ padding: '4px 4px', border: '1px solid #e2e8f0', textAlign: 'right', color: '#059669', fontWeight: 600 }}>
+                                                        {Math.round(calc.totalFoodAllowance ?? (calc.totalStrength * (calc.foodAllowance || 0))).toLocaleString()}
+                                                    </td>
                                                     <td style={{ padding: '4px 4px', border: '1px solid #e2e8f0', textAlign: 'right', color: '#475569' }}>
                                                         {calc.sessi > 0 ? Math.round(calc.sessi).toLocaleString() : '-'}
                                                     </td>
@@ -604,6 +622,9 @@ export const FastCostingPrintModal: React.FC<FastCostingPrintModalProps> = ({
                                                     </td>
                                                     <td style={{ padding: '4px 6px', border: '1px solid #c084fc', textAlign: 'right', fontWeight: 800, color: '#6b21a8', backgroundColor: '#faf5ff' }}>
                                                         {Math.round(calc.invoiceAmount).toLocaleString()}
+                                                    </td>
+                                                    <td style={{ padding: '4px 6px', border: '1px solid #5eead4', textAlign: 'right', fontWeight: 800, color: '#0f766e', backgroundColor: '#f0fdfa' }}>
+                                                        {Math.round(calc.cashInvoiceAmount ?? (calc.monthlySale + (calc.totalFoodAllowance ?? 0))).toLocaleString()}
                                                     </td>
                                                     <td style={{ padding: '4px 4px', border: '1px solid #e2e8f0', textAlign: 'right', fontWeight: 600, color: calc.difference >= 0 ? '#15803d' : '#b91c1c' }}>
                                                         {Math.round(calc.difference).toLocaleString()}
@@ -660,6 +681,9 @@ export const FastCostingPrintModal: React.FC<FastCostingPrintModalProps> = ({
                                             <td style={{ padding: '8px 4px', border: '1px solid #cbd5e1', textAlign: 'right', color: '#475569' }}>
                                                 {Math.round(summary.totalServiceCharges).toLocaleString()}
                                             </td>
+                                            <td style={{ padding: '8px 4px', border: '1px solid #cbd5e1', textAlign: 'right', color: '#059669', fontWeight: 700 }}>
+                                                {Math.round(summary.totalFoodAllowance).toLocaleString()}
+                                            </td>
                                             <td style={{ padding: '8px 4px', border: '1px solid #cbd5e1', textAlign: 'right', color: '#475569' }}>
                                                 {Math.round(summary.totalSessi).toLocaleString()}
                                             </td>
@@ -680,6 +704,9 @@ export const FastCostingPrintModal: React.FC<FastCostingPrintModalProps> = ({
                                             </td>
                                             <td style={{ padding: '8px 6px', border: '1px solid #c084fc', textAlign: 'right', color: '#6b21a8', fontWeight: 900, backgroundColor: '#faf5ff' }}>
                                                 {Math.round(summary.totalInvoice).toLocaleString()}
+                                            </td>
+                                            <td style={{ padding: '8px 6px', border: '1px solid #5eead4', textAlign: 'right', color: '#0f766e', fontWeight: 900, backgroundColor: '#f0fdfa' }}>
+                                                {Math.round(summary.totalCashInvoice).toLocaleString()}
                                             </td>
                                             <td style={{ padding: '8px 4px', border: '1px solid #cbd5e1', textAlign: 'right', color: summary.totalDifference >= 0 ? '#15803d' : '#b91c1c', fontWeight: 800 }}>
                                                 {Math.round(summary.totalDifference).toLocaleString()}

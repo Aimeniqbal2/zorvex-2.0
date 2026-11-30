@@ -9,6 +9,24 @@ import { Modal } from '../../../components/ui/Modal';
 import { EmployeeModal } from './EmployeeModal';
 import { useIndustry, useAppStore } from '../../../stores/appStore';
 import { useToastStore } from '../../../stores/toastStore';
+import { useAuthStore } from '../../../auth/authStore';
+
+const isCeoCooOrAdminUser = (user: any): boolean => {
+    if (!user) return false;
+    if (user.is_superuser) return true;
+    const roleVal = String(user.role || '').trim().toLowerCase();
+    if (['super_admin', 'admin', 'company_admin', 'ceo', 'coo', 'owner'].includes(roleVal)) {
+        return true;
+    }
+    const cCode = String(user.company_role_code || '').trim().toLowerCase();
+    const cName = String(user.company_role_name || '').trim().toLowerCase();
+    const execSet = new Set([
+        'ceo', 'coo', 'admin', 'company_admin', 'company admin',
+        'super_admin', 'super admin', 'owner',
+        'chief executive officer', 'chief operating officer', 'managing director',
+    ]);
+    return execSet.has(cCode) || execSet.has(cName);
+};
 
 interface EmployeeListProps {
     isSecurity?: boolean;
@@ -129,9 +147,13 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
     const [oslSubmitting, setOslSubmitting] = useState(false);
 
     // Blacklist Modal State
+    const authUser = useAuthStore((s) => s.user);
     const [isBlacklistModalOpen, setIsBlacklistModalOpen] = useState(false);
     const [blacklistRecords, setBlacklistRecords] = useState<any[]>([]);
     const [loadingBlacklist, setLoadingBlacklist] = useState(false);
+    const [blacklistFilter, setBlacklistFilter] = useState<'ACTIVE' | 'DELISTED' | 'ALL'>('ACTIVE');
+    const [blacklistSearch, setBlacklistSearch] = useState('');
+    const [canDelistBlacklist, setCanDelistBlacklist] = useState<boolean>(() => isCeoCooOrAdminUser(authUser));
     const [delistTargetId, setDelistTargetId] = useState<string | null>(null);
     const [delistReason, setDelistReason] = useState('');
     const [delisting, setDelisting] = useState(false);
@@ -318,11 +340,18 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
         }
     };
 
-    const fetchBlacklistRecords = async () => {
+    const fetchBlacklistRecords = async (filterMode: 'ACTIVE' | 'DELISTED' | 'ALL' = blacklistFilter) => {
         setLoadingBlacklist(true);
         try {
-            const res = await apiClient.get('/api/hrm/blacklist/?page_size=200');
+            const params = new URLSearchParams({ page_size: '250' });
+            if (filterMode === 'ACTIVE') params.append('is_active', 'true');
+            if (filterMode === 'DELISTED') params.append('is_active', 'false');
+            const [res, accessRes] = await Promise.all([
+                apiClient.get(`/api/hrm/blacklist/?${params.toString()}`),
+                apiClient.get('/api/hrm/blacklist/access/').catch(() => ({ data: { can_delist: isCeoCooOrAdminUser(authUser) } })),
+            ]);
             setBlacklistRecords(res.data?.results || res.data || []);
+            setCanDelistBlacklist(Boolean(accessRes?.data?.can_delist));
         } catch (err) {
             console.error('Failed to fetch blacklist records', err);
         } finally {
@@ -698,14 +727,21 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
         { 
             key: 'Status', 
             header: 'Status',  
-            width: '85px',
+            width: '110px',
             align: 'center',
             render: (e: Employee) => {
                 let badgeClass = 'badge-success';
-                if (e.employment_status === 'SUSPENDED' || e.employment_status === 'JUMP') badgeClass = 'badge-warning';
-                if (e.employment_status === 'TERMINATED' || e.employment_status === 'RESIGNED') badgeClass = 'badge-danger';
+                let customStyle: React.CSSProperties = { fontSize: '11px', padding: '3px 8px', borderRadius: '4px' };
+                if (e.employment_status === 'SUSPENDED' || e.employment_status === 'JUMP' || e.employment_status === 'OSL') {
+                    badgeClass = 'badge-warning';
+                } else if (e.employment_status === 'TERMINATED' || e.employment_status === 'RESIGNED' || e.employment_status === 'OSL_CONFIRMED') {
+                    badgeClass = 'badge-danger';
+                } else if (e.employment_status === 'DISCHARGED') {
+                    badgeClass = 'badge-secondary';
+                    customStyle = { ...customStyle, background: 'rgba(124, 58, 237, 0.14)', color: '#7c3aed', border: '1px solid rgba(124, 58, 237, 0.3)', fontWeight: 700 };
+                }
                 return (
-                    <span className={`badge ${badgeClass}`} style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '4px' }}>
+                    <span className={`badge ${badgeClass}`} style={customStyle}>
                         {e.employment_status || (e.is_active ? 'ACTIVE' : 'INACTIVE')}
                     </span>
                 );
@@ -722,7 +758,7 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
             sticky: 'right',
             render: (e: Employee) => (
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
-                    {e.employment_status === 'JUMP' && (
+                    {(e.employment_status === 'JUMP' || e.employment_status === 'OSL') && (
                         <>
                             <button
                                 type="button"
@@ -1464,85 +1500,218 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
                             setDelistTargetId(null);
                             setDelistReason('');
                         }}
-                        width="840px"
+                        width="1040px"
                         title="Company Blacklist Register"
                     >
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', maxHeight: '70vh', overflowY: 'auto' }}>
-                            <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--color-text-muted)' }}>
-                                Individuals listed here are barred from recruitment. Terminated employees with serious violations are flagged here.
-                            </p>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', maxHeight: '72vh', overflowY: 'auto', color: 'var(--color-text)' }}>
+                            <div style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                flexWrap: 'wrap',
+                                gap: '10px',
+                                padding: '10px 14px',
+                                borderRadius: '8px',
+                                background: 'var(--color-surface-secondary)',
+                                border: '1px solid var(--color-border)',
+                            }}>
+                                <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--color-text-muted)', flex: '1 1 320px' }}>
+                                    Individuals listed here are barred from recruitment. Only <strong>CEO, COO, or Admin</strong> level accounts can delist or allow rehire.
+                                </p>
+                                <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                                    <input
+                                        type="text"
+                                        placeholder="Search name, code, CNIC, reason..."
+                                        value={blacklistSearch}
+                                        onChange={(e) => setBlacklistSearch(e.target.value)}
+                                        style={{
+                                            padding: '6px 10px',
+                                            borderRadius: '6px',
+                                            border: '1px solid var(--color-border)',
+                                            background: 'var(--color-surface)',
+                                            color: 'var(--color-text)',
+                                            fontSize: '12px',
+                                            minWidth: '200px',
+                                        }}
+                                    />
+                                    {(['ACTIVE', 'DELISTED', 'ALL'] as const).map((fm) => (
+                                        <button
+                                            key={fm}
+                                            type="button"
+                                            onClick={() => {
+                                                setBlacklistFilter(fm);
+                                                fetchBlacklistRecords(fm);
+                                            }}
+                                            style={{
+                                                padding: '6px 10px',
+                                                borderRadius: '6px',
+                                                border: blacklistFilter === fm ? '1px solid var(--color-primary)' : '1px solid var(--color-border)',
+                                                background: blacklistFilter === fm ? 'var(--color-primary)' : 'var(--color-surface)',
+                                                color: blacklistFilter === fm ? '#ffffff' : 'var(--color-text)',
+                                                fontSize: '11.5px',
+                                                fontWeight: 600,
+                                                cursor: 'pointer',
+                                            }}
+                                        >
+                                            {fm === 'ACTIVE' ? 'Active' : fm === 'DELISTED' ? 'Delisted' : 'All'}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
 
                             {loadingBlacklist ? (
                                 <div style={{ padding: '24px', textAlign: 'center', color: 'var(--color-text-muted)' }}>Loading blacklist entries...</div>
-                            ) : blacklistRecords.length === 0 ? (
-                                <div style={{ padding: '24px', textAlign: 'center', color: 'var(--color-text-muted)', border: '1px dashed var(--color-border)', borderRadius: '6px' }}>
-                                    No active blacklisted records found.
-                                </div>
-                            ) : (
-                                <div style={{ overflowX: 'auto', border: '1px solid var(--color-border)', borderRadius: '6px' }}>
-                                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
-                                        <thead>
-                                            <tr style={{ background: 'var(--color-surface-hover, #f1f5f9)', borderBottom: '1px solid var(--color-border)', textAlign: 'left' }}>
-                                                <th style={{ padding: '6px 8px' }}>Name</th>
-                                                <th style={{ padding: '6px 8px' }}>CNIC</th>
-                                                <th style={{ padding: '6px 8px' }}>Phone</th>
-                                                <th style={{ padding: '6px 8px' }}>Reason</th>
-                                                <th style={{ padding: '6px 8px' }}>Blacklisted Date</th>
-                                                <th style={{ padding: '6px 8px' }}>Action</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {blacklistRecords.map((b: any) => (
-                                                <tr key={b.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
-                                                    <td style={{ padding: '6px 8px', fontWeight: 600 }}>{b.name || b.employee_name || '—'}</td>
-                                                    <td style={{ padding: '6px 8px' }}>{b.cnic || '—'}</td>
-                                                    <td style={{ padding: '6px 8px' }}>{b.phone_number || '—'}</td>
-                                                    <td style={{ padding: '6px 8px', color: '#dc2626' }}>{b.reason || b.blacklist_reason || '—'}</td>
-                                                    <td style={{ padding: '6px 8px' }}>{b.blacklisted_date || b.created_at?.split('T')[0] || '—'}</td>
-                                                    <td style={{ padding: '6px 8px' }}>
-                                                        {delistTargetId === b.id ? (
-                                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '180px' }}>
-                                                                <input
-                                                                    type="text"
-                                                                    placeholder="Approval reason..."
-                                                                    value={delistReason}
-                                                                    onChange={(e) => setDelistReason(e.target.value)}
-                                                                    style={{ fontSize: '11px', padding: '3px 6px', borderRadius: '4px', border: '1px solid var(--color-border)' }}
-                                                                />
-                                                                <div style={{ display: 'flex', gap: '4px' }}>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => handleDelistSubmit(b.id)}
-                                                                        disabled={delisting}
-                                                                        style={{ padding: '2px 6px', fontSize: '11px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '3px', cursor: 'pointer' }}
-                                                                    >
-                                                                        {delisting ? '...' : 'Confirm Delist'}
-                                                                    </button>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => { setDelistTargetId(null); setDelistReason(''); }}
-                                                                        style={{ padding: '2px 6px', fontSize: '11px', background: '#94a3b8', color: '#fff', border: 'none', borderRadius: '3px', cursor: 'pointer' }}
-                                                                    >
-                                                                        Cancel
-                                                                    </button>
-                                                                </div>
-                                                            </div>
-                                                        ) : (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => { setDelistTargetId(b.id); setDelistReason(''); }}
-                                                                style={{ padding: '3px 7px', fontSize: '11px', background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a', borderRadius: '4px', cursor: 'pointer', fontWeight: 600 }}
-                                                            >
-                                                                Delist / Allow Rehire
-                                                            </button>
-                                                        )}
-                                                    </td>
+                            ) : (() => {
+                                const q = blacklistSearch.trim().toLowerCase();
+                                const filteredBl = blacklistRecords.filter((b: any) => {
+                                    if (!q) return true;
+                                    const nm = (b.full_name || b.name || b.employee_name || '').toLowerCase();
+                                    const cnic = (b.cnic_number || b.cnic || '').toLowerCase();
+                                    const ph = (b.phone_number || '').toLowerCase();
+                                    const cd = (b.previous_employee_code || '').toLowerCase();
+                                    const rsn = (b.reason || b.blacklist_reason || '').toLowerCase();
+                                    return nm.includes(q) || cnic.includes(q) || ph.includes(q) || cd.includes(q) || rsn.includes(q);
+                                });
+                                if (filteredBl.length === 0) {
+                                    return (
+                                        <div style={{ padding: '24px', textAlign: 'center', color: 'var(--color-text-muted)', border: '1px dashed var(--color-border)', borderRadius: '6px' }}>
+                                            No blacklisted records found.
+                                        </div>
+                                    );
+                                }
+                                return (
+                                    <div style={{ overflowX: 'auto', border: '1px solid var(--color-border)', borderRadius: '8px', background: 'var(--color-surface)' }}>
+                                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px' }}>
+                                            <thead>
+                                                <tr style={{ background: 'var(--color-surface-secondary)', borderBottom: '1px solid var(--color-border)', textAlign: 'left' }}>
+                                                    <th style={{ padding: '10px 10px', color: 'var(--color-text-muted)' }}>Emp Code</th>
+                                                    <th style={{ padding: '10px 10px', color: 'var(--color-text-muted)' }}>Name / Father Name</th>
+                                                    <th style={{ padding: '10px 10px', color: 'var(--color-text-muted)' }}>CNIC</th>
+                                                    <th style={{ padding: '10px 10px', color: 'var(--color-text-muted)' }}>Phone</th>
+                                                    <th style={{ padding: '10px 10px', color: 'var(--color-text-muted)' }}>Reason</th>
+                                                    <th style={{ padding: '10px 10px', color: 'var(--color-text-muted)' }}>Blacklisted Date</th>
+                                                    <th style={{ padding: '10px 10px', color: 'var(--color-text-muted)' }}>Status</th>
+                                                    {canDelistBlacklist && (
+                                                        <th style={{ padding: '10px 10px', color: 'var(--color-text-muted)', textAlign: 'right' }}>Action</th>
+                                                    )}
                                                 </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            )}
+                                            </thead>
+                                            <tbody>
+                                                {filteredBl.map((b: any) => (
+                                                    <tr key={b.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
+                                                        <td style={{ padding: '9px 10px', fontWeight: 700, color: 'var(--color-text)' }}>
+                                                            {b.previous_employee_code || '—'}
+                                                        </td>
+                                                        <td style={{ padding: '9px 10px' }}>
+                                                            <div style={{ fontWeight: 700, color: 'var(--color-text)' }}>
+                                                                {b.full_name || b.name || b.employee_name || '—'}
+                                                            </div>
+                                                            {b.father_name && (
+                                                                <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
+                                                                    S/O {b.father_name}
+                                                                </div>
+                                                            )}
+                                                        </td>
+                                                        <td style={{ padding: '9px 10px', color: 'var(--color-text)' }}>
+                                                            {b.cnic_number || b.cnic || '—'}
+                                                        </td>
+                                                        <td style={{ padding: '9px 10px', color: 'var(--color-text)' }}>
+                                                            {b.phone_number || '—'}
+                                                        </td>
+                                                        <td style={{ padding: '9px 10px', color: '#dc2626', fontWeight: 600, maxWidth: '240px' }}>
+                                                            {b.reason || b.blacklist_reason || '—'}
+                                                        </td>
+                                                        <td style={{ padding: '9px 10px', color: 'var(--color-text)' }}>
+                                                            <div>{b.blacklisted_date || b.blacklisted_at?.split('T')[0] || b.created_at?.split('T')[0] || '—'}</div>
+                                                            {b.blacklisted_by_name && (
+                                                                <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
+                                                                    By: {b.blacklisted_by_name}
+                                                                </div>
+                                                            )}
+                                                        </td>
+                                                        <td style={{ padding: '9px 10px' }}>
+                                                            {b.is_active_blacklist ? (
+                                                                <span style={{
+                                                                    padding: '2px 8px',
+                                                                    borderRadius: '99px',
+                                                                    background: 'rgba(220, 38, 38, 0.14)',
+                                                                    color: '#dc2626',
+                                                                    fontSize: '11px',
+                                                                    fontWeight: 700,
+                                                                }}>
+                                                                    ACTIVE
+                                                                </span>
+                                                            ) : (
+                                                                <span style={{
+                                                                    padding: '2px 8px',
+                                                                    borderRadius: '99px',
+                                                                    background: 'rgba(16, 185, 129, 0.14)',
+                                                                    color: '#059669',
+                                                                    fontSize: '11px',
+                                                                    fontWeight: 700,
+                                                                }}>
+                                                                    DELISTED
+                                                                </span>
+                                                            )}
+                                                        </td>
+                                                        {canDelistBlacklist && (
+                                                            <td style={{ padding: '9px 10px', textAlign: 'right' }}>
+                                                                {b.is_active_blacklist ? (
+                                                                    delistTargetId === b.id ? (
+                                                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '190px' }}>
+                                                                            <input
+                                                                                type="text"
+                                                                                placeholder="Executive approval reason..."
+                                                                                value={delistReason}
+                                                                                onChange={(e) => setDelistReason(e.target.value)}
+                                                                                style={{
+                                                                                    fontSize: '11.5px',
+                                                                                    padding: '4px 8px',
+                                                                                    borderRadius: '4px',
+                                                                                    border: '1px solid var(--color-border)',
+                                                                                    background: 'var(--color-background)',
+                                                                                    color: 'var(--color-text)',
+                                                                                }}
+                                                                            />
+                                                                            <div style={{ display: 'flex', gap: '4px', justifyContent: 'flex-end' }}>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => handleDelistSubmit(b.id)}
+                                                                                    disabled={delisting}
+                                                                                    style={{ padding: '3px 8px', fontSize: '11px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 600 }}
+                                                                                >
+                                                                                    {delisting ? '...' : 'Confirm Delist'}
+                                                                                </button>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => { setDelistTargetId(null); setDelistReason(''); }}
+                                                                                    style={{ padding: '3px 8px', fontSize: '11px', background: 'var(--color-surface-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)', borderRadius: '4px', cursor: 'pointer' }}
+                                                                                >
+                                                                                    Cancel
+                                                                                </button>
+                                                                            </div>
+                                                                        </div>
+                                                                    ) : (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => { setDelistTargetId(b.id); setDelistReason(''); }}
+                                                                            style={{ padding: '4px 9px', fontSize: '11.5px', background: 'rgba(245, 158, 11, 0.16)', color: '#b45309', border: '1px solid rgba(245, 158, 11, 0.4)', borderRadius: '5px', cursor: 'pointer', fontWeight: 700 }}
+                                                                        >
+                                                                            Delist / Allow Rehire
+                                                                        </button>
+                                                                    )
+                                                                ) : (
+                                                                    <span style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Cleared</span>
+                                                                )}
+                                                            </td>
+                                                        )}
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                );
+                            })()}
 
                             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '10px' }}>
                                 <Button

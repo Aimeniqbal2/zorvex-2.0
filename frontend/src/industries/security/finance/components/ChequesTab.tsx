@@ -159,7 +159,7 @@ export const ChequesTab: React.FC = () => {
       {/* Header & Quick Action */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
         <div>
-          <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: '#f8fafc' }}>
+          <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: 'var(--color-text)' }}>
             Cheque Registry & Clearance Engine
           </h2>
           <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#94a3b8' }}>
@@ -189,7 +189,7 @@ export const ChequesTab: React.FC = () => {
 
       {/* Metric Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px' }}>
-        <div style={{ background: '#1e293b', padding: '14px 18px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ background: 'var(--color-surface)', padding: '14px 18px', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
           <div style={{ fontSize: '12px', color: '#94a3b8' }}>Uncleared Cheques Float</div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: '#c084fc', marginTop: '4px' }}>
             PKR {unclearedAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
@@ -197,32 +197,32 @@ export const ChequesTab: React.FC = () => {
           <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>{unclearedCheques.length} pending clearance</div>
         </div>
 
-        <div style={{ background: '#1e293b', padding: '14px 18px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ background: 'var(--color-surface)', padding: '14px 18px', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
           <div style={{ fontSize: '12px', color: '#94a3b8' }}>Cleared Cheques</div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: '#4ade80', marginTop: '4px' }}>{clearedChequesCount}</div>
         </div>
 
-        <div style={{ background: '#1e293b', padding: '14px 18px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ background: 'var(--color-surface)', padding: '14px 18px', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
           <div style={{ fontSize: '12px', color: '#94a3b8' }}>Bounced / Returned</div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: '#f87171', marginTop: '4px' }}>{bouncedChequesCount}</div>
         </div>
       </div>
 
       {/* Filter Toolbar */}
-      <div style={{ background: '#1e293b', padding: '16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+      <div style={{ background: 'var(--color-surface)', padding: '16px', borderRadius: '8px', border: '1px solid var(--color-border)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
         <form onSubmit={handleSearchSubmit} style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
           <input
             type="text"
             placeholder="Search by Cheque #, Payee, Payer, Bank..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            style={{ flex: 1, minWidth: '220px', padding: '8px 12px', borderRadius: '6px', background: '#0f172a', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+            style={{ flex: 1, minWidth: '220px', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-background)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
           />
 
           <select
             value={selectedStatus}
             onChange={(e) => setSelectedStatus(e.target.value)}
-            style={{ padding: '8px 12px', borderRadius: '6px', background: '#0f172a', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+            style={{ padding: '8px 12px', borderRadius: '6px', background: 'var(--color-background)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
           >
             <option value="">All Cheque Statuses</option>
             <option value="RECEIVED">Received</option>
@@ -236,7 +236,7 @@ export const ChequesTab: React.FC = () => {
           <select
             value={selectedAccount}
             onChange={(e) => setSelectedAccount(e.target.value)}
-            style={{ padding: '8px 12px', borderRadius: '6px', background: '#0f172a', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+            style={{ padding: '8px 12px', borderRadius: '6px', background: 'var(--color-background)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
           >
             <option value="">All Bank Accounts</option>
             {bankAccounts.map((b) => (
@@ -262,11 +262,11 @@ export const ChequesTab: React.FC = () => {
       )}
 
       {/* Cheques Table */}
-      <div style={{ background: '#1e293b', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', overflow: 'hidden' }}>
+      <div style={{ background: 'var(--color-surface)', borderRadius: '8px', border: '1px solid var(--color-border)', overflow: 'hidden' }}>
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left' }}>
             <thead>
-              <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', color: '#94a3b8', fontSize: '12px', background: 'rgba(15,23,42,0.4)' }}>
+              <tr style={{ borderBottom: '1px solid var(--color-border)', color: '#94a3b8', fontSize: '12px', background: 'rgba(15,23,42,0.4)' }}>
                 <th style={{ padding: '12px 14px' }}>Cheque #</th>
                 <th style={{ padding: '12px 14px' }}>Status</th>
                 <th style={{ padding: '12px 14px' }}>Issue Date</th>
@@ -293,7 +293,7 @@ export const ChequesTab: React.FC = () => {
                   const isBounced = c.status === 'BOUNCED';
 
                   return (
-                    <tr key={c.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                    <tr key={c.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                       <td style={{ padding: '12px 14px', color: '#c084fc', fontWeight: 600 }}>{c.cheque_number}</td>
                       <td style={{ padding: '12px 14px' }}>
                         <span
@@ -321,8 +321,8 @@ export const ChequesTab: React.FC = () => {
                           {c.status_display || c.status}
                         </span>
                       </td>
-                      <td style={{ padding: '12px 14px', color: '#cbd5e1' }}>{c.issue_date}</td>
-                      <td style={{ padding: '12px 14px', color: '#f8fafc', fontWeight: 500 }}>
+                      <td style={{ padding: '12px 14px', color: 'var(--color-text-muted)' }}>{c.issue_date}</td>
+                      <td style={{ padding: '12px 14px', color: 'var(--color-text)', fontWeight: 500 }}>
                         {c.payee_name || c.payer_name || '—'}
                       </td>
                       <td style={{ padding: '12px 14px', color: '#94a3b8' }}>{c.drawer_bank || '—'}</td>
@@ -376,8 +376,8 @@ export const ChequesTab: React.FC = () => {
       {/* Register Cheque Modal */}
       {showRegisterModal && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 1000, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '24px' }}>
-          <div style={{ background: '#0f172a', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.12)', width: '100%', maxWidth: '500px', padding: '24px' }}>
-            <h3 style={{ margin: '0 0 16px 0', fontSize: '18px', fontWeight: 700, color: '#f8fafc' }}>
+          <div style={{ background: 'var(--color-background)', borderRadius: '10px', border: '1px solid var(--color-border)', width: '100%', maxWidth: '500px', padding: '24px' }}>
+            <h3 style={{ margin: '0 0 16px 0', fontSize: '18px', fontWeight: 700, color: 'var(--color-text)' }}>
               Register Cheque
             </h3>
             <form onSubmit={handleRegisterCheque} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -390,7 +390,7 @@ export const ChequesTab: React.FC = () => {
                     onChange={(e) => setNewChequeNum(e.target.value)}
                     required
                     placeholder="e.g. 00891234"
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                   />
                 </div>
                 <div>
@@ -402,7 +402,7 @@ export const ChequesTab: React.FC = () => {
                     onChange={(e) => setNewAmount(e.target.value)}
                     required
                     placeholder="0.00"
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                   />
                 </div>
               </div>
@@ -415,7 +415,7 @@ export const ChequesTab: React.FC = () => {
                     value={newIssueDate}
                     onChange={(e) => setNewIssueDate(e.target.value)}
                     required
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                   />
                 </div>
                 <div>
@@ -423,7 +423,7 @@ export const ChequesTab: React.FC = () => {
                   <select
                     value={newStatus}
                     onChange={(e) => setNewStatus(e.target.value as ChequeStatus)}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                   >
                     <option value="RECEIVED">Received (From Client)</option>
                     <option value="ISSUED">Issued (To Vendor/Employee)</option>
@@ -438,7 +438,7 @@ export const ChequesTab: React.FC = () => {
                   value={newPayee}
                   onChange={(e) => setNewPayee(e.target.value)}
                   placeholder="Entity name"
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                 />
               </div>
 
@@ -449,7 +449,7 @@ export const ChequesTab: React.FC = () => {
                   value={newDrawerBank}
                   onChange={(e) => setNewDrawerBank(e.target.value)}
                   placeholder="e.g. Meezan Bank / HBL / MCB"
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                 />
               </div>
 
@@ -458,7 +458,7 @@ export const ChequesTab: React.FC = () => {
                 <select
                   value={newBankAccountId}
                   onChange={(e) => setNewBankAccountId(e.target.value)}
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                 >
                   <option value="">None / Pending Deposit</option>
                   {bankAccounts.map((b) => (
@@ -473,14 +473,14 @@ export const ChequesTab: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowRegisterModal(false)}
-                  style={{ padding: '8px 14px', borderRadius: '6px', background: 'transparent', border: '1px solid rgba(255,255,255,0.15)', color: '#94a3b8', cursor: 'pointer' }}
+                  style={{ padding: '8px 14px', borderRadius: '6px', background: 'transparent', border: '1px solid var(--color-border)', color: '#94a3b8', cursor: 'pointer' }}
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={registerSubmitting}
-                  style={{ padding: '8px 16px', borderRadius: '6px', background: '#a855f7', border: 'none', color: '#fff', fontWeight: 600, cursor: 'pointer' }}
+                  style={{ padding: '8px 16px', borderRadius: '6px', background: '#a855f7', border: 'none', color: 'var(--color-text)', fontWeight: 600, cursor: 'pointer' }}
                 >
                   {registerSubmitting ? 'Registering...' : 'Save Cheque'}
                 </button>
@@ -493,8 +493,8 @@ export const ChequesTab: React.FC = () => {
       {/* Deposit Modal */}
       {depositChequeItem && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 1000, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '24px' }}>
-          <div style={{ background: '#0f172a', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.12)', width: '100%', maxWidth: '440px', padding: '24px' }}>
-            <h3 style={{ margin: '0 0 8px 0', fontSize: '16px', fontWeight: 700, color: '#f8fafc' }}>
+          <div style={{ background: 'var(--color-background)', borderRadius: '10px', border: '1px solid var(--color-border)', width: '100%', maxWidth: '440px', padding: '24px' }}>
+            <h3 style={{ margin: '0 0 8px 0', fontSize: '16px', fontWeight: 700, color: 'var(--color-text)' }}>
               Deposit Cheque #{depositChequeItem.cheque_number}
             </h3>
             <p style={{ margin: '0 0 16px 0', fontSize: '12px', color: '#94a3b8' }}>
@@ -505,7 +505,7 @@ export const ChequesTab: React.FC = () => {
                 value={depositTargetAccountId}
                 onChange={(e) => setDepositTargetAccountId(e.target.value)}
                 required
-                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px', marginBottom: '16px' }}
+                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px', marginBottom: '16px' }}
               >
                 <option value="">Select target bank account...</option>
                 {bankAccounts.filter(b => b.account_type === 'BANK').map((b) => (
@@ -518,7 +518,7 @@ export const ChequesTab: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setDepositChequeItem(null)}
-                  style={{ padding: '8px 14px', borderRadius: '6px', background: 'transparent', border: '1px solid rgba(255,255,255,0.15)', color: '#94a3b8', cursor: 'pointer' }}
+                  style={{ padding: '8px 14px', borderRadius: '6px', background: 'transparent', border: '1px solid var(--color-border)', color: '#94a3b8', cursor: 'pointer' }}
                 >
                   Cancel
                 </button>
@@ -537,7 +537,7 @@ export const ChequesTab: React.FC = () => {
       {/* Clear Cheque Modal */}
       {clearChequeItem && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 1000, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '24px' }}>
-          <div style={{ background: '#0f172a', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.12)', width: '100%', maxWidth: '400px', padding: '24px' }}>
+          <div style={{ background: 'var(--color-background)', borderRadius: '10px', border: '1px solid var(--color-border)', width: '100%', maxWidth: '400px', padding: '24px' }}>
             <h3 style={{ margin: '0 0 8px 0', fontSize: '16px', fontWeight: 700, color: '#4ade80' }}>
               Clear Cheque #{clearChequeItem.cheque_number}
             </h3>
@@ -551,13 +551,13 @@ export const ChequesTab: React.FC = () => {
                 value={clearingDate}
                 onChange={(e) => setClearingDate(e.target.value)}
                 required
-                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px', marginBottom: '16px' }}
+                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px', marginBottom: '16px' }}
               />
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
                 <button
                   type="button"
                   onClick={() => setClearChequeItem(null)}
-                  style={{ padding: '8px 14px', borderRadius: '6px', background: 'transparent', border: '1px solid rgba(255,255,255,0.15)', color: '#94a3b8', cursor: 'pointer' }}
+                  style={{ padding: '8px 14px', borderRadius: '6px', background: 'transparent', border: '1px solid var(--color-border)', color: '#94a3b8', cursor: 'pointer' }}
                 >
                   Cancel
                 </button>
@@ -576,11 +576,11 @@ export const ChequesTab: React.FC = () => {
       {/* Bounce Cheque Modal */}
       {bounceChequeItem && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 1000, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '24px' }}>
-          <div style={{ background: '#0f172a', borderRadius: '10px', border: '1px solid rgba(239,68,68,0.3)', width: '100%', maxWidth: '440px', padding: '24px' }}>
+          <div style={{ background: 'var(--color-background)', borderRadius: '10px', border: '1px solid rgba(239,68,68,0.3)', width: '100%', maxWidth: '440px', padding: '24px' }}>
             <h3 style={{ margin: '0 0 8px 0', fontSize: '16px', fontWeight: 700, color: '#f87171' }}>
               Mark Cheque #{bounceChequeItem.cheque_number} as Bounced
             </h3>
-            <p style={{ margin: '0 0 16px 0', fontSize: '12px', color: '#cbd5e1' }}>
+            <p style={{ margin: '0 0 16px 0', fontSize: '12px', color: 'var(--color-text-muted)' }}>
               Record returned or dishonored cheque status.
             </p>
             <form onSubmit={handleExecuteBounce}>
@@ -591,13 +591,13 @@ export const ChequesTab: React.FC = () => {
                 required
                 rows={3}
                 placeholder="Reason for bounce (e.g. Insufficient funds / signature mismatch)..."
-                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px', marginBottom: '16px' }}
+                style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px', marginBottom: '16px' }}
               />
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
                 <button
                   type="button"
                   onClick={() => setBounceChequeItem(null)}
-                  style={{ padding: '8px 14px', borderRadius: '6px', background: 'transparent', border: '1px solid rgba(255,255,255,0.15)', color: '#94a3b8', cursor: 'pointer' }}
+                  style={{ padding: '8px 14px', borderRadius: '6px', background: 'transparent', border: '1px solid var(--color-border)', color: '#94a3b8', cursor: 'pointer' }}
                 >
                   Cancel
                 </button>

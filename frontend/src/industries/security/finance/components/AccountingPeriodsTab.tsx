@@ -164,10 +164,10 @@ export const AccountingPeriodsTab: React.FC = () => {
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: '14px',
-          background: 'var(--color-surface, #1e293b)',
+          background: 'var(--color-surface)',
           padding: '18px 24px',
           borderRadius: '12px',
-          border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+          border: '1px solid var(--color-border, var(--color-border))',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
@@ -180,10 +180,10 @@ export const AccountingPeriodsTab: React.FC = () => {
               onChange={(e) => setSelectedFYId(e.target.value)}
               style={{
                 padding: '8px 14px',
-                background: '#0f172a',
-                border: '1px solid #334155',
+                background: 'var(--color-background)',
+                border: '1px solid var(--color-border)',
                 borderRadius: '8px',
-                color: '#f8fafc',
+                color: 'var(--color-text)',
                 fontSize: '14px',
                 fontWeight: 600,
                 minWidth: '200px',
@@ -198,9 +198,9 @@ export const AccountingPeriodsTab: React.FC = () => {
           </div>
 
           {selectedFY && (
-            <div style={{ fontSize: '13px', color: '#94a3b8', borderLeft: '1px solid #334155', paddingLeft: '16px' }}>
-              Date Range: <strong style={{ color: '#f8fafc' }}>{selectedFY.start_date}</strong> to{' '}
-              <strong style={{ color: '#f8fafc' }}>{selectedFY.end_date}</strong>
+            <div style={{ fontSize: '13px', color: '#94a3b8', borderLeft: '1px solid var(--color-border)', paddingLeft: '16px' }}>
+              Date Range: <strong style={{ color: 'var(--color-text)' }}>{selectedFY.start_date}</strong> to{' '}
+              <strong style={{ color: 'var(--color-text)' }}>{selectedFY.end_date}</strong>
               <div style={{ fontSize: '11px', color: selectedFY.is_closed ? '#f87171' : '#4ade80', marginTop: '2px' }}>
                 {selectedFY.is_closed ? '🔒 Fiscal Year Closed' : '🟢 Open for Accounting Periods'}
               </div>
@@ -221,8 +221,8 @@ export const AccountingPeriodsTab: React.FC = () => {
           }}
           style={{
             padding: '8px 16px',
-            background: '#334155',
-            color: '#f8fafc',
+            background: 'var(--color-surface-secondary)',
+            color: 'var(--color-text)',
             border: 'none',
             borderRadius: '8px',
             fontSize: '13px',
@@ -236,7 +236,7 @@ export const AccountingPeriodsTab: React.FC = () => {
 
       {/* Monthly Periods Grid */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 600, color: '#f8fafc' }}>
+        <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 600, color: 'var(--color-text)' }}>
           Monthly Accounting Periods ({periods.length})
         </h3>
 
@@ -247,7 +247,7 @@ export const AccountingPeriodsTab: React.FC = () => {
             style={{
               padding: '30px',
               textAlign: 'center',
-              background: 'var(--color-surface, #1e293b)',
+              background: 'var(--color-surface)',
               borderRadius: '10px',
               color: '#94a3b8',
             }}
@@ -270,10 +270,10 @@ export const AccountingPeriodsTab: React.FC = () => {
                 <div
                   key={p.id}
                   style={{
-                    background: 'var(--color-surface, #1e293b)',
+                    background: 'var(--color-surface)',
                     padding: '16px',
                     borderRadius: '10px',
-                    border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+                    border: '1px solid var(--color-border, var(--color-border))',
                     display: 'flex',
                     flexDirection: 'column',
                     justifyContent: 'space-between',
@@ -282,7 +282,7 @@ export const AccountingPeriodsTab: React.FC = () => {
                 >
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: '15px', fontWeight: 700, color: '#f8fafc' }}>
+                      <span style={{ fontSize: '15px', fontWeight: 700, color: 'var(--color-text)' }}>
                         #{p.period_number || p.month} — {monthLabel}
                       </span>
                       <span
@@ -337,10 +337,10 @@ export const AccountingPeriodsTab: React.FC = () => {
       {/* Date Posting Verification Sandbox */}
       <div
         style={{
-          background: 'var(--color-surface, #1e293b)',
+          background: 'var(--color-surface)',
           padding: '20px',
           borderRadius: '12px',
-          border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+          border: '1px solid var(--color-border, var(--color-border))',
           display: 'flex',
           flexDirection: 'column',
           gap: '14px',
@@ -348,7 +348,7 @@ export const AccountingPeriodsTab: React.FC = () => {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <span style={{ fontSize: '18px' }}>🔍</span>
-          <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: '#f8fafc' }}>
+          <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: 'var(--color-text)' }}>
             Period Posting Guard Sandbox
           </h3>
         </div>
@@ -363,14 +363,14 @@ export const AccountingPeriodsTab: React.FC = () => {
             onChange={(e) => setTestDate(e.target.value)}
             style={{
               padding: '8px 12px',
-              background: '#0f172a',
-              border: '1px solid #334155',
+              background: 'var(--color-background)',
+              border: '1px solid var(--color-border)',
               borderRadius: '6px',
-              color: '#f8fafc',
+              color: 'var(--color-text)',
               fontSize: '13px',
             }}
           />
-          <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#cbd5e1', cursor: 'pointer' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--color-text-muted)', cursor: 'pointer' }}>
             <input
               type="checkbox"
               checked={isAdj}
@@ -431,15 +431,15 @@ export const AccountingPeriodsTab: React.FC = () => {
         >
           <div
             style={{
-              background: '#1e293b',
+              background: 'var(--color-surface)',
               borderRadius: '12px',
-              border: '1px solid #334155',
+              border: '1px solid var(--color-border)',
               width: '100%',
               maxWidth: '440px',
               padding: '24px',
             }}
           >
-            <h3 style={{ margin: '0 0 12px 0', fontSize: '16px', color: '#f8fafc' }}>
+            <h3 style={{ margin: '0 0 12px 0', fontSize: '16px', color: 'var(--color-text)' }}>
               Set Period #{selectedPeriod.period_number} Status
             </h3>
             <p style={{ fontSize: '12px', color: '#94a3b8', marginBottom: '16px' }}>
@@ -457,12 +457,12 @@ export const AccountingPeriodsTab: React.FC = () => {
                     style={{
                       padding: '12px',
                       borderRadius: '8px',
-                      border: `1px solid ${isSelected ? conf.border : '#334155'}`,
-                      background: isSelected ? conf.bg : '#0f172a',
+                      border: `1px solid ${isSelected ? conf.border : 'var(--color-border)'}`,
+                      background: isSelected ? conf.bg : 'var(--color-background)',
                       cursor: 'pointer',
                     }}
                   >
-                    <div style={{ fontSize: '13px', fontWeight: 600, color: isSelected ? conf.text : '#f8fafc' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 600, color: isSelected ? conf.text : 'var(--color-text)' }}>
                       {conf.label}
                     </div>
                     <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>
@@ -479,8 +479,8 @@ export const AccountingPeriodsTab: React.FC = () => {
                 onClick={() => setStatusModalOpen(false)}
                 style={{
                   padding: '8px 14px',
-                  background: '#334155',
-                  color: '#cbd5e1',
+                  background: 'var(--color-surface-secondary)',
+                  color: 'var(--color-text-muted)',
                   border: 'none',
                   borderRadius: '6px',
                   fontSize: '13px',
@@ -530,15 +530,15 @@ export const AccountingPeriodsTab: React.FC = () => {
         >
           <div
             style={{
-              background: '#1e293b',
+              background: 'var(--color-surface)',
               borderRadius: '12px',
-              border: '1px solid #334155',
+              border: '1px solid var(--color-border)',
               width: '100%',
               maxWidth: '440px',
               padding: '24px',
             }}
           >
-            <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', color: '#f8fafc' }}>
+            <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', color: 'var(--color-text)' }}>
               Create Fiscal Year
             </h3>
             <form onSubmit={handleCreateFY} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -554,10 +554,10 @@ export const AccountingPeriodsTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 10px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     boxSizing: 'border-box',
                   }}
                 />
@@ -576,10 +576,10 @@ export const AccountingPeriodsTab: React.FC = () => {
                     style={{
                       width: '100%',
                       padding: '8px 10px',
-                      background: '#0f172a',
-                      border: '1px solid #334155',
+                      background: 'var(--color-background)',
+                      border: '1px solid var(--color-border)',
                       borderRadius: '6px',
-                      color: '#f8fafc',
+                      color: 'var(--color-text)',
                       boxSizing: 'border-box',
                     }}
                   />
@@ -596,10 +596,10 @@ export const AccountingPeriodsTab: React.FC = () => {
                     style={{
                       width: '100%',
                       padding: '8px 10px',
-                      background: '#0f172a',
-                      border: '1px solid #334155',
+                      background: 'var(--color-background)',
+                      border: '1px solid var(--color-border)',
                       borderRadius: '6px',
-                      color: '#f8fafc',
+                      color: 'var(--color-text)',
                       boxSizing: 'border-box',
                     }}
                   />
@@ -612,8 +612,8 @@ export const AccountingPeriodsTab: React.FC = () => {
                   onClick={() => setFyModalOpen(false)}
                   style={{
                     padding: '8px 14px',
-                    background: '#334155',
-                    color: '#cbd5e1',
+                    background: 'var(--color-surface-secondary)',
+                    color: 'var(--color-text-muted)',
                     border: 'none',
                     borderRadius: '6px',
                     fontSize: '13px',

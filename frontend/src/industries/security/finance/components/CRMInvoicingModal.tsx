@@ -21,9 +21,19 @@ interface SiteServiceConfig {
   contractMonthlyRate: number;
   fulfilledShifts: number;
   guardDailyBillRate: number;
+  contractHeads: number;
+  serviceChargesPerGuard: number;
+  totalServiceCharges: number;
+  foodAllowancePerGuard: number;
+  foodAllowance: number;
   salesTaxBasis: string;
   salesTaxAmount: number;
   attendanceTaxAmount: number;
+  whtRate: number;
+  whtBasis: string;
+  whtOverride: number | null;
+  crmWhtAmount: number;
+  attendanceWhtAmount: number;
   existingInvoiceNumber?: string | null;
   existingInvoiceStatus?: string | null;
   loadingAttendance: boolean;
@@ -127,9 +137,19 @@ export const CRMInvoicingModal: React.FC<CRMInvoicingModalProps> = ({
       contractMonthlyRate: Number(s.contract_monthly_rate || 0),
       fulfilledShifts: Number(s.fulfilled_shifts || 0),
       guardDailyBillRate: Number(s.guard_daily_bill_rate || 0),
+      contractHeads: Number(s.contract_heads || 0),
+      serviceChargesPerGuard: Number(s.service_charges_per_guard || 0),
+      totalServiceCharges: Number(s.total_service_charges || 0),
+      foodAllowancePerGuard: Number(s.food_allowance_per_guard || 0),
+      foodAllowance: Number(s.food_allowance || 0),
       salesTaxBasis: s.sales_tax_basis || 'MANUAL',
       salesTaxAmount: Number(s.sales_tax_amount || 0),
       attendanceTaxAmount: Number(s.attendance_tax_amount || 0),
+      whtRate: Number(s.wht_rate || 0),
+      whtBasis: s.wht_basis || 'INVOICE_AMOUNT',
+      whtOverride: s.wht_override !== undefined ? s.wht_override : null,
+      crmWhtAmount: Number(s.crm_wht_amount || 0),
+      attendanceWhtAmount: Number(s.attendance_wht_amount || 0),
       existingInvoiceNumber: s.existing_invoice_number,
       existingInvoiceStatus: s.existing_invoice_status,
       loadingAttendance: false,
@@ -177,26 +197,34 @@ export const CRMInvoicingModal: React.FC<CRMInvoicingModalProps> = ({
     });
   };
 
+  const isCashMode = templateMode === 'CASH';
+
   // Calculate live preview totals
   const subtotal = siteConfigs.reduce((acc, site) => {
     if (!site.included) return acc;
-    if (site.calcMode === 'CONTRACT_RATE') {
-      return acc + site.contractMonthlyRate;
-    } else {
-      return acc + (site.fulfilledShifts * site.guardDailyBillRate);
-    }
+    const baseRate = site.calcMode === 'CONTRACT_RATE'
+      ? site.contractMonthlyRate
+      : (site.fulfilledShifts * site.guardDailyBillRate);
+    const scAdd = isCashMode ? 0 : site.totalServiceCharges;
+    return acc + baseRate + scAdd + site.foodAllowance;
   }, 0) + tempConfigs.reduce((acc, t) => {
     return t.included ? acc + t.amount : acc;
   }, 0);
 
-  const crmCalculatedTax = siteConfigs.reduce((acc, site) => {
+  const crmCalculatedTax = isCashMode ? 0 : siteConfigs.reduce((acc, site) => {
     if (!site.included) return acc;
     return acc + (site.calcMode === 'CONTRACT_RATE' ? site.salesTaxAmount : site.attendanceTaxAmount);
   }, 0);
 
-  const taxAmount = taxOverrideEdited
-    ? Math.round((subtotal * taxRate) / 100)
-    : Number(crmCalculatedTax.toFixed(2));
+  const taxAmount = isCashMode
+    ? 0
+    : (taxOverrideEdited
+      ? Math.round((subtotal * taxRate) / 100)
+      : Number(crmCalculatedTax.toFixed(2)));
+  const crmWhtTotal = isCashMode ? 0 : siteConfigs.reduce((acc, site) => {
+    if (!site.included) return acc;
+    return acc + (site.calcMode === 'CONTRACT_RATE' ? site.crmWhtAmount : site.attendanceWhtAmount);
+  }, 0);
   const grandTotal = subtotal + taxAmount;
 
   const handleGenerateInvoices = async () => {
@@ -216,12 +244,24 @@ export const CRMInvoicingModal: React.FC<CRMInvoicingModalProps> = ({
           site_name: s.siteName,
           contract_id: s.contractId,
           calculation_mode: s.calcMode,
+          contract_heads: s.contractHeads,
           contract_monthly_rate: s.contractMonthlyRate,
           fulfilled_shifts: s.fulfilledShifts,
           guard_daily_bill_rate: s.guardDailyBillRate,
-          sales_tax_amount: taxOverrideEdited
-            ? undefined
-            : (s.calcMode === 'CONTRACT_RATE' ? s.salesTaxAmount : s.attendanceTaxAmount),
+          service_charges_per_guard: isCashMode ? 0 : s.serviceChargesPerGuard,
+          total_service_charges: isCashMode ? 0 : s.totalServiceCharges,
+          food_allowance_per_guard: s.foodAllowancePerGuard,
+          food_allowance: s.foodAllowance,
+          sales_tax_amount: isCashMode
+            ? 0
+            : (taxOverrideEdited
+              ? undefined
+              : (s.calcMode === 'CONTRACT_RATE' ? s.salesTaxAmount : s.attendanceTaxAmount)),
+          wht_rate: isCashMode ? 0 : s.whtRate,
+          wht_basis: s.whtBasis,
+          wht_override: isCashMode ? null : s.whtOverride,
+          crm_wht_amount: isCashMode ? 0 : s.crmWhtAmount,
+          attendance_wht_amount: isCashMode ? 0 : s.attendanceWhtAmount,
           line_breakdown: s.lineBreakdown || []
         } as any);
       }
@@ -675,10 +715,11 @@ export const CRMInvoicingModal: React.FC<CRMInvoicingModalProps> = ({
                   </thead>
                   <tbody>
                     {siteConfigs.map((site, idx) => {
-                      const amount =
+                      const baseAmt =
                         site.calcMode === 'CONTRACT_RATE'
                           ? site.contractMonthlyRate
                           : site.fulfilledShifts * site.guardDailyBillRate;
+                      const amount = baseAmt + (isCashMode ? 0 : site.totalServiceCharges) + site.foodAllowance;
 
                       return (
                         <tr
@@ -906,6 +947,12 @@ export const CRMInvoicingModal: React.FC<CRMInvoicingModalProps> = ({
                     Sales Tax {taxOverrideEdited ? `(${taxRate}%)` : '(CRM Formula)'}
                   </div>
                   <div style={{ fontSize: '15px', fontWeight: 600, color: '#eab308' }}>Rs {taxAmount.toLocaleString()}</div>
+                </div>
+              )}
+              {crmWhtTotal > 0 && (
+                <div>
+                  <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>CRM WHT Ref</div>
+                  <div style={{ fontSize: '15px', fontWeight: 600, color: '#b45309' }}>Rs {crmWhtTotal.toLocaleString()}</div>
                 </div>
               )}
               <div

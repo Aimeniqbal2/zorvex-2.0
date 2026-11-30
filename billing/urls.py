@@ -4,7 +4,8 @@ from .views import (
     ServiceInvoiceViewSet, ServiceInvoiceLineViewSet,
     ExtraDutyPayrollBridgeViewSet, BillingAccountingConfigurationViewSet,
     BillingPeriodViewSet, BillingSheetViewSet, ClientInvoiceViewSet,
-    ClientReceiptViewSet, RecoveryActivityViewSet
+    ClientReceiptViewSet, RecoveryActivityViewSet,
+    ClientBillingConfigurationViewSet
 )
 
 router = DefaultRouter()
@@ -17,6 +18,7 @@ router.register(r'billing-sheets', BillingSheetViewSet, basename='billingsheet')
 router.register(r'client-invoices', ClientInvoiceViewSet, basename='clientinvoice')
 router.register(r'client-receipts', ClientReceiptViewSet, basename='clientreceipt')
 router.register(r'recovery-activities', RecoveryActivityViewSet, basename='recoveryactivity')
+router.register(r'client-billing-configs', ClientBillingConfigurationViewSet, basename='clientbillingconfig')
 
 urlpatterns = [
     path('', include(router.urls)),

@@ -142,6 +142,9 @@ export interface SecurityFinanceConfiguration {
   payroll_payable_account_name?: string;
   tax_payable_account: string | null;
   tax_payable_account_name?: string;
+  wht_receivable_account?: string | null;
+  client_sales_tax_share_pct?: string | number;
+  company_sales_tax_share_pct?: string | number;
   security_service_revenue_account: string | null;
   security_service_revenue_account_name?: string;
   overtime_revenue_account: string | null;
@@ -474,6 +477,28 @@ export interface ClientInvoice {
   tax_amount: string;
   grand_total: string;
   paid_amount: string;
+  total_settled_amount?: string;
+  outstanding_amount?: string;
+  invoice_mode?: 'CHEQUE' | 'CASH';
+  billing_method?: 'CONTRACT_RATE' | 'ATTENDANCE_RATE' | 'TEMPORARY' | 'MANUAL';
+  grouping_mode?: string;
+  location_group_name?: string;
+  base_service_amount?: string;
+  service_charges_amount?: string;
+  food_allowance_amount?: string;
+  crm_wht_rate?: string;
+  crm_wht_basis?: string;
+  crm_wht_amount?: string;
+  client_st_share_pct?: string;
+  company_st_share_pct?: string;
+  client_st_amount?: string;
+  company_st_amount?: string;
+  withheld_amount?: string;
+  wht_deducted?: boolean;
+  client_st_settled_amount?: string;
+  client_st_deposited?: boolean;
+  company_st_settled_amount?: string;
+  company_st_deposited?: boolean;
   status: ClientInvoiceStatus;
   issued_at?: string;
   issued_by_name?: string;
@@ -577,6 +602,7 @@ export interface InvoicePreviewContext {
   template_mode: 'CASH' | 'CHEQUE';
   calculation_mode?: 'CONTRACT_RATE' | 'ATTENDANCE_RATE';
   amount_in_words: string;
+  food_allowance_per_guard?: number;
   food_allowance?: number;
   service_charges: {
     has_breakdown: boolean;
@@ -777,6 +803,16 @@ export async function issueClientInvoice(id: string): Promise<ClientInvoice> {
   return resp.data;
 }
 
+export async function deleteClientInvoice(id: string): Promise<{ status: string; id: string }> {
+  const resp = await axios.delete(`${BILLING_API_BASE}/client-invoices/${id}/`, getAuthHeaders());
+  return resp.data;
+}
+
+export async function revertClientInvoiceToDraft(id: string): Promise<ClientInvoice> {
+  const resp = await axios.post(`${BILLING_API_BASE}/client-invoices/${id}/revert-to-draft/`, {}, getAuthHeaders());
+  return resp.data;
+}
+
 export async function sendClientInvoiceEmail(
   id: string,
   data?: {
@@ -855,12 +891,30 @@ export interface CRMBillingPreviewSite {
   nominal_tax_rate?: number;
   sales_tax_basis?: string;
   sales_tax_override?: number | null;
+  wht_rate?: number;
+  wht_basis?: string;
+  wht_override?: number | null;
+  crm_wht_amount?: number;
+  attendance_wht_amount?: number;
+  client_st_amount?: number;
+  company_st_amount?: number;
+  attendance_client_st_amount?: number;
+  attendance_company_st_amount?: number;
+  configured_billing_method?: 'CONTRACT_RATE' | 'ATTENDANCE_RATE';
+  configured_invoice_mode?: 'CHEQUE' | 'CASH';
+  configured_grouping_mode?: 'PER_LOCATION' | 'CONSOLIDATED' | 'CUSTOM_GROUPS';
+  location_group_id?: string | null;
+  location_group_name?: string | null;
   service_charges_per_guard?: number;
   total_service_charges?: number;
+  food_allowance_per_guard?: number;
+  food_allowance?: number;
   sales_tax_amount?: number;
   crm_total_invoice_amount?: number;
   attendance_tax_amount?: number;
   attendance_total_invoice_amount?: number;
+  cash_crm_total_invoice_amount?: number;
+  cash_attendance_total_invoice_amount?: number;
   payment_terms: string;
   line_breakdown: Array<{
     service_type: string;
@@ -895,10 +949,32 @@ export interface CRMBillingPreviewTempService {
 
 export interface CRMBillingPreviewResponse {
   billing_month: string;
+  period_start?: string;
+  period_end?: string;
+  days_in_range?: number;
   current_month: string;
   previous_month: string;
   available_months: string[];
   days_in_month: number;
+  sales_tax_split?: {
+    client_pct: number;
+    company_pct: number;
+  };
+  client_billing_configs?: Record<string, {
+    id: string;
+    billing_method: 'CONTRACT_RATE' | 'ATTENDANCE_RATE';
+    invoice_mode: 'CHEQUE' | 'CASH';
+    grouping_mode: 'PER_LOCATION' | 'CONSOLIDATED' | 'CUSTOM_GROUPS';
+    ungrouped_locations_policy: 'SEPARATE_PER_LOCATION' | 'EXCLUDE_FROM_BATCH';
+    payment_terms: string;
+    payment_terms_days: number;
+    location_groups: Array<{
+      id: string;
+      group_name: string;
+      invoice_mode_override: string;
+      members: Array<{ site_id: string; site_name: string }>;
+    }>;
+  }>;
   clients: Array<{ id: string; name: string; email?: string; phone?: string }>;
   permanent_services: CRMBillingPreviewSite[];
   temporary_services: CRMBillingPreviewTempService[];
@@ -914,11 +990,98 @@ export interface CRMBillingPreviewResponse {
   };
 }
 
-export async function fetchCRMBillingPreview(month?: string): Promise<CRMBillingPreviewResponse> {
+export async function fetchCRMBillingPreview(
+  month?: string,
+  startDate?: string,
+  endDate?: string
+): Promise<CRMBillingPreviewResponse> {
+  const params: Record<string, string> = {};
+  if (month) params.month = month;
+  if (startDate) params.start_date = startDate;
+  if (endDate) params.end_date = endDate;
   const resp = await axios.get(`${BILLING_API_BASE}/client-invoices/crm-billing-preview/`, {
     ...getAuthHeaders(),
-    params: month ? { month } : undefined
+    params: Object.keys(params).length > 0 ? params : undefined
   });
+  return resp.data;
+}
+
+export interface ClientLocationGroupConfigItem {
+  id?: string;
+  group_name: string;
+  invoice_mode_override?: string;
+  site_ids: string[];
+  sites?: Array<{ site_id: string; site_name: string }>;
+}
+
+export interface ClientBillingConfigMatrixItem {
+  client_id: string;
+  client_name: string;
+  config_id: string | null;
+  billing_method: 'CONTRACT_RATE' | 'ATTENDANCE_RATE';
+  invoice_mode: 'CHEQUE' | 'CASH';
+  grouping_mode: 'PER_LOCATION' | 'CONSOLIDATED' | 'CUSTOM_GROUPS';
+  ungrouped_locations_policy: 'SEPARATE_PER_LOCATION' | 'EXCLUDE_FROM_BATCH';
+  payment_terms: string;
+  payment_terms_days: number;
+  notes: string;
+  location_groups: ClientLocationGroupConfigItem[];
+  locations: Array<{
+    id: string;
+    name: string;
+    is_active: boolean;
+    inactive_effective_date?: string | null;
+  }>;
+}
+
+export async function fetchClientBillingConfigMatrix(): Promise<{ clients: ClientBillingConfigMatrixItem[] }> {
+  const resp = await axios.get(`${BILLING_API_BASE}/client-billing-configs/matrix/`, getAuthHeaders());
+  return resp.data;
+}
+
+export async function saveClientBillingConfig(payload: {
+  client_id: string;
+  billing_method: 'CONTRACT_RATE' | 'ATTENDANCE_RATE';
+  invoice_mode: 'CHEQUE' | 'CASH';
+  grouping_mode: 'PER_LOCATION' | 'CONSOLIDATED' | 'CUSTOM_GROUPS';
+  ungrouped_locations_policy?: 'SEPARATE_PER_LOCATION' | 'EXCLUDE_FROM_BATCH';
+  payment_terms_days?: number;
+  payment_terms?: string;
+  notes?: string;
+  location_groups?: Array<{ group_name: string; invoice_mode_override?: string; site_ids: string[] }>;
+}): Promise<any> {
+  const resp = await axios.post(`${BILLING_API_BASE}/client-billing-configs/save-client-config/`, payload, getAuthHeaders());
+  return resp.data;
+}
+
+export interface ConfiguredInvoiceBatchItem {
+  client_id: string;
+  billing_month?: string;
+  period_start?: string;
+  period_end?: string;
+  billing_method: 'CONTRACT_RATE' | 'ATTENDANCE_RATE';
+  invoice_mode: 'CHEQUE' | 'CASH';
+  grouping_mode: 'PER_LOCATION' | 'CONSOLIDATED' | 'CUSTOM_GROUPS';
+  location_group_name?: string;
+  site_ids: string[];
+  initial_status?: 'DRAFT' | 'ISSUED';
+  payment_terms_days?: number;
+  payment_terms?: string;
+  allow_duplicate?: boolean;
+}
+
+export async function generateConfiguredInvoices(data: {
+  batches: ConfiguredInvoiceBatchItem[];
+  billing_month?: string;
+  invoice_date?: string;
+}): Promise<{
+  success: boolean;
+  count: number;
+  skipped_count: number;
+  skipped: Array<{ client_id?: string; group_name?: string; reason: string }>;
+  invoices: ClientInvoice[];
+}> {
+  const resp = await axios.post(`${BILLING_API_BASE}/client-invoices/generate-configured-invoices/`, data, getAuthHeaders());
   return resp.data;
 }
 
@@ -1006,7 +1169,18 @@ export async function recordClientInvoicePayment(invoiceId: string, data: {
   cheque_number?: string;
   receipt_date?: string;
   notes?: string;
-}): Promise<any> {
+  wht_deducted?: boolean;
+  wht_challan_no?: string;
+  wht_amount?: number | string;
+  client_st_deposited?: boolean;
+  client_st_challan_no?: string;
+  client_st_challan_date?: string;
+  client_st_bank_name?: string;
+  company_st_deposited?: boolean;
+  company_st_challan_no?: string;
+  company_st_challan_date?: string;
+  company_st_bank_name?: string;
+}): Promise<ClientInvoice> {
   const resp = await axios.post(`${BILLING_API_BASE}/client-invoices/${invoiceId}/record-payment/`, data, getAuthHeaders());
   return resp.data;
 }
@@ -2562,17 +2736,59 @@ export interface ClientWithholdingCertificateItem {
   client_name?: string;
   client_invoice?: string | null;
   invoice_number?: string;
+  receipt?: string | null;
+  receipt_number?: string | null;
+  billing_month?: string | null;
   tax_code: string;
   tax_code_name?: string;
   tax_period?: string | null;
   withheld_amount: string;
   gross_taxable_amount: string;
+  wht_rate_snapshot?: string;
+  wht_basis_snapshot?: string;
   certificate_date: string;
   cpr_challan_no: string;
+  challan_date?: string | null;
+  bank_name?: string;
+  payment_status?: 'PENDING' | 'PAID';
+  challan_status?: 'PENDING_CHALLAN' | 'CHALLAN_RECEIVED';
   verification_status: WithholdingVerificationStatusType;
   verified_by_name?: string | null;
   verified_at?: string | null;
+  confirmed_by_name?: string | null;
+  confirmed_at?: string | null;
   attachment?: string | null;
+  notes: string;
+  created_at: string;
+}
+
+export interface SalesTaxSplitRecordItem {
+  id: string;
+  portion_type: 'CLIENT' | 'COMPANY';
+  client: string;
+  client_name?: string;
+  invoice: string;
+  invoice_number?: string;
+  billing_month?: string;
+  period_start?: string;
+  period_end?: string;
+  receipt?: string | null;
+  receipt_number?: string | null;
+  taxable_amount: string;
+  total_invoice_sales_tax: string;
+  share_percentage: string;
+  tax_amount: string;
+  payment_status: 'PENDING' | 'PAID';
+  challan_status: 'PENDING_CHALLAN' | 'CHALLAN_RECEIVED';
+  challan_number: string;
+  psid_cpr_number: string;
+  challan_date?: string | null;
+  bank_name: string;
+  treasury_account?: string | null;
+  treasury_account_title?: string | null;
+  recorded_by_name?: string | null;
+  confirmed_by_name?: string | null;
+  confirmed_at?: string | null;
   notes: string;
   created_at: string;
 }
@@ -2712,6 +2928,46 @@ export async function createClientWithholdingCertificate(data: Partial<ClientWit
 
 export async function verifyClientWithholdingCertificate(id: string, verification_status: WithholdingVerificationStatusType = 'VERIFIED'): Promise<ClientWithholdingCertificateItem> {
   const resp = await axios.post(`${API_BASE}/client-withholding-certificates/${id}/verify_certificate/`, { verification_status }, getAuthHeaders());
+  return resp.data;
+}
+
+export async function confirmClientWhtPaid(id: string, data: {
+  cpr_challan_no: string;
+  challan_date?: string;
+  bank_name?: string;
+  notes?: string;
+}): Promise<ClientWithholdingCertificateItem> {
+  const resp = await axios.post(`${API_BASE}/client-withholding-certificates/${id}/confirm-paid/`, data, getAuthHeaders());
+  return resp.data;
+}
+
+export async function fetchSalesTaxSplits(params?: Record<string, any>): Promise<SalesTaxSplitRecordItem[]> {
+  const resp = await axios.get(`${API_BASE}/sales-tax-splits/`, { ...getAuthHeaders(), params });
+  return resp.data.results || resp.data;
+}
+
+export async function confirmClientSalesTaxChallan(id: string, data: {
+  challan_number?: string;
+  psid_cpr_number?: string;
+  challan_date?: string;
+  bank_name?: string;
+  notes?: string;
+}): Promise<SalesTaxSplitRecordItem> {
+  const resp = await axios.post(`${API_BASE}/sales-tax-splits/${id}/confirm-client-challan/`, data, getAuthHeaders());
+  return resp.data;
+}
+
+export async function payCompanySalesTax(id: string, data: {
+  challan_number?: string;
+  psid_cpr_number?: string;
+  challan_date?: string;
+  bank_name?: string;
+  treasury_account_id?: string;
+  deduct_treasury?: boolean;
+  confirm_challan?: boolean;
+  notes?: string;
+}): Promise<SalesTaxSplitRecordItem> {
+  const resp = await axios.post(`${API_BASE}/sales-tax-splits/${id}/pay-company-st/`, data, getAuthHeaders());
   return resp.data;
 }
 
@@ -3415,7 +3671,11 @@ export interface LiveAttendanceEmployeeSalaryRow {
   outstanding_advance: number;
   net_salary: number;
   is_finalized: boolean;
-  payment_status: 'UNPAID' | 'IN_BATCH' | 'PAID' | 'FAILED' | 'REVERSED';
+  payment_status: 'UNPAID' | 'HOLD' | 'IN_BATCH' | 'PAID' | 'FAILED' | 'REVERSED';
+  is_on_hold?: boolean;
+  hold_reason?: string;
+  hold_id?: string | null;
+  held_at?: string | null;
   snapshot_id?: string | null;
   integration_id?: string | null;
   calculation_id?: string | null;
@@ -3448,9 +3708,11 @@ export interface LiveAttendanceSalariesResponse {
     total_deductions: number;
     total_net_payable: number;
     total_paid: number;
+    total_held?: number;
     remaining_payable: number;
     paid_count: number;
     unpaid_count: number;
+    hold_count?: number;
   };
   employees: LiveAttendanceEmployeeSalaryRow[];
 }
@@ -3760,6 +4022,85 @@ export async function paySalarySheetLines(
 
 export async function toggleSalaryLineHold(lineId: string, reason?: string): Promise<{ success: boolean; is_stop_payment: boolean; stop_payment_reason: string }> {
   const resp = await axios.post(`${API_BASE}/salary-sheets/toggle-line-hold/`, { line_id: lineId, reason: reason || '' }, getAuthHeaders());
+  return resp.data;
+}
+
+export interface SalaryHoldItem {
+  id: string;
+  source?: 'SALARY_HOLD' | 'SALARY_SHEET_LINE' | 'PAYSLIP';
+  employee_id: string;
+  employee_code: string;
+  employee_name: string;
+  father_name?: string;
+  cnic_number?: string;
+  employment_status?: string;
+  designation_name?: string;
+  billing_month: string;
+  status: 'HELD' | 'RELEASED';
+  held_amount: number;
+  reason: string;
+  held_at?: string | null;
+  held_by_name?: string | null;
+  released_at?: string | null;
+  released_by_name?: string | null;
+  release_notes?: string;
+}
+
+export interface SalaryHoldSummary {
+  held_count: number;
+  held_employee_count: number;
+  total_held_amount: number;
+  released_count: number;
+}
+
+export async function fetchActiveSalaryHolds(params?: {
+  billing_month?: string;
+  employee_id?: string;
+  status?: 'HELD' | 'RELEASED' | 'ALL';
+}): Promise<{ count: number; results: SalaryHoldItem[]; summary?: SalaryHoldSummary }> {
+  const resp = await axios.get(`${API_BASE}/salary-holds/active-holds/`, { ...getAuthHeaders(), params });
+  return resp.data;
+}
+
+export async function placeSalaryHold(data: {
+  employee_id: string;
+  billing_month: string;
+  reason?: string;
+  held_amount?: number;
+}): Promise<{ success: boolean; is_on_hold: boolean; status: string; reason?: string }> {
+  const resp = await axios.post(`${API_BASE}/salary-holds/place/`, data, getAuthHeaders());
+  return resp.data;
+}
+
+export async function releaseSalaryHold(data: {
+  employee_id: string;
+  billing_month?: string;
+  reason?: string;
+}): Promise<{ success: boolean; is_on_hold: boolean; status: string }> {
+  const resp = await axios.post(`${API_BASE}/salary-holds/release/`, data, getAuthHeaders());
+  return resp.data;
+}
+
+export async function toggleSalaryHold(data: {
+  employee_id: string;
+  billing_month: string;
+  reason?: string;
+  held_amount?: number;
+}): Promise<{ success: boolean; is_on_hold: boolean; status: string; reason?: string }> {
+  const resp = await axios.post(`${API_BASE}/salary-holds/toggle/`, data, getAuthHeaders());
+  return resp.data;
+}
+
+export async function fetchEmployeeSalaryHoldStatus(employeeId: string): Promise<{
+  employee_id: string;
+  has_active_holds: boolean;
+  can_process_full_and_final: boolean;
+  active_holds: SalaryHoldItem[];
+}> {
+  const resp = await axios.get(`${API_BASE}/salary-holds/employee-status/`, {
+    ...getAuthHeaders(),
+    params: { employee_id: employeeId },
+  });
   return resp.data;
 }
 

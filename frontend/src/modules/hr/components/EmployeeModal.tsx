@@ -40,6 +40,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     const [currentDeployment, setCurrentDeployment] = useState<any | null>(null);
     const [activeDeployments, setActiveDeployments] = useState<any[]>([]);
     const [deploymentHistory, setDeploymentHistory] = useState<any[]>([]);
+    const [deploymentsLoaded, setDeploymentsLoaded] = useState<boolean>(false);
     const [operationalSites, setOperationalSites] = useState<any[]>([]);
     const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
     const [assignSiteId, setAssignSiteId] = useState('');
@@ -200,6 +201,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             setPhotoPreview(getPhotoUrl(employee.photograph));
             setPhotoError(false);
             setPhotoFallback(false);
+            setDeploymentsLoaded(false);
             fetchChildData(employee.id);
         } else {
             setFormData({
@@ -266,6 +268,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             setCurrentDeployment(null);
             setActiveDeployments([]);
             setDeploymentHistory([]);
+            setDeploymentsLoaded(false);
         }
         setError(null);
         setCodeDuplicateError(null);
@@ -280,6 +283,23 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             setActiveModalTab('GENERAL');
         }
     }, [isSecurity, activeModalTab]);
+
+    useEffect(() => {
+        if (isOpen && isSecurity && employee?.id && (activeModalTab === 'GENERAL' || activeModalTab === 'DEPLOYMENT')) {
+            apiClient
+                .get(`/api/hrm/employees/${employee.id}/deployments/`)
+                .then((depRes) => {
+                    const activeList = depRes.data?.active_deployments || (depRes.data?.current ? [depRes.data.current] : []);
+                    setCurrentDeployment(depRes.data?.current || activeList[0] || null);
+                    setActiveDeployments(activeList);
+                    setDeploymentHistory(depRes.data?.history || []);
+                    setDeploymentsLoaded(true);
+                })
+                .catch(() => {
+                    setDeploymentsLoaded(true);
+                });
+        }
+    }, [isOpen, isSecurity, employee?.id, activeModalTab]);
 
     useEffect(() => {
         if (isOpen) {
@@ -309,13 +329,16 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             setReferencesList(results[2].data.results || results[2].data || []);
             setTrainingsList(results[3].data.results || results[3].data || []);
             if (isSecurity && results[4]) {
-                setCurrentDeployment(results[4].data?.current || null);
-                setActiveDeployments(results[4].data?.active_deployments || (results[4].data?.current ? [results[4].data.current] : []));
+                const activeList = results[4].data?.active_deployments || (results[4].data?.current ? [results[4].data.current] : []);
+                setCurrentDeployment(results[4].data?.current || activeList[0] || null);
+                setActiveDeployments(activeList);
                 setDeploymentHistory(results[4].data?.history || []);
+                setDeploymentsLoaded(true);
             } else {
                 setCurrentDeployment(null);
                 setActiveDeployments([]);
                 setDeploymentHistory([]);
+                setDeploymentsLoaded(true);
             }
             if (isSecurity && results[5]) {
                 setOperationalSites(results[5].data || []);
@@ -338,7 +361,8 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                 post_id: assignPostId || null,
                 monthly_pay_rate: assignSalary ? Number(assignSalary) : null,
                 start_date: assignStartDate,
-                notes: assignNotes
+                notes: assignNotes,
+                is_restricted: !!formData.is_restricted,
             });
             useToastStore.getState().success('Guard successfully assigned to location!');
             setIsAssignModalOpen(false);
@@ -349,9 +373,11 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             // Refetch deployments safely without aborting onSave if assignment succeeded
             try {
                 const depRes = await apiClient.get(`/api/hrm/employees/${employee.id}/deployments/`);
-                setCurrentDeployment(depRes.data?.current || null);
-                setActiveDeployments(depRes.data?.active_deployments || (depRes.data?.current ? [depRes.data.current] : []));
+                const activeList = depRes.data?.active_deployments || (depRes.data?.current ? [depRes.data.current] : []);
+                setCurrentDeployment(depRes.data?.current || activeList[0] || null);
+                setActiveDeployments(activeList);
                 setDeploymentHistory(depRes.data?.history || []);
+                setDeploymentsLoaded(true);
             } catch (refetchErr) {
                 console.warn('Deployments refetch notice:', refetchErr);
             }
@@ -378,9 +404,11 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             useToastStore.getState().success(`Guard relieved from ${siteName} successfully.`);
             try {
                 const depRes = await apiClient.get(`/api/hrm/employees/${employee.id}/deployments/`);
-                setCurrentDeployment(depRes.data?.current || null);
-                setActiveDeployments(depRes.data?.active_deployments || (depRes.data?.current ? [depRes.data.current] : []));
+                const activeList = depRes.data?.active_deployments || (depRes.data?.current ? [depRes.data.current] : []);
+                setCurrentDeployment(depRes.data?.current || activeList[0] || null);
+                setActiveDeployments(activeList);
                 setDeploymentHistory(depRes.data?.history || []);
+                setDeploymentsLoaded(true);
             } catch (refetchErr) {
                 console.warn('Deployments refetch notice:', refetchErr);
             }
@@ -1489,66 +1517,81 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                                             </span>
                                         </div>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                            <input
-                                                className="modal-input"
-                                                readOnly
-                                                disabled
-                                                value={
-                                                    currentDeployment?.site_name
-                                                        ? (currentDeployment.crm_entity_name 
+                                            {(() => {
+                                                const liveActiveLabels = activeDeployments.map((d: any) =>
+                                                    d.crm_entity_name || d.client_name
+                                                        ? `${d.crm_entity_name || d.client_name} — ${d.site_name}${d.post_name ? ` (${d.post_name})` : ''}`
+                                                        : `${d.site_name}${d.post_name ? ` (${d.post_name})` : ''}`
+                                                );
+                                                const resolvedText = deploymentsLoaded
+                                                    ? (liveActiveLabels.length > 0 ? liveActiveLabels.join('  •  ') : 'Undeployed')
+                                                    : (currentDeployment?.site_name
+                                                        ? (currentDeployment.crm_entity_name
                                                             ? `${currentDeployment.crm_entity_name} — ${currentDeployment.site_name}${currentDeployment.post_name ? ` (${currentDeployment.post_name})` : ''}`
                                                             : currentDeployment.site_name)
                                                         : (employee?.deployed_site_name && employee.deployed_site_name !== 'Undeployed'
                                                             ? employee.deployed_site_name
-                                                            : 'Undeployed')
-                                                }
-                                                style={{
-                                                    flex: 1,
-                                                    background: 'var(--color-surface)',
-                                                    cursor: 'not-allowed',
-                                                    color: 'var(--color-text)',
-                                                    fontWeight: 600,
-                                                    fontFamily: 'system-ui, sans-serif'
-                                                }}
-                                            />
-                                            {(currentDeployment?.site_name || (employee?.deployed_site_name && employee.deployed_site_name !== 'Undeployed')) ? (
-                                                <span style={{
-                                                    background: 'rgba(34, 197, 94, 0.1)',
-                                                    color: '#16a34a',
-                                                    border: '1px solid rgba(34, 197, 94, 0.25)',
-                                                    padding: '7px 12px',
-                                                    borderRadius: '6px',
-                                                    fontSize: '12px',
-                                                    fontWeight: 700,
-                                                    display: 'inline-flex',
-                                                    alignItems: 'center',
-                                                    gap: '5px',
-                                                    whiteSpace: 'nowrap'
-                                                }}>
-                                                    <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#16a34a' }}></span>
-                                                    Active Deployment
-                                                </span>
-                                            ) : (
-                                                <span style={{
-                                                    background: 'rgba(245, 158, 11, 0.1)',
-                                                    color: '#d97706',
-                                                    border: '1px solid rgba(245, 158, 11, 0.25)',
-                                                    padding: '7px 12px',
-                                                    borderRadius: '6px',
-                                                    fontSize: '12px',
-                                                    fontWeight: 700,
-                                                    display: 'inline-flex',
-                                                    alignItems: 'center',
-                                                    gap: '5px',
-                                                    whiteSpace: 'nowrap'
-                                                }}>
-                                                    <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#d97706' }}></span>
-                                                    Undeployed
-                                                </span>
-                                            )}
+                                                            : 'Undeployed'));
+                                                const isActivelyDeployed = deploymentsLoaded
+                                                    ? activeDeployments.length > 0
+                                                    : resolvedText !== 'Undeployed';
+                                                return (
+                                                    <>
+                                                        <input
+                                                            className="modal-input"
+                                                            readOnly
+                                                            disabled
+                                                            value={resolvedText}
+                                                            style={{
+                                                                flex: 1,
+                                                                background: 'var(--color-surface)',
+                                                                cursor: 'not-allowed',
+                                                                color: 'var(--color-text)',
+                                                                fontWeight: 600,
+                                                                fontFamily: 'system-ui, sans-serif'
+                                                            }}
+                                                        />
+                                                        {isActivelyDeployed ? (
+                                                            <span style={{
+                                                                background: 'rgba(34, 197, 94, 0.1)',
+                                                                color: '#16a34a',
+                                                                border: '1px solid rgba(34, 197, 94, 0.25)',
+                                                                padding: '7px 12px',
+                                                                borderRadius: '6px',
+                                                                fontSize: '12px',
+                                                                fontWeight: 700,
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '5px',
+                                                                whiteSpace: 'nowrap'
+                                                            }}>
+                                                                <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#16a34a' }}></span>
+                                                                {activeDeployments.length > 1 ? `${activeDeployments.length} Active Deployments` : 'Active Deployment'}
+                                                            </span>
+                                                        ) : (
+                                                            <span style={{
+                                                                background: 'rgba(245, 158, 11, 0.1)',
+                                                                color: '#d97706',
+                                                                border: '1px solid rgba(245, 158, 11, 0.25)',
+                                                                padding: '7px 12px',
+                                                                borderRadius: '6px',
+                                                                fontSize: '12px',
+                                                                fontWeight: 700,
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '5px',
+                                                                whiteSpace: 'nowrap'
+                                                            }}>
+                                                                <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#d97706' }}></span>
+                                                                Undeployed
+                                                            </span>
+                                                        )}
+                                                    </>
+                                                );
+                                            })()}
                                         </div>
                                         <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '4px' }}>
-                                            Client site and post assignments are automatically synced from Operations. Direct edits by HR are disabled.
+                                            Live deployment synced in real time with Operations. Use the "Deployment &amp; Shift" tab to relieve or reassign sites.
                                         </div>
                                     </div>
                                 </div>
@@ -1576,6 +1619,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                                                 <span className={`badge ${
                                                     formData.employment_status === 'ACTIVE' ? 'badge-success' :
+                                                    formData.employment_status === 'DISCHARGED' ? 'badge-secondary' :
                                                     ['RESIGNED', 'TERMINATED', 'OSL_CONFIRMED'].includes(formData.employment_status || '') ? 'badge-danger' :
                                                     ['OSL', 'JUMP', 'SUSPENDED'].includes(formData.employment_status || '') ? 'badge-warning' : 'badge-secondary'
                                                 }`} style={{ fontSize: '12px', fontWeight: 600, padding: '3px 8px' }}>

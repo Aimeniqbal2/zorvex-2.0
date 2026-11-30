@@ -4,6 +4,8 @@ export interface AuthUser {
     email?: string;
     full_name?: string;
     role?: string;
+    company_role_code?: string | null;
+    company_role_name?: string | null;
     company_id?: string;
     company_name?: string;
     company_logo?: string | null;

@@ -86,8 +86,13 @@ export const LocationMonthlyBillingTab: React.FC<LocationMonthlyBillingTabProps>
             permanentGuardBreakdown: string;
         }>();
 
-        // 1. Seed registered locations
+        // 1. Seed registered locations (exclude locations already closed in prior months)
         locations.forEach(loc => {
+            if (!loc.is_active) {
+                if (!loc.inactive_effective_date) return;
+                const [effY, effM] = loc.inactive_effective_date.split('-').map(Number);
+                if (year > effY || (year === effY && month > effM)) return;
+            }
             const locProps = proposals.filter(p => {
                 const pLocStr = String(p.location || '').toLowerCase();
                 const locIdStr = String(loc.id || '').toLowerCase();

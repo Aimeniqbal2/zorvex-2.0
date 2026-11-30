@@ -314,6 +314,47 @@ class ProposalVersion(BaseModel):
         return self.total_monthly_sale + self.sales_tax_amount
 
     @property
+    def multiplied_service_charges(self):
+        """Total location service charges = total_guard_strength * service_charges_per_guard."""
+        from decimal import Decimal
+        strength = Decimal(str(self.total_guard_strength))
+        sc = Decimal(str(self.service_charges_per_guard or 0))
+        return (strength * sc).quantize(Decimal('0.01')) if (strength > 0 and sc > 0) else Decimal('0.00')
+
+    @property
+    def total_food_allowance(self):
+        """Total location food allowance = SUM(line.quantity * location.food_allowance)."""
+        from decimal import Decimal
+        lines = self.service_lines.filter(is_deleted=False).exclude(location__is_deleted=True).exclude(location__is_active=False).select_related('location')
+        fallback_loc = getattr(self.proposal, 'location', None) if self.proposal_id else None
+        total = Decimal('0.00')
+        for l in lines:
+            if str(l.billing_unit).upper() not in ['MONTHLY', 'MONTH']:
+                continue
+            loc = l.location or fallback_loc
+            fa = Decimal(str(getattr(loc, 'food_allowance', 0) or 0)) if loc else Decimal('0.00')
+            if fa > 0 and l.quantity:
+                total += (Decimal(str(l.quantity)) * fa)
+        return total.quantize(Decimal('0.01'))
+
+    @property
+    def cheque_invoice_amount(self):
+        """Cheque / Sales Tax Invoice = Monthly Sale + (Strength * SC) + (Strength * Food Allowance) + Sales Tax."""
+        from decimal import Decimal
+        return (
+            Decimal(str(self.total_monthly_sale))
+            + self.multiplied_service_charges
+            + self.total_food_allowance
+            + Decimal(str(self.sales_tax_amount))
+        ).quantize(Decimal('0.01'))
+
+    @property
+    def cash_invoice_amount(self):
+        """Cash Invoice = Monthly Sale + (Strength * Food Allowance if any). No service charges or sales tax."""
+        from decimal import Decimal
+        return (Decimal(str(self.total_monthly_sale)) + self.total_food_allowance).quantize(Decimal('0.01'))
+
+    @property
     def withholding_tax_amount(self):
         """WHT / Income Tax on Invoice Amount, Service Charges (Total Count * Service Charges), or manual override."""
         from decimal import Decimal
@@ -512,6 +553,10 @@ class ClientLocation(BaseModel):
     name = models.CharField(max_length=255)
     primary_contact = models.ForeignKey('crm.CRMContact', on_delete=models.SET_NULL, null=True, blank=True)
     is_active = models.BooleanField(default=True)
+    inactive_effective_date = models.DateField(
+        null=True, blank=True,
+        help_text="Date from which this client location becomes inactive"
+    )
     notes = models.TextField(blank=True, default='')
 
     # Location-specific Food Allowance & Statutory Rules
@@ -1156,6 +1201,59 @@ class SecurityCostingSetting(BaseModel):
 
     def __str__(self):
         return f"Costing Settings ({self.company.name if self.company else 'Global'})"
+
+
+class LocationEffectiveRevision(BaseModel):
+    """
+    Time-stamped effective snapshot of a ClientLocation's service requirements,
+    client/guard rates, food allowance, service charges, and tax/statutory rules.
+    Enables exact date-wise history for Monthly Muster, Finance Billing, and Operations.
+    """
+    customer = models.ForeignKey('crm.CRMEntity', on_delete=models.CASCADE, related_name='location_effective_revisions')
+    location = models.ForeignKey(ClientLocation, on_delete=models.CASCADE, related_name='effective_revisions')
+    proposal = models.ForeignKey(SecurityProposal, on_delete=models.SET_NULL, null=True, blank=True, related_name='effective_revisions')
+    effective_from = models.DateField(db_index=True, help_text="Date from which this revision becomes active")
+    revision_number = models.PositiveIntegerField(default=1)
+    is_applied_to_live = models.BooleanField(default=True, db_index=True)
+    change_summary = models.TextField(blank=True, default='')
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='recorded_location_revisions'
+    )
+
+    # Commercial / Allowance / Tax rules snapshot
+    food_allowance = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    service_charges_per_guard = models.DecimalField(max_digits=12, decimal_places=2, default=3000)
+    overhead_per_guard = models.DecimalField(max_digits=12, decimal_places=2, default=6000)
+    tax_rate = models.DecimalField(max_digits=5, decimal_places=2, default=8)
+    sales_tax_basis = models.CharField(max_length=30, default='TOTAL_SALE')
+    sales_tax_override = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    withholding_tax_rate = models.DecimalField(max_digits=5, decimal_places=2, default=7)
+    withholding_tax_basis = models.CharField(max_length=30, default='INVOICE_AMOUNT')
+    withholding_tax_override = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+
+    eobi_enabled = models.BooleanField(default=False)
+    eobi_rate = models.DecimalField(max_digits=12, decimal_places=2, default=1500)
+    sessi_enabled = models.BooleanField(default=False)
+    sessi_minimum_wage = models.DecimalField(max_digits=12, decimal_places=2, default=37000)
+    sessi_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=6.00)
+    admin_charges_enabled = models.BooleanField(default=False)
+    admin_charges_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=5.00)
+    insurance_enabled = models.BooleanField(default=False)
+    insurance_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=2.00)
+    total_sessi = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    total_eobi = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    payment_terms = models.CharField(max_length=100, default='NET_30')
+
+    # Array of canonical service line dicts active from effective_from onward
+    service_lines_snapshot = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        ordering = ['-effective_from', '-revision_number', '-created_at']
+
+    def __str__(self):
+        return f"{self.location.name} ({self.effective_from}) Rev#{self.revision_number}"
+
 
 
 

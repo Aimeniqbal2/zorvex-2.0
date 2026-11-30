@@ -136,7 +136,7 @@ export const FinancialStatementsTab: React.FC = () => {
   };
 
   return (
-    <div style={{ padding: '24px', background: 'var(--color-bg-primary, #0f172a)', color: '#f8fafc', minHeight: '100vh' }}>
+    <div style={{ padding: '24px', background: 'var(--color-background)', color: 'var(--color-text)', minHeight: '100vh' }}>
       {/* HEADER BAR */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
         <div>
@@ -169,9 +169,9 @@ export const FinancialStatementsTab: React.FC = () => {
             onClick={handleExportCSV}
             style={{
               padding: '10px 18px',
-              background: 'var(--color-surface-elevated, #1e293b)',
+              background: 'var(--color-surface-elevated)',
               color: '#e2e8f0',
-              border: '1px solid #334155',
+              border: '1px solid var(--color-border)',
               borderRadius: '6px',
               fontWeight: 600,
               cursor: 'pointer'
@@ -205,7 +205,7 @@ export const FinancialStatementsTab: React.FC = () => {
       )}
 
       {/* SUB-TABS NAVIGATION */}
-      <div style={{ display: 'flex', gap: '8px', marginBottom: '20px', borderBottom: '1px solid #334155', paddingBottom: '8px' }}>
+      <div style={{ display: 'flex', gap: '8px', marginBottom: '20px', borderBottom: '1px solid var(--color-border)', paddingBottom: '8px' }}>
         <button
           onClick={() => setActiveSubTab('PL')}
           style={{
@@ -253,7 +253,7 @@ export const FinancialStatementsTab: React.FC = () => {
       {/* FILTERS BAR */}
       <div
         style={{
-          background: 'var(--color-surface, #1e293b)',
+          background: 'var(--color-surface)',
           padding: '16px',
           borderRadius: '8px',
           marginBottom: '24px',
@@ -271,7 +271,7 @@ export const FinancialStatementsTab: React.FC = () => {
                 type="date"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
-                style={{ padding: '8px', background: '#0f172a', border: '1px solid #334155', color: '#fff', borderRadius: '4px' }}
+                style={{ padding: '8px', background: 'var(--color-background)', border: '1px solid var(--color-border)', color: 'var(--color-text)', borderRadius: '4px' }}
               />
             </div>
             <div>
@@ -280,7 +280,7 @@ export const FinancialStatementsTab: React.FC = () => {
                 type="date"
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
-                style={{ padding: '8px', background: '#0f172a', border: '1px solid #334155', color: '#fff', borderRadius: '4px' }}
+                style={{ padding: '8px', background: 'var(--color-background)', border: '1px solid var(--color-border)', color: 'var(--color-text)', borderRadius: '4px' }}
               />
             </div>
           </>
@@ -291,7 +291,7 @@ export const FinancialStatementsTab: React.FC = () => {
               type="date"
               value={asOfDate}
               onChange={(e) => setAsOfDate(e.target.value)}
-              style={{ padding: '8px', background: '#0f172a', border: '1px solid #334155', color: '#fff', borderRadius: '4px' }}
+              style={{ padding: '8px', background: 'var(--color-background)', border: '1px solid var(--color-border)', color: 'var(--color-text)', borderRadius: '4px' }}
             />
           </div>
         )}
@@ -301,7 +301,7 @@ export const FinancialStatementsTab: React.FC = () => {
           <select
             value={selectedCostCenter}
             onChange={(e) => setSelectedCostCenter(e.target.value)}
-            style={{ padding: '8px', background: '#0f172a', border: '1px solid #334155', color: '#fff', borderRadius: '4px', minWidth: '160px' }}
+            style={{ padding: '8px', background: 'var(--color-background)', border: '1px solid var(--color-border)', color: 'var(--color-text)', borderRadius: '4px', minWidth: '160px' }}
           >
             <option value="">All Cost Centers</option>
             {costCenters.map((cc) => (
@@ -315,7 +315,7 @@ export const FinancialStatementsTab: React.FC = () => {
           <select
             value={selectedProfitCenter}
             onChange={(e) => setSelectedProfitCenter(e.target.value)}
-            style={{ padding: '8px', background: '#0f172a', border: '1px solid #334155', color: '#fff', borderRadius: '4px', minWidth: '160px' }}
+            style={{ padding: '8px', background: 'var(--color-background)', border: '1px solid var(--color-border)', color: 'var(--color-text)', borderRadius: '4px', minWidth: '160px' }}
           >
             <option value="">All Profit Centers</option>
             {profitCenters.map((pc) => (
@@ -351,21 +351,21 @@ export const FinancialStatementsTab: React.FC = () => {
         <div>
           {/* Summary KPIs */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '24px' }}>
-            <div style={{ background: '#1e293b', padding: '16px', borderRadius: '8px', borderLeft: '4px solid #3b82f6' }}>
+            <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', padding: '16px', borderRadius: '8px', borderLeft: '4px solid #3b82f6' }}>
               <div style={{ fontSize: '12px', color: '#94a3b8' }}>Total Revenue</div>
               <div style={{ fontSize: '20px', fontWeight: 700, color: '#60a5fa' }}>{fmtCurrency(plReport.totals.total_revenue)}</div>
             </div>
-            <div style={{ background: '#1e293b', padding: '16px', borderRadius: '8px', borderLeft: '4px solid #f97316' }}>
+            <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', padding: '16px', borderRadius: '8px', borderLeft: '4px solid #f97316' }}>
               <div style={{ fontSize: '12px', color: '#94a3b8' }}>Cost of Services</div>
               <div style={{ fontSize: '20px', fontWeight: 700, color: '#fb923c' }}>{fmtCurrency(plReport.totals.total_cost_of_service)}</div>
             </div>
-            <div style={{ background: '#1e293b', padding: '16px', borderRadius: '8px', borderLeft: '4px solid #10b981' }}>
+            <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', padding: '16px', borderRadius: '8px', borderLeft: '4px solid #10b981' }}>
               <div style={{ fontSize: '12px', color: '#94a3b8' }}>Gross Profit (Margin %)</div>
               <div style={{ fontSize: '20px', fontWeight: 700, color: '#34d399' }}>
                 {fmtCurrency(plReport.totals.gross_profit)} ({plReport.totals.gross_margin_pct}%)
               </div>
             </div>
-            <div style={{ background: '#1e293b', padding: '16px', borderRadius: '8px', borderLeft: '4px solid #a855f7' }}>
+            <div style={{ background: 'var(--color-surface)', padding: '16px', borderRadius: '8px', borderLeft: '4px solid #a855f7' }}>
               <div style={{ fontSize: '12px', color: '#94a3b8' }}>Net Profit (Margin %)</div>
               <div style={{ fontSize: '20px', fontWeight: 700, color: '#c084fc' }}>
                 {fmtCurrency(plReport.totals.net_profit)} ({plReport.totals.net_margin_pct}%)
@@ -375,85 +375,85 @@ export const FinancialStatementsTab: React.FC = () => {
 
           {/* Security Revenue & Direct Cost Breakdowns */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px', marginBottom: '24px' }}>
-            <div style={{ background: '#1e293b', padding: '20px', borderRadius: '8px' }}>
-              <h3 style={{ fontSize: '16px', color: '#38bdf8', marginBottom: '16px', borderBottom: '1px solid #334155', paddingBottom: '8px' }}>
+            <div style={{ background: 'var(--color-surface)', padding: '20px', borderRadius: '8px' }}>
+              <h3 style={{ fontSize: '16px', color: '#38bdf8', marginBottom: '16px', borderBottom: '1px solid var(--color-border)', paddingBottom: '8px' }}>
                 🛡️ Security Revenue Breakdown
               </h3>
               <table style={{ width: '100%', fontSize: '14px', borderCollapse: 'collapse' }}>
                 <tbody>
-                  <tr><td style={{ padding: '8px 0', color: '#cbd5e1' }}>Guarding Revenue</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.security_revenue_breakdown.guarding_revenue)}</td></tr>
-                  <tr><td style={{ padding: '8px 0', color: '#cbd5e1' }}>Overtime Revenue</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.security_revenue_breakdown.overtime_revenue)}</td></tr>
-                  <tr><td style={{ padding: '8px 0', color: '#cbd5e1' }}>Extra Duty Revenue</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.security_revenue_breakdown.extra_duty_revenue)}</td></tr>
-                  <tr><td style={{ padding: '8px 0', color: '#cbd5e1' }}>VIP / Escort Revenue</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.security_revenue_breakdown.vip_escort_revenue)}</td></tr>
-                  <tr><td style={{ padding: '8px 0', color: '#cbd5e1' }}>Equipment / Rental Revenue</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.security_revenue_breakdown.equipment_rental_revenue)}</td></tr>
-                  <tr><td style={{ padding: '8px 0', color: '#cbd5e1' }}>Other Service Revenue</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.security_revenue_breakdown.other_service_revenue)}</td></tr>
+                  <tr><td style={{ padding: '8px 0', color: 'var(--color-text-muted)' }}>Guarding Revenue</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.security_revenue_breakdown.guarding_revenue)}</td></tr>
+                  <tr><td style={{ padding: '8px 0', color: 'var(--color-text-muted)' }}>Overtime Revenue</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.security_revenue_breakdown.overtime_revenue)}</td></tr>
+                  <tr><td style={{ padding: '8px 0', color: 'var(--color-text-muted)' }}>Extra Duty Revenue</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.security_revenue_breakdown.extra_duty_revenue)}</td></tr>
+                  <tr><td style={{ padding: '8px 0', color: 'var(--color-text-muted)' }}>VIP / Escort Revenue</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.security_revenue_breakdown.vip_escort_revenue)}</td></tr>
+                  <tr><td style={{ padding: '8px 0', color: 'var(--color-text-muted)' }}>Equipment / Rental Revenue</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.security_revenue_breakdown.equipment_rental_revenue)}</td></tr>
+                  <tr><td style={{ padding: '8px 0', color: 'var(--color-text-muted)' }}>Other Service Revenue</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.security_revenue_breakdown.other_service_revenue)}</td></tr>
                 </tbody>
               </table>
             </div>
 
-            <div style={{ background: '#1e293b', padding: '20px', borderRadius: '8px' }}>
-              <h3 style={{ fontSize: '16px', color: '#f97316', marginBottom: '16px', borderBottom: '1px solid #334155', paddingBottom: '8px' }}>
+            <div style={{ background: 'var(--color-surface)', padding: '20px', borderRadius: '8px' }}>
+              <h3 style={{ fontSize: '16px', color: '#f97316', marginBottom: '16px', borderBottom: '1px solid var(--color-border)', paddingBottom: '8px' }}>
                 👮 Direct Cost of Service Breakdown
               </h3>
               <table style={{ width: '100%', fontSize: '14px', borderCollapse: 'collapse' }}>
                 <tbody>
-                  <tr><td style={{ padding: '8px 0', color: '#cbd5e1' }}>Guard Salaries</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.cost_of_service_breakdown.guard_salaries)}</td></tr>
-                  <tr><td style={{ padding: '8px 0', color: '#cbd5e1' }}>Supervisor Salaries</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.cost_of_service_breakdown.supervisor_salaries)}</td></tr>
-                  <tr><td style={{ padding: '8px 0', color: '#cbd5e1' }}>Employee Overtime</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.cost_of_service_breakdown.employee_ot)}</td></tr>
-                  <tr><td style={{ padding: '8px 0', color: '#cbd5e1' }}>Uniform & Tactical Gear</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.cost_of_service_breakdown.uniform_gear)}</td></tr>
-                  <tr><td style={{ padding: '8px 0', color: '#cbd5e1' }}>Site Transport & Fuel</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.cost_of_service_breakdown.site_transport)}</td></tr>
-                  <tr><td style={{ padding: '8px 0', color: '#cbd5e1' }}>Operational Equipment</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.cost_of_service_breakdown.operational_equipment)}</td></tr>
-                  <tr><td style={{ padding: '8px 0', color: '#cbd5e1' }}>Other Direct Site Costs</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.cost_of_service_breakdown.other_direct_costs)}</td></tr>
+                  <tr><td style={{ padding: '8px 0', color: 'var(--color-text-muted)' }}>Guard Salaries</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.cost_of_service_breakdown.guard_salaries)}</td></tr>
+                  <tr><td style={{ padding: '8px 0', color: 'var(--color-text-muted)' }}>Supervisor Salaries</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.cost_of_service_breakdown.supervisor_salaries)}</td></tr>
+                  <tr><td style={{ padding: '8px 0', color: 'var(--color-text-muted)' }}>Employee Overtime</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.cost_of_service_breakdown.employee_ot)}</td></tr>
+                  <tr><td style={{ padding: '8px 0', color: 'var(--color-text-muted)' }}>Uniform & Tactical Gear</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.cost_of_service_breakdown.uniform_gear)}</td></tr>
+                  <tr><td style={{ padding: '8px 0', color: 'var(--color-text-muted)' }}>Site Transport & Fuel</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.cost_of_service_breakdown.site_transport)}</td></tr>
+                  <tr><td style={{ padding: '8px 0', color: 'var(--color-text-muted)' }}>Operational Equipment</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.cost_of_service_breakdown.operational_equipment)}</td></tr>
+                  <tr><td style={{ padding: '8px 0', color: 'var(--color-text-muted)' }}>Other Direct Site Costs</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(plReport.cost_of_service_breakdown.other_direct_costs)}</td></tr>
                 </tbody>
               </table>
             </div>
           </div>
 
           {/* Full Hierarchical Account Table */}
-          <div style={{ background: '#1e293b', borderRadius: '8px', padding: '20px' }}>
+          <div style={{ background: 'var(--color-surface)', borderRadius: '8px', padding: '20px' }}>
             <h3 style={{ fontSize: '16px', color: '#e2e8f0', marginBottom: '16px' }}>Detailed General Ledger P&L Statement</h3>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
               <thead>
-                <tr style={{ background: '#0f172a', textAlign: 'left', color: '#94a3b8' }}>
+                <tr style={{ background: 'var(--color-background)', textAlign: 'left', color: '#94a3b8' }}>
                   <th style={{ padding: '12px' }}>Code</th>
                   <th style={{ padding: '12px' }}>Account Name</th>
                   <th style={{ padding: '12px', textAlign: 'right' }}>Amount (PKR)</th>
                 </tr>
               </thead>
               <tbody>
-                <tr style={{ background: '#334155', fontWeight: 700, color: '#38bdf8' }}><td colSpan={3} style={{ padding: '10px 12px' }}>REVENUE</td></tr>
+                <tr style={{ background: 'var(--color-surface-secondary)', fontWeight: 700, color: '#38bdf8' }}><td colSpan={3} style={{ padding: '10px 12px' }}>REVENUE</td></tr>
                 {plReport.lines.revenue.map((l) => (
-                  <tr key={l.account_id} style={{ borderBottom: '1px solid #334155' }}>
+                  <tr key={l.account_id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                     <td style={{ padding: '10px 12px', color: '#94a3b8' }}>{l.account_code}</td>
                     <td style={{ padding: '10px 12px' }}>{l.account_name}</td>
                     <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 600 }}>{fmtCurrency(l.amount)}</td>
                   </tr>
                 ))}
 
-                <tr style={{ background: '#334155', fontWeight: 700, color: '#fb923c' }}><td colSpan={3} style={{ padding: '10px 12px' }}>COST OF SERVICE</td></tr>
+                <tr style={{ background: 'var(--color-surface-secondary)', fontWeight: 700, color: '#fb923c' }}><td colSpan={3} style={{ padding: '10px 12px' }}>COST OF SERVICE</td></tr>
                 {plReport.lines.cost_of_service.map((l) => (
-                  <tr key={l.account_id} style={{ borderBottom: '1px solid #334155' }}>
+                  <tr key={l.account_id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                     <td style={{ padding: '10px 12px', color: '#94a3b8' }}>{l.account_code}</td>
                     <td style={{ padding: '10px 12px' }}>{l.account_name}</td>
                     <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 600 }}>({fmtCurrency(l.amount)})</td>
                   </tr>
                 ))}
 
-                <tr style={{ background: '#1e293b', fontWeight: 700, color: '#34d399', fontSize: '15px' }}>
+                <tr style={{ background: 'var(--color-surface)', fontWeight: 700, color: '#34d399', fontSize: '15px' }}>
                   <td colSpan={2} style={{ padding: '12px' }}>GROSS PROFIT</td>
                   <td style={{ padding: '12px', textAlign: 'right' }}>{fmtCurrency(plReport.totals.gross_profit)}</td>
                 </tr>
 
-                <tr style={{ background: '#334155', fontWeight: 700, color: '#f43f5e' }}><td colSpan={3} style={{ padding: '10px 12px' }}>OPERATING EXPENSES</td></tr>
+                <tr style={{ background: 'var(--color-surface-secondary)', fontWeight: 700, color: '#f43f5e' }}><td colSpan={3} style={{ padding: '10px 12px' }}>OPERATING EXPENSES</td></tr>
                 {plReport.lines.operating_expenses.map((l) => (
-                  <tr key={l.account_id} style={{ borderBottom: '1px solid #334155' }}>
+                  <tr key={l.account_id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                     <td style={{ padding: '10px 12px', color: '#94a3b8' }}>{l.account_code}</td>
                     <td style={{ padding: '10px 12px' }}>{l.account_name}</td>
                     <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 600 }}>({fmtCurrency(l.amount)})</td>
                   </tr>
                 ))}
 
-                <tr style={{ background: '#0f172a', fontWeight: 700, color: '#c084fc', fontSize: '16px' }}>
+                <tr style={{ background: 'var(--color-background)', fontWeight: 700, color: '#c084fc', fontSize: '16px' }}>
                   <td colSpan={2} style={{ padding: '14px' }}>NET PROFIT / (LOSS)</td>
                   <td style={{ padding: '14px', textAlign: 'right' }}>{fmtCurrency(plReport.totals.net_profit)}</td>
                 </tr>
@@ -494,8 +494,8 @@ export const FinancialStatementsTab: React.FC = () => {
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px' }}>
             {/* ASSETS COLUMN */}
-            <div style={{ background: '#1e293b', padding: '20px', borderRadius: '8px' }}>
-              <h3 style={{ fontSize: '18px', color: '#38bdf8', marginBottom: '16px', borderBottom: '1px solid #334155', paddingBottom: '8px' }}>
+            <div style={{ background: 'var(--color-surface)', padding: '20px', borderRadius: '8px' }}>
+              <h3 style={{ fontSize: '18px', color: '#38bdf8', marginBottom: '16px', borderBottom: '1px solid var(--color-border)', paddingBottom: '8px' }}>
                 ASSETS
               </h3>
               <div style={{ marginBottom: '16px' }}>
@@ -521,8 +521,8 @@ export const FinancialStatementsTab: React.FC = () => {
             </div>
 
             {/* LIABILITIES & EQUITY COLUMN */}
-            <div style={{ background: '#1e293b', padding: '20px', borderRadius: '8px' }}>
-              <h3 style={{ fontSize: '18px', color: '#f97316', marginBottom: '16px', borderBottom: '1px solid #334155', paddingBottom: '8px' }}>
+            <div style={{ background: 'var(--color-surface)', padding: '20px', borderRadius: '8px' }}>
+              <h3 style={{ fontSize: '18px', color: '#f97316', marginBottom: '16px', borderBottom: '1px solid var(--color-border)', paddingBottom: '8px' }}>
                 LIABILITIES
               </h3>
               <div style={{ marginBottom: '12px' }}>
@@ -538,7 +538,7 @@ export const FinancialStatementsTab: React.FC = () => {
                 <div style={{ fontSize: '16px', fontWeight: 700, color: '#e2e8f0' }}>{fmtCurrency(bsReport.liabilities.tax_payable.total)}</div>
               </div>
 
-              <h3 style={{ fontSize: '18px', color: '#a855f7', marginTop: '24px', marginBottom: '16px', borderBottom: '1px solid #334155', paddingBottom: '8px' }}>
+              <h3 style={{ fontSize: '18px', color: '#a855f7', marginTop: '24px', marginBottom: '16px', borderBottom: '1px solid var(--color-border)', paddingBottom: '8px' }}>
                 EQUITY
               </h3>
               <div style={{ marginBottom: '12px' }}>
@@ -549,9 +549,9 @@ export const FinancialStatementsTab: React.FC = () => {
                 <h4 style={{ color: '#94a3b8', fontSize: '14px' }}>Retained Earnings (Prior Years)</h4>
                 <div style={{ fontSize: '16px', fontWeight: 700, color: '#e2e8f0' }}>{fmtCurrency(bsReport.equity.retained_earnings.total)}</div>
               </div>
-              <div style={{ marginBottom: '16px', background: '#0f172a', padding: '12px', borderRadius: '6px', borderLeft: '4px solid #c084fc' }}>
+              <div style={{ marginBottom: '16px', background: 'var(--color-background)', padding: '12px', borderRadius: '6px', borderLeft: '4px solid #c084fc' }}>
                 <h4 style={{ color: '#c084fc', fontSize: '14px', margin: 0 }}>Current Period Profit / (Loss)</h4>
-                <div style={{ fontSize: '18px', fontWeight: 700, color: '#fff', marginTop: '4px' }}>{fmtCurrency(bsReport.equity.current_period_profit)}</div>
+                <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--color-text)', marginTop: '4px' }}>{fmtCurrency(bsReport.equity.current_period_profit)}</div>
               </div>
 
               <div style={{ borderTop: '2px solid #a855f7', paddingTop: '12px', marginTop: '24px', display: 'flex', justifyContent: 'space-between', fontSize: '18px', fontWeight: 700, color: '#c084fc' }}>
@@ -569,29 +569,29 @@ export const FinancialStatementsTab: React.FC = () => {
       {!loading && activeSubTab === 'CF' && cfReport && (
         <div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '24px' }}>
-            <div style={{ background: '#1e293b', padding: '16px', borderRadius: '8px' }}>
+            <div style={{ background: 'var(--color-surface)', padding: '16px', borderRadius: '8px' }}>
               <div style={{ fontSize: '12px', color: '#94a3b8' }}>Opening Cash</div>
               <div style={{ fontSize: '20px', fontWeight: 700, color: '#94a3b8' }}>{fmtCurrency(cfReport.opening_cash)}</div>
             </div>
-            <div style={{ background: '#1e293b', padding: '16px', borderRadius: '8px', borderLeft: '4px solid #10b981' }}>
+            <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', padding: '16px', borderRadius: '8px', borderLeft: '4px solid #10b981' }}>
               <div style={{ fontSize: '12px', color: '#94a3b8' }}>Operating Cash Flow</div>
               <div style={{ fontSize: '20px', fontWeight: 700, color: '#34d399' }}>{fmtCurrency(cfReport.operating_activities.total)}</div>
             </div>
-            <div style={{ background: '#1e293b', padding: '16px', borderRadius: '8px', borderLeft: '4px solid #3b82f6' }}>
+            <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', padding: '16px', borderRadius: '8px', borderLeft: '4px solid #3b82f6' }}>
               <div style={{ fontSize: '12px', color: '#94a3b8' }}>Net Cash Movement</div>
               <div style={{ fontSize: '20px', fontWeight: 700, color: '#60a5fa' }}>{fmtCurrency(cfReport.net_cash_movement)}</div>
             </div>
-            <div style={{ background: '#1e293b', padding: '16px', borderRadius: '8px', borderLeft: '4px solid #38bdf8' }}>
+            <div style={{ background: 'var(--color-surface)', padding: '16px', borderRadius: '8px', borderLeft: '4px solid #38bdf8' }}>
               <div style={{ fontSize: '12px', color: '#94a3b8' }}>Closing Cash Balance</div>
               <div style={{ fontSize: '20px', fontWeight: 700, color: '#38bdf8' }}>{fmtCurrency(cfReport.closing_cash)}</div>
             </div>
           </div>
 
-          <div style={{ background: '#1e293b', borderRadius: '8px', padding: '20px' }}>
+          <div style={{ background: 'var(--color-surface)', borderRadius: '8px', padding: '20px' }}>
             <h3 style={{ fontSize: '16px', color: '#38bdf8', marginBottom: '16px' }}>Operating Cash Activities</h3>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
               <thead>
-                <tr style={{ background: '#0f172a', color: '#94a3b8', textAlign: 'left' }}>
+                <tr style={{ background: 'var(--color-background)', color: '#94a3b8', textAlign: 'left' }}>
                   <th style={{ padding: '10px' }}>Date</th>
                   <th style={{ padding: '10px' }}>Entry #</th>
                   <th style={{ padding: '10px' }}>Description</th>
@@ -601,11 +601,11 @@ export const FinancialStatementsTab: React.FC = () => {
               </thead>
               <tbody>
                 {cfReport.operating_activities.lines.map((l, idx) => (
-                  <tr key={idx} style={{ borderBottom: '1px solid #334155' }}>
+                  <tr key={idx} style={{ borderBottom: '1px solid var(--color-border)' }}>
                     <td style={{ padding: '10px', color: '#94a3b8' }}>{l.posting_date}</td>
                     <td style={{ padding: '10px' }}>{l.entry_number}</td>
                     <td style={{ padding: '10px' }}>{l.description}</td>
-                    <td style={{ padding: '10px', color: '#cbd5e1' }}>{l.offset_account}</td>
+                    <td style={{ padding: '10px', color: 'var(--color-text-muted)' }}>{l.offset_account}</td>
                     <td style={{ padding: '10px', textAlign: 'right', fontWeight: 600, color: l.amount >= 0 ? '#34d399' : '#f87171' }}>
                       {fmtCurrency(l.amount)}
                     </td>
@@ -620,7 +620,7 @@ export const FinancialStatementsTab: React.FC = () => {
       {/* INTEGRITY CHECK MODAL */}
       {showValidationModal && validationReport && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999 }}>
-          <div style={{ background: '#1e293b', padding: '24px', borderRadius: '12px', maxWidth: '600px', width: '100%', color: '#fff' }}>
+          <div style={{ background: 'var(--color-surface)', padding: '24px', borderRadius: '12px', maxWidth: '600px', width: '100%', color: 'var(--color-text)' }}>
             <h2 style={{ fontSize: '20px', color: '#38bdf8', marginTop: 0 }}>🛡️ Financial Statement Audit & Integrity Validation</h2>
             <p style={{ color: '#94a3b8', fontSize: '14px' }}>As of Date: {validationReport.as_of_date}</p>
 
@@ -630,7 +630,7 @@ export const FinancialStatementsTab: React.FC = () => {
                   <div style={{ fontWeight: 600, color: chk.passed ? '#34d399' : '#fca5a5' }}>
                     {chk.passed ? '✅ PASSED' : '❌ FAILED'}: {chk.name}
                   </div>
-                  <div style={{ fontSize: '13px', color: '#cbd5e1', marginTop: '4px' }}>{chk.details}</div>
+                  <div style={{ fontSize: '13px', color: 'var(--color-text-muted)', marginTop: '4px' }}>{chk.details}</div>
                 </div>
               ))}
             </div>

@@ -107,17 +107,17 @@ export const CostCentersTab: React.FC = () => {
             justifyContent: 'space-between',
             padding: '10px 14px',
             borderRadius: '6px',
-            backgroundColor: depth === 0 ? 'rgba(255, 255, 255, 0.03)' : 'rgba(255, 255, 255, 0.015)',
+            backgroundColor: depth === 0 ? 'var(--color-border)' : 'rgba(255, 255, 255, 0.015)',
             borderLeft: `${3 + depth * 2}px solid #3b82f6`,
             marginLeft: `${depth * 22}px`,
-            borderBottom: '1px solid rgba(255,255,255,0.03)',
+            borderBottom: '1px solid var(--color-border)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#60a5fa', fontSize: '13px' }}>
               {node.code}
             </span>
-            <span style={{ fontSize: '14px', fontWeight: 600, color: '#f8fafc' }}>
+            <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text)' }}>
               {node.name}
             </span>
             {node.description && (
@@ -168,10 +168,10 @@ export const CostCentersTab: React.FC = () => {
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: '12px',
-          background: 'var(--color-surface, #1e293b)',
+          background: 'var(--color-surface)',
           padding: '16px',
           borderRadius: '10px',
-          border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+          border: '1px solid var(--color-border, var(--color-border))',
         }}
       >
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
@@ -182,23 +182,23 @@ export const CostCentersTab: React.FC = () => {
             onChange={(e) => setSearchQuery(e.target.value)}
             style={{
               padding: '8px 12px',
-              background: '#0f172a',
-              border: '1px solid #334155',
+              background: 'var(--color-background)',
+              border: '1px solid var(--color-border)',
               borderRadius: '6px',
-              color: '#f8fafc',
+              color: 'var(--color-text)',
               fontSize: '13px',
               minWidth: '240px',
             }}
           />
 
-          <div style={{ display: 'flex', borderRadius: '6px', overflow: 'hidden', border: '1px solid #334155' }}>
+          <div style={{ display: 'flex', borderRadius: '6px', overflow: 'hidden', border: '1px solid var(--color-border)' }}>
             <button
               onClick={() => setViewMode('tree')}
               style={{
                 padding: '6px 12px',
                 border: 'none',
                 background: viewMode === 'tree' ? '#3b82f6' : '#0f172a',
-                color: '#f8fafc',
+                color: 'var(--color-text)',
                 fontSize: '12px',
                 fontWeight: 600,
                 cursor: 'pointer',
@@ -212,7 +212,7 @@ export const CostCentersTab: React.FC = () => {
                 padding: '6px 12px',
                 border: 'none',
                 background: viewMode === 'flat' ? '#3b82f6' : '#0f172a',
-                color: '#f8fafc',
+                color: 'var(--color-text)',
                 fontSize: '12px',
                 fontWeight: 600,
                 cursor: 'pointer',
@@ -245,10 +245,10 @@ export const CostCentersTab: React.FC = () => {
       ) : viewMode === 'tree' && !searchQuery ? (
         <div
           style={{
-            background: 'var(--color-surface, #1e293b)',
+            background: 'var(--color-surface)',
             padding: '16px',
             borderRadius: '10px',
-            border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+            border: '1px solid var(--color-border, var(--color-border))',
           }}
         >
           {treeData.length === 0 ? (
@@ -260,15 +260,15 @@ export const CostCentersTab: React.FC = () => {
       ) : (
         <div
           style={{
-            background: 'var(--color-surface, #1e293b)',
+            background: 'var(--color-surface)',
             borderRadius: '10px',
-            border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+            border: '1px solid var(--color-border, var(--color-border))',
             overflowX: 'auto',
           }}
         >
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
             <thead>
-              <tr style={{ background: 'rgba(0,0,0,0.2)', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+              <tr style={{ background: 'rgba(0,0,0,0.2)', borderBottom: '1px solid var(--color-border)' }}>
                 <th style={{ padding: '12px 16px', textAlign: 'left', color: '#94a3b8' }}>Code</th>
                 <th style={{ padding: '12px 16px', textAlign: 'left', color: '#94a3b8' }}>Name</th>
                 <th style={{ padding: '12px 16px', textAlign: 'left', color: '#94a3b8' }}>Parent</th>
@@ -286,15 +286,15 @@ export const CostCentersTab: React.FC = () => {
                 </tr>
               ) : (
                 filteredCostCenters.map((cc) => (
-                  <tr key={cc.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                  <tr key={cc.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                     <td style={{ padding: '10px 16px', fontFamily: 'monospace', fontWeight: 600, color: '#60a5fa' }}>
                       {cc.code}
                     </td>
-                    <td style={{ padding: '10px 16px', color: '#f8fafc', fontWeight: 500 }}>{cc.name}</td>
+                    <td style={{ padding: '10px 16px', color: 'var(--color-text)', fontWeight: 500 }}>{cc.name}</td>
                     <td style={{ padding: '10px 16px', color: '#94a3b8' }}>
                       {cc.parent_code ? `${cc.parent_code} - ${cc.parent_name}` : '—'}
                     </td>
-                    <td style={{ padding: '10px 16px', color: '#cbd5e1' }}>{cc.description || '—'}</td>
+                    <td style={{ padding: '10px 16px', color: 'var(--color-text-muted)' }}>{cc.description || '—'}</td>
                     <td style={{ padding: '10px 16px', textAlign: 'center' }}>
                       <span
                         style={{
@@ -351,15 +351,15 @@ export const CostCentersTab: React.FC = () => {
         >
           <div
             style={{
-              background: '#1e293b',
+              background: 'var(--color-surface)',
               borderRadius: '12px',
-              border: '1px solid #334155',
+              border: '1px solid var(--color-border)',
               width: '100%',
               maxWidth: '480px',
               padding: '24px',
             }}
           >
-            <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', color: '#f8fafc' }}>
+            <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', color: 'var(--color-text)' }}>
               {editingCC ? `Edit Cost Center: ${editingCC.code}` : 'New Cost Center'}
             </h3>
 
@@ -393,10 +393,10 @@ export const CostCentersTab: React.FC = () => {
                     style={{
                       width: '100%',
                       padding: '8px 10px',
-                      background: '#0f172a',
-                      border: '1px solid #334155',
+                      background: 'var(--color-background)',
+                      border: '1px solid var(--color-border)',
                       borderRadius: '6px',
-                      color: '#f8fafc',
+                      color: 'var(--color-text)',
                       boxSizing: 'border-box',
                     }}
                   />
@@ -413,10 +413,10 @@ export const CostCentersTab: React.FC = () => {
                     style={{
                       width: '100%',
                       padding: '8px 10px',
-                      background: '#0f172a',
-                      border: '1px solid #334155',
+                      background: 'var(--color-background)',
+                      border: '1px solid var(--color-border)',
                       borderRadius: '6px',
-                      color: '#f8fafc',
+                      color: 'var(--color-text)',
                       boxSizing: 'border-box',
                     }}
                   />
@@ -433,10 +433,10 @@ export const CostCentersTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 10px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     boxSizing: 'border-box',
                   }}
                 >
@@ -462,16 +462,16 @@ export const CostCentersTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 10px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     boxSizing: 'border-box',
                   }}
                 />
               </div>
 
-              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#cbd5e1', cursor: 'pointer' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--color-text-muted)', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={formData.is_active}
@@ -486,8 +486,8 @@ export const CostCentersTab: React.FC = () => {
                   onClick={() => setModalOpen(false)}
                   style={{
                     padding: '8px 14px',
-                    background: '#334155',
-                    color: '#cbd5e1',
+                    background: 'var(--color-surface-secondary)',
+                    color: 'var(--color-text-muted)',
                     border: 'none',
                     borderRadius: '6px',
                     fontSize: '13px',

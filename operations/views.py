@@ -2,7 +2,7 @@ import logging
 from rest_framework import viewsets, status, filters
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated, BasePermission
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.utils import timezone
@@ -130,6 +130,8 @@ class OperationalSiteViewSet(BaseSecurityOpsViewSet):
     site_filter_field = 'id'
 
     def get_queryset(self):
+        from security_crm.services.location_lifecycle import sync_scheduled_location_inactivations
+        sync_scheduled_location_inactivations()
         from django.db.models import Prefetch
         from operations.models import ServiceContract, SecurityPost
         qs = super().get_queryset()
@@ -209,6 +211,8 @@ class SecurityPostViewSet(BaseSecurityOpsViewSet):
     site_filter_field = 'site_id'
 
     def get_queryset(self):
+        from security_crm.services.location_lifecycle import sync_scheduled_location_inactivations
+        sync_scheduled_location_inactivations()
         qs = super().get_queryset()
         site_id = self.request.query_params.get('site')
         contract_id = self.request.query_params.get('contract')
@@ -693,6 +697,8 @@ class DeploymentViewSet(BaseSecurityOpsViewSet):
         return DeploymentSerializer
 
     def get_queryset(self):
+        from security_crm.services.location_lifecycle import sync_scheduled_location_inactivations
+        sync_scheduled_location_inactivations()
         qs = super().get_queryset()
         site_id = self.request.query_params.get('site')
         post_id = self.request.query_params.get('post')
@@ -736,7 +742,7 @@ class DeploymentViewSet(BaseSecurityOpsViewSet):
         emp = serializer.validated_data.get('employee')
         is_hr_or_admin = bool(user and (user.is_superuser or getattr(user, 'role', '') in ('super_admin', 'admin', 'hr') or getattr(user, 'department', '') == 'HR'))
         if emp and getattr(emp, 'is_restricted', False) and not is_hr_or_admin:
-            from rest_framework.exceptions import PermissionDenied
+            from rest_framework.exceptions import PermissionDenied, ValidationError
             raise PermissionDenied(f"Employee '{emp.first_name} {emp.last_name}' ({emp.display_code}) is a Restricted Guard locked by HR. Operations cannot assign this employee to other locations.")
         post = serializer.validated_data.get('post')
         salary = serializer.validated_data.get('location_monthly_salary')
@@ -4052,7 +4058,7 @@ class DailyDutyPayViewSet(BaseSecurityOpsViewSet):
 # ==============================================================================
 from .models import (
     PayrollAddition, PayrollDeduction,
-    EmployeePayrollCalculation, PayrollCalculationLine
+    EmployeePayrollCalculation, PayrollCalculationLine, PayrollCalculationStatus
 )
 from .serializers import (
     PayrollAdditionSerializer, PayrollDeductionSerializer,
@@ -5768,6 +5774,23 @@ class OperationsAdvanceSheetViewSet(BaseSecurityOpsViewSet):
             return Response(res, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['post'], url_path='import-excel')
+    def import_excel(self, request):
+        from finance.services.advance_sheet_service import AdvanceSheetService
+        company = self._resolve_company_obj(request)
+        file_obj = request.FILES.get('file')
+        month = request.data.get('month', '')
+        try:
+            res = AdvanceSheetService.import_advance_excel(
+                company=company,
+                month_param=month,
+                file_obj=file_obj,
+            )
+            return Response(res, status=status.HTTP_200_OK)
+        except Exception as e:
+            msg = "; ".join(e.messages) if hasattr(e, 'messages') else (e.message if hasattr(e, 'message') else str(e))
+            return Response({'detail': msg}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(detail=False, methods=['post'], url_path='make-sheet')
     def make_sheet(self, request):

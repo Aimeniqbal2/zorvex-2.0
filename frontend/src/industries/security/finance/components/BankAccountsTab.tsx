@@ -127,10 +127,10 @@ export const BankAccountsTab: React.FC = () => {
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: '12px',
-          background: 'var(--color-surface, #1e293b)',
+          background: 'var(--color-surface)',
           padding: '16px',
           borderRadius: '10px',
-          border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+          border: '1px solid var(--color-border, var(--color-border))',
         }}
       >
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
@@ -139,10 +139,10 @@ export const BankAccountsTab: React.FC = () => {
             onChange={(e) => setFilterType(e.target.value)}
             style={{
               padding: '8px 12px',
-              background: '#0f172a',
-              border: '1px solid #334155',
+              background: 'var(--color-background)',
+              border: '1px solid var(--color-border)',
               borderRadius: '6px',
-              color: '#f8fafc',
+              color: 'var(--color-text)',
               fontSize: '13px',
             }}
           >
@@ -180,7 +180,7 @@ export const BankAccountsTab: React.FC = () => {
           style={{
             padding: '40px',
             textAlign: 'center',
-            background: 'var(--color-surface, #1e293b)',
+            background: 'var(--color-surface)',
             borderRadius: '10px',
             color: '#94a3b8',
           }}
@@ -201,9 +201,9 @@ export const BankAccountsTab: React.FC = () => {
               <div
                 key={ba.id}
                 style={{
-                  background: 'var(--color-surface, #1e293b)',
+                  background: 'var(--color-surface)',
                   borderRadius: '12px',
-                  border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+                  border: '1px solid var(--color-border, var(--color-border))',
                   padding: '20px',
                   display: 'flex',
                   flexDirection: 'column',
@@ -216,7 +216,7 @@ export const BankAccountsTab: React.FC = () => {
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <span style={{ fontSize: '20px' }}>{conf.icon}</span>
                       <div>
-                        <div style={{ fontSize: '15px', fontWeight: 600, color: '#f8fafc' }}>
+                        <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--color-text)' }}>
                           {ba.account_title}
                         </div>
                         <div style={{ fontSize: '12px', color: conf.color, fontWeight: 500 }}>
@@ -239,7 +239,7 @@ export const BankAccountsTab: React.FC = () => {
 
                   {ba.account_number && (
                     <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '10px' }}>
-                      Acc #: <strong style={{ color: '#f8fafc', fontFamily: 'monospace' }}>{ba.account_number}</strong>
+                      Acc #: <strong style={{ color: 'var(--color-text)', fontFamily: 'monospace' }}>{ba.account_number}</strong>
                     </div>
                   )}
                   {ba.iban && (
@@ -253,18 +253,18 @@ export const BankAccountsTab: React.FC = () => {
                     </div>
                   )}
 
-                  <div style={{ marginTop: '12px', padding: '8px 10px', background: '#0f172a', borderRadius: '6px', fontSize: '11px', color: '#94a3b8' }}>
+                  <div style={{ marginTop: '12px', padding: '8px 10px', background: 'var(--color-background)', borderRadius: '6px', fontSize: '11px', color: '#94a3b8' }}>
                     Linked GL Account:{' '}
-                    <strong style={{ color: '#cbd5e1' }}>
+                    <strong style={{ color: 'var(--color-text-muted)' }}>
                       {ba.chart_of_account_code} - {ba.chart_of_account_name}
                     </strong>
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--color-border)', paddingTop: '12px' }}>
                   <div>
                     <div style={{ fontSize: '11px', color: '#94a3b8' }}>Current Balance</div>
-                    <div style={{ fontSize: '16px', fontWeight: 700, fontFamily: 'monospace', color: '#f8fafc' }}>
+                    <div style={{ fontSize: '16px', fontWeight: 700, fontFamily: 'monospace', color: 'var(--color-text)' }}>
                       PKR {parseFloat(ba.current_balance || '0').toLocaleString('en-US', { minimumFractionDigits: 2 })}
                     </div>
                   </div>
@@ -309,15 +309,15 @@ export const BankAccountsTab: React.FC = () => {
         >
           <div
             style={{
-              background: '#1e293b',
+              background: 'var(--color-surface)',
               borderRadius: '12px',
-              border: '1px solid #334155',
+              border: '1px solid var(--color-border)',
               width: '100%',
               maxWidth: '520px',
               padding: '24px',
             }}
           >
-            <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', color: '#f8fafc' }}>
+            <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', color: 'var(--color-text)' }}>
               {editingBA ? `Edit Account: ${editingBA.account_title}` : 'Add Bank or Cash Account'}
             </h3>
 
@@ -349,10 +349,10 @@ export const BankAccountsTab: React.FC = () => {
                     style={{
                       width: '100%',
                       padding: '8px 10px',
-                      background: '#0f172a',
-                      border: '1px solid #334155',
+                      background: 'var(--color-background)',
+                      border: '1px solid var(--color-border)',
                       borderRadius: '6px',
-                      color: '#f8fafc',
+                      color: 'var(--color-text)',
                       fontSize: '13px',
                       boxSizing: 'border-box',
                     }}
@@ -377,10 +377,10 @@ export const BankAccountsTab: React.FC = () => {
                     style={{
                       width: '100%',
                       padding: '8px 10px',
-                      background: '#0f172a',
-                      border: '1px solid #334155',
+                      background: 'var(--color-background)',
+                      border: '1px solid var(--color-border)',
                       borderRadius: '6px',
-                      color: '#f8fafc',
+                      color: 'var(--color-text)',
                       fontSize: '13px',
                       boxSizing: 'border-box',
                     }}
@@ -403,10 +403,10 @@ export const BankAccountsTab: React.FC = () => {
                         style={{
                           width: '100%',
                           padding: '8px 10px',
-                          background: '#0f172a',
-                          border: '1px solid #334155',
+                          background: 'var(--color-background)',
+                          border: '1px solid var(--color-border)',
                           borderRadius: '6px',
-                          color: '#f8fafc',
+                          color: 'var(--color-text)',
                           boxSizing: 'border-box',
                         }}
                       />
@@ -423,10 +423,10 @@ export const BankAccountsTab: React.FC = () => {
                         style={{
                           width: '100%',
                           padding: '8px 10px',
-                          background: '#0f172a',
-                          border: '1px solid #334155',
+                          background: 'var(--color-background)',
+                          border: '1px solid var(--color-border)',
                           borderRadius: '6px',
-                          color: '#f8fafc',
+                          color: 'var(--color-text)',
                           boxSizing: 'border-box',
                         }}
                       />
@@ -446,10 +446,10 @@ export const BankAccountsTab: React.FC = () => {
                         style={{
                           width: '100%',
                           padding: '8px 10px',
-                          background: '#0f172a',
-                          border: '1px solid #334155',
+                          background: 'var(--color-background)',
+                          border: '1px solid var(--color-border)',
                           borderRadius: '6px',
-                          color: '#f8fafc',
+                          color: 'var(--color-text)',
                           boxSizing: 'border-box',
                         }}
                       />
@@ -466,10 +466,10 @@ export const BankAccountsTab: React.FC = () => {
                         style={{
                           width: '100%',
                           padding: '8px 10px',
-                          background: '#0f172a',
-                          border: '1px solid #334155',
+                          background: 'var(--color-background)',
+                          border: '1px solid var(--color-border)',
                           borderRadius: '6px',
-                          color: '#f8fafc',
+                          color: 'var(--color-text)',
                           boxSizing: 'border-box',
                         }}
                       />
@@ -489,10 +489,10 @@ export const BankAccountsTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 10px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     boxSizing: 'border-box',
                   }}
                 >
@@ -517,10 +517,10 @@ export const BankAccountsTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 10px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     boxSizing: 'border-box',
                   }}
                 />
@@ -532,8 +532,8 @@ export const BankAccountsTab: React.FC = () => {
                   onClick={() => setModalOpen(false)}
                   style={{
                     padding: '8px 14px',
-                    background: '#334155',
-                    color: '#cbd5e1',
+                    background: 'var(--color-surface-secondary)',
+                    color: 'var(--color-text-muted)',
                     border: 'none',
                     borderRadius: '6px',
                     fontSize: '13px',

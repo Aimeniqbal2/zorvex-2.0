@@ -23,8 +23,10 @@ type ActionType =
     | 'REINSTATE' 
     | 'RESIGN' 
     | 'TERMINATE' 
+    | 'FULL_AND_FINAL'
     | 'RESOLVE_JUMP' 
     | 'REHIRE' 
+    | 'REPORT_OSL'
     | 'CANCEL_OSL'
     | 'CONFIRM_OSL';
 
@@ -38,6 +40,12 @@ export const EmployeeLifecycleWorkspace: React.FC<EmployeeLifecycleWorkspaceProp
     const [timeline, setTimeline] = useState<UnifiedTimelineItem[]>([]);
     const [loadingTimeline, setLoadingTimeline] = useState(false);
     const [sites, setSites] = useState<any[]>([]);
+    const [fnfStatus, setFnfStatus] = useState<{
+        is_eligible: boolean;
+        blocked_by_salary_hold: boolean;
+        active_holds: Array<{ billing_month: string; held_amount: number; reason: string }>;
+        outstanding_advance_balance: number;
+    } | null>(null);
 
     // Action dialog state
     const [activeAction, setActiveAction] = useState<ActionType | null>(null);
@@ -69,8 +77,19 @@ export const EmployeeLifecycleWorkspace: React.FC<EmployeeLifecycleWorkspaceProp
         }
     };
 
+    const fetchFnfStatus = async () => {
+        if (!employee?.id) return;
+        try {
+            const res = await apiClient.get(`/api/hrm/employees/${employee.id}/full-and-final/`);
+            setFnfStatus(res.data || null);
+        } catch {
+            setFnfStatus(null);
+        }
+    };
+
     useEffect(() => {
         fetchTimeline();
+        fetchFnfStatus();
         if (isSecurity) {
             fetchSites();
         }
@@ -143,6 +162,13 @@ export const EmployeeLifecycleWorkspace: React.FC<EmployeeLifecycleWorkspaceProp
                 setFormData({
                     effective_date: today,
                     reason: '',
+                    notes: ''
+                });
+                break;
+            case 'REPORT_OSL':
+                setFormData({
+                    effective_date: today,
+                    reason: '',
                     notes: '',
                     reported_by_department: 'HR'
                 });
@@ -181,6 +207,13 @@ export const EmployeeLifecycleWorkspace: React.FC<EmployeeLifecycleWorkspaceProp
                     effective_date: today,
                     reason: '',
                     category: 'MISCONDUCT',
+                    notes: ''
+                });
+                break;
+            case 'FULL_AND_FINAL':
+                setFormData({
+                    settlement_date: today,
+                    reason: '',
                     notes: ''
                 });
                 break;
@@ -264,11 +297,23 @@ export const EmployeeLifecycleWorkspace: React.FC<EmployeeLifecycleWorkspaceProp
                 case 'TERMINATE':
                     endpoint = `/api/hrm/employees/${employee.id}/terminate/`;
                     break;
+                case 'FULL_AND_FINAL':
+                    endpoint = `/api/hrm/employees/${employee.id}/full-and-final/`;
+                    break;
                 case 'RESOLVE_JUMP':
                     endpoint = `/api/hrm/employees/${employee.id}/resolve-jump/`;
                     break;
                 case 'REHIRE':
                     endpoint = `/api/hrm/employees/${employee.id}/rehire/`;
+                    break;
+                case 'REPORT_OSL':
+                    endpoint = `/api/hrm/employees/${employee.id}/report-osl/`;
+                    break;
+                case 'CANCEL_OSL':
+                    endpoint = `/api/hrm/employees/${employee.id}/cancel-osl/`;
+                    break;
+                case 'CONFIRM_OSL':
+                    endpoint = `/api/hrm/employees/${employee.id}/confirm-osl/`;
                     break;
             }
 
@@ -277,13 +322,17 @@ export const EmployeeLifecycleWorkspace: React.FC<EmployeeLifecycleWorkspaceProp
             let successMsg = `Action ${activeAction.replace('_', ' ')} executed successfully.`;
             const empName = employee.full_name || employee.first_name || 'Employee';
             if (activeAction === 'SUSPEND') {
+                successMsg = `Employee ${empName} suspended. Active deployments relieved and remaining salaries placed on Hold in Finance.`;
+            } else if (activeAction === 'REPORT_OSL') {
                 successMsg = `Guard ${empName} reported as OSL. Placed under review in OSL category.`;
             } else if (activeAction === 'RESIGN') {
-                successMsg = `Resignation recorded for ${empName}. Status set to Resigned (Inactive).`;
+                successMsg = `Resignation recorded for ${empName}. Auto-undeployed and remaining salaries placed on Hold in Finance.`;
             } else if (activeAction === 'TERMINATE') {
-                successMsg = `Employee ${empName} terminated and registered into Enterprise Blacklist.`;
+                successMsg = `Employee ${empName} terminated, auto-undeployed, salaries placed on Hold, and added to Blacklist.`;
+            } else if (activeAction === 'FULL_AND_FINAL') {
+                successMsg = `Full & Final Settlement processed for ${empName}. Status marked DISCHARGED.`;
             } else if (activeAction === 'CONFIRM_OSL') {
-                successMsg = `OSL confirmed for ${empName}. Marked Inactive (Absconded).`;
+                successMsg = `OSL confirmed for ${empName}. Auto-undeployed and remaining salaries placed on Hold in Finance.`;
             } else if (activeAction === 'CANCEL_OSL') {
                 successMsg = `OSL cancelled for ${empName}. Restored to Active status without penalty.`;
             } else if (activeAction === 'REHIRE') {
@@ -293,6 +342,7 @@ export const EmployeeLifecycleWorkspace: React.FC<EmployeeLifecycleWorkspaceProp
 
             setActiveAction(null);
             fetchTimeline();
+            fetchFnfStatus();
             onRefresh();
         } catch (err: any) {
             const msg = err.response?.data?.error || 
@@ -317,6 +367,8 @@ export const EmployeeLifecycleWorkspace: React.FC<EmployeeLifecycleWorkspaceProp
                 return <span className="badge badge-danger" style={{ fontSize: '12px', padding: '4px 10px' }}>RESIGNED</span>;
             case 'TERMINATED':
                 return <span className="badge badge-danger" style={{ fontSize: '12px', padding: '4px 10px', background: '#b91c1c' }}>TERMINATED</span>;
+            case 'DISCHARGED':
+                return <span className="badge" style={{ fontSize: '12px', padding: '4px 10px', background: '#7c3aed', color: '#fff' }}>DISCHARGED (F&amp;F COMPLETED)</span>;
             case 'JUMP':
                 return <span className="badge" style={{ fontSize: '12px', padding: '4px 10px', background: '#7c3aed', color: '#fff' }}>OSL / JUMP</span>;
             default:
@@ -355,6 +407,7 @@ export const EmployeeLifecycleWorkspace: React.FC<EmployeeLifecycleWorkspaceProp
     };
 
     const isSeparated = ['RESIGNED', 'TERMINATED', 'INACTIVE', 'OSL_CONFIRMED'].includes(employee.employment_status);
+    const isDischarged = employee.employment_status === 'DISCHARGED';
     const isSuspended = employee.employment_status === 'SUSPENDED';
     const isOsl = employee.employment_status === 'OSL';
     const isJump = employee.employment_status === 'JUMP';
@@ -443,8 +496,11 @@ export const EmployeeLifecycleWorkspace: React.FC<EmployeeLifecycleWorkspaceProp
                             <Button type="button" size="sm" variant="secondary" onClick={() => openAction('REVISE_SALARY')}>
                                 <i className="bx bx-money" style={{ marginRight: '4px' }}></i> Revise Salary
                             </Button>
-                            <Button type="button" size="sm" variant="secondary" onClick={() => openAction('SUSPEND')} style={{ color: '#d97706', fontWeight: 600 }}>
-                                <i className="bx bx-run" style={{ marginRight: '4px' }}></i> OSL / Suspend
+                            <Button type="button" size="sm" variant="secondary" onClick={() => openAction('SUSPEND')} style={{ color: '#b45309', fontWeight: 600 }}>
+                                <i className="bx bx-pause-circle" style={{ marginRight: '4px' }}></i> Suspend
+                            </Button>
+                            <Button type="button" size="sm" variant="secondary" onClick={() => openAction('REPORT_OSL')} style={{ color: '#d97706', fontWeight: 600 }}>
+                                <i className="bx bx-run" style={{ marginRight: '4px' }}></i> Report OSL
                             </Button>
                             <Button type="button" size="sm" variant="secondary" onClick={() => openAction('RESIGN')} style={{ color: 'var(--color-danger)' }}>
                                 <i className="bx bx-exit" style={{ marginRight: '4px' }}></i> Resign
@@ -477,6 +533,20 @@ export const EmployeeLifecycleWorkspace: React.FC<EmployeeLifecycleWorkspaceProp
                             <Button type="button" size="sm" variant="secondary" onClick={() => openAction('RESIGN')}>
                                 <i className="bx bx-exit" style={{ marginRight: '4px' }}></i> Resign
                             </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                disabled={Boolean(fnfStatus?.blocked_by_salary_hold)}
+                                title={fnfStatus?.blocked_by_salary_hold ? 'Blocked: Release Finance Salary Hold first' : 'Process Full & Final Settlement'}
+                                onClick={() => openAction('FULL_AND_FINAL')}
+                                style={{
+                                    color: fnfStatus?.blocked_by_salary_hold ? 'var(--color-text-muted)' : '#7c3aed',
+                                    borderColor: fnfStatus?.blocked_by_salary_hold ? 'var(--color-border)' : '#7c3aed',
+                                }}
+                            >
+                                <i className="bx bx-check-double" style={{ marginRight: '4px' }}></i> Full &amp; Final
+                            </Button>
                         </>
                     )}
 
@@ -488,14 +558,55 @@ export const EmployeeLifecycleWorkspace: React.FC<EmployeeLifecycleWorkspaceProp
                         </>
                     )}
 
-                    {isSeparated && (
+                    {(isSeparated || isDischarged) && (
                         <>
-                            <Button type="button" size="sm" variant="primary" onClick={() => openAction('REHIRE')}>
-                                <i className="bx bx-user-plus" style={{ marginRight: '4px' }}></i> Rehire Employee
-                            </Button>
+                            {!isDischarged && (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="secondary"
+                                    disabled={Boolean(fnfStatus?.blocked_by_salary_hold)}
+                                    title={fnfStatus?.blocked_by_salary_hold ? 'Blocked: Release Finance Salary Hold first' : 'Process Full & Final Settlement'}
+                                    onClick={() => openAction('FULL_AND_FINAL')}
+                                    style={{
+                                        color: fnfStatus?.blocked_by_salary_hold ? 'var(--color-text-muted)' : '#7c3aed',
+                                        borderColor: fnfStatus?.blocked_by_salary_hold ? 'var(--color-border)' : '#7c3aed',
+                                    }}
+                                >
+                                    <i className="bx bx-check-double" style={{ marginRight: '4px' }}></i> Full &amp; Final
+                                </Button>
+                            )}
+                            {!employee.is_blacklisted && (
+                                <Button type="button" size="sm" variant="primary" onClick={() => openAction('REHIRE')}>
+                                    <i className="bx bx-user-plus" style={{ marginRight: '4px' }}></i> Rehire Employee
+                                </Button>
+                            )}
                         </>
                     )}
                 </div>
+
+                {fnfStatus?.blocked_by_salary_hold && (
+                    <div
+                        style={{
+                            marginTop: '10px',
+                            padding: '10px 14px',
+                            borderRadius: '8px',
+                            background: 'rgba(220, 38, 38, 0.08)',
+                            border: '1px solid rgba(220, 38, 38, 0.35)',
+                            color: '#dc2626',
+                            fontSize: '12.5px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            flexWrap: 'wrap',
+                        }}
+                    >
+                        <i className="bx bx-lock-alt" style={{ fontSize: '16px' }}></i>
+                        <span>
+                            <strong>Finance Salary Hold Active:</strong> Full &amp; Final / Separation is blocked until Unheld in Finance ({fnfStatus.active_holds.map((h) => `${h.billing_month || 'Pending'}: Rs ${Number(h.held_amount || 0).toLocaleString()} (${h.reason})`).join('; ')}).
+                        </span>
+                    </div>
+                )}
             </div>
 
             {/* Modal / Action Form Box (Rendered when action is selected) */}
@@ -510,7 +621,8 @@ export const EmployeeLifecycleWorkspace: React.FC<EmployeeLifecycleWorkspaceProp
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                         <h4 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
                             <i className="bx bx-cog"></i> Execute Lifecycle Action: {
-                                activeAction === 'SUSPEND' ? 'Report OSL / Suspend (Bhag gaya / Absent)' :
+                                activeAction === 'SUSPEND' ? 'Suspend Employee (Auto-Undeploy & Hold Salary)' :
+                                activeAction === 'REPORT_OSL' ? 'Report OSL (Bhag gaya / Absent Without Leave)' :
                                 activeAction === 'RESIGN' ? 'Resign Employee (Voluntary Separation)' :
                                 activeAction === 'TERMINATE' ? 'Terminate Employee (Management Blacklist)' :
                                 activeAction === 'CONFIRM_OSL' ? 'Confirm OSL (Absconded / Inactive)' :
@@ -750,7 +862,38 @@ export const EmployeeLifecycleWorkspace: React.FC<EmployeeLifecycleWorkspaceProp
                         {activeAction === 'SUSPEND' && (
                             <div>
                                 <div style={{ padding: '10px 12px', borderRadius: '6px', background: 'rgba(217, 119, 6, 0.1)', border: '1px solid rgba(217, 119, 6, 0.3)', marginBottom: '12px', fontSize: '12.5px', color: '#b45309' }}>
-                                    <i className="bx bx-info-circle"></i> <strong>OSL Review Protocol:</strong> Reporting as OSL (Absentee / Bhag gaya) flags this employee under review in the <strong>OSL Category</strong>. Their record remains active while HR investigates. Once confirmed, they become inactive; or if they return to duty, OSL can be cancelled without penalty.
+                                    <i className="bx bx-pause-circle"></i> <strong>Suspension Protocol:</strong> Suspending marks this employee as <strong>SUSPENDED</strong>, automatically relieves them from any deployed site location, and places all remaining &amp; current-month salaries on <strong>HOLD</strong> in Finance until Finance unholds them.
+                                </div>
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '12px' }}>
+                                    <div>
+                                        <label style={{ fontSize: '12px', fontWeight: 600 }}>Suspension Date *</label>
+                                        <input
+                                            type="date"
+                                            value={formData.effective_date || ''}
+                                            onChange={e => setFormData({ ...formData, effective_date: e.target.value })}
+                                            required
+                                            style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-text)' }}
+                                        />
+                                    </div>
+                                    <div>
+                                        <label style={{ fontSize: '12px', fontWeight: 600 }}>Suspension Grounds *</label>
+                                        <input
+                                            type="text"
+                                            value={formData.reason || ''}
+                                            onChange={e => setFormData({ ...formData, reason: e.target.value })}
+                                            required
+                                            placeholder="e.g. Pending inquiry, kit clearance, disciplinary review..."
+                                            style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-text)' }}
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {activeAction === 'REPORT_OSL' && (
+                            <div>
+                                <div style={{ padding: '10px 12px', borderRadius: '6px', background: 'rgba(217, 119, 6, 0.1)', border: '1px solid rgba(217, 119, 6, 0.3)', marginBottom: '12px', fontSize: '12.5px', color: '#b45309' }}>
+                                    <i className="bx bx-info-circle"></i> <strong>OSL Review Protocol:</strong> Reporting as OSL (Absentee / Bhag gaya) flags this employee under review in the <strong>OSL Category</strong>. Once confirmed by HR, they are undeployed and their remaining salaries are placed on Hold.
                                 </div>
                                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '12px' }}>
                                     <div>
@@ -848,6 +991,31 @@ export const EmployeeLifecycleWorkspace: React.FC<EmployeeLifecycleWorkspaceProp
                                         value={formData.notice_details || ''}
                                         onChange={e => setFormData({ ...formData, notice_details: e.target.value })}
                                         placeholder="1 month notice served / payment in lieu / immediate"
+                                        style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-text)' }}
+                                    />
+                                </div>
+                            </div>
+                        )}
+
+                        {activeAction === 'FULL_AND_FINAL' && (
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '12px' }}>
+                                <div>
+                                    <label style={{ fontSize: '12px', fontWeight: 600 }}>Settlement Date *</label>
+                                    <input
+                                        type="date"
+                                        value={formData.settlement_date || ''}
+                                        onChange={e => setFormData({ ...formData, settlement_date: e.target.value })}
+                                        required
+                                        style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-text)' }}
+                                    />
+                                </div>
+                                <div>
+                                    <label style={{ fontSize: '12px', fontWeight: 600 }}>Settlement Reason / Clearance Notes</label>
+                                    <input
+                                        type="text"
+                                        value={formData.reason || ''}
+                                        onChange={e => setFormData({ ...formData, reason: e.target.value })}
+                                        placeholder="Clearance verified, kit/weapon returned..."
                                         style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-text)' }}
                                     />
                                 </div>
@@ -1035,12 +1203,13 @@ export const EmployeeLifecycleWorkspace: React.FC<EmployeeLifecycleWorkspaceProp
                                     ...(activeAction === 'CANCEL_OSL' ? { background: '#059669', borderColor: '#059669' } : {}),
                                 }}
                             >
-                                {activeAction === 'SUSPEND' && <><i className="bx bx-run" style={{ marginRight: '4px' }}></i> Confirm & Report as OSL</>}
+                                {activeAction === 'SUSPEND' && <><i className="bx bx-pause-circle" style={{ marginRight: '4px' }}></i> Confirm Suspension</>}
+                                {activeAction === 'REPORT_OSL' && <><i className="bx bx-run" style={{ marginRight: '4px' }}></i> Confirm &amp; Report as OSL</>}
                                 {activeAction === 'RESIGN' && <><i className="bx bx-exit" style={{ marginRight: '4px' }}></i> Confirm Resignation</>}
                                 {activeAction === 'TERMINATE' && <><i className="bx bx-x-circle" style={{ marginRight: '4px' }}></i> Confirm Termination & Blacklist</>}
                                 {activeAction === 'CANCEL_OSL' && <><i className="bx bx-check-circle" style={{ marginRight: '4px' }}></i> Confirm Cancel OSL (Restore Active)</>}
                                 {activeAction === 'CONFIRM_OSL' && <><i className="bx bx-user-x" style={{ marginRight: '4px' }}></i> Confirm OSL (Mark Absconded / Inactive)</>}
-                                {!['SUSPEND', 'RESIGN', 'TERMINATE', 'CANCEL_OSL', 'CONFIRM_OSL'].includes(activeAction) && (
+                                {!['SUSPEND', 'REPORT_OSL', 'RESIGN', 'TERMINATE', 'CANCEL_OSL', 'CONFIRM_OSL'].includes(activeAction) && (
                                     <>Confirm {activeAction.replace('_', ' ')}</>
                                 )}
                             </Button>

@@ -368,6 +368,19 @@ class PayrollFinanceService:
         if not candidate_snapshots:
             raise ValidationError("No eligible unpaid employees found for this salary payment batch.")
 
+        from finance.services.salary_hold_service import SalaryHoldService
+        pr = getattr(payroll_integration, 'payroll_run', None)
+        bm = pr.period_start.strftime('%Y-%m') if (pr and getattr(pr, 'period_start', None)) else None
+        if selected_snapshot_ids:
+            SalaryHoldService.assert_no_active_hold_for_payment(
+                company, [str(s.employee_id) for s in candidate_snapshots], billing_month=bm
+            )
+        else:
+            held_map = SalaryHoldService.get_held_employee_map(company, billing_month=bm)
+            candidate_snapshots = [s for s in candidate_snapshots if str(s.employee_id) not in held_map]
+            if not candidate_snapshots:
+                raise ValidationError("All remaining unpaid employees currently have their salary ON HOLD.")
+
         batch = SalaryPaymentBatch.objects.create(
             company=company,
             payroll_integration=payroll_integration,
@@ -598,6 +611,10 @@ class PayrollFinanceService:
             fail_reason = res.get('failure_reason', '')
 
             if target_status == 'SUCCESS':
+                from finance.services.salary_hold_service import SalaryHoldService
+                pr = getattr(getattr(batch, 'payroll_integration', None), 'payroll_run', None)
+                bm = pr.period_start.strftime('%Y-%m') if (pr and getattr(pr, 'period_start', None)) else None
+                SalaryHoldService.assert_no_active_hold_for_payment(company, [str(line.employee_id)], billing_month=bm)
                 line.status = SalaryPaymentLineStatus.SUCCESS
                 line.payment_reference = ref or f"CONF-{batch.batch_number}-{line.id}"[:50]
                 line.failure_code = ''

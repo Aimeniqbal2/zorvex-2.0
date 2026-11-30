@@ -68,7 +68,7 @@ export const VouchersTab: React.FC = () => {
       {/* Header & Quick Action Bar */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
         <div>
-          <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: '#f8fafc' }}>
+          <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: 'var(--color-text)' }}>
             Financial Vouchers Register
           </h2>
           <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#94a3b8' }}>
@@ -100,41 +100,41 @@ export const VouchersTab: React.FC = () => {
 
       {/* Metric Highlights */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px' }}>
-        <div style={{ background: '#1e293b', padding: '14px 18px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ background: 'var(--color-surface)', padding: '14px 18px', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
           <div style={{ fontSize: '12px', color: '#94a3b8' }}>Total Registered Vouchers</div>
-          <div style={{ fontSize: '20px', fontWeight: 700, color: '#f8fafc', marginTop: '4px' }}>{vouchers.length}</div>
+          <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--color-text)', marginTop: '4px' }}>{vouchers.length}</div>
         </div>
-        <div style={{ background: '#1e293b', padding: '14px 18px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ background: 'var(--color-surface)', padding: '14px 18px', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
           <div style={{ fontSize: '12px', color: '#94a3b8' }}>Total Vouchers Value</div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: '#38bdf8', marginTop: '4px' }}>
             PKR {totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
           </div>
         </div>
-        <div style={{ background: '#1e293b', padding: '14px 18px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ background: 'var(--color-surface)', padding: '14px 18px', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
           <div style={{ fontSize: '12px', color: '#94a3b8' }}>Posted & Settled</div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: '#4ade80', marginTop: '4px' }}>{postedCount}</div>
         </div>
-        <div style={{ background: '#1e293b', padding: '14px 18px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ background: 'var(--color-surface)', padding: '14px 18px', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
           <div style={{ fontSize: '12px', color: '#94a3b8' }}>Draft / In Progress</div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: '#fbbf24', marginTop: '4px' }}>{draftCount}</div>
         </div>
       </div>
 
       {/* Filter Toolbar */}
-      <div style={{ background: '#1e293b', padding: '16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+      <div style={{ background: 'var(--color-surface)', padding: '16px', borderRadius: '8px', border: '1px solid var(--color-border)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
         <form onSubmit={handleSearchSubmit} style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
           <input
             type="text"
             placeholder="Search by Voucher #, Payee, Ref..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            style={{ flex: 1, minWidth: '220px', padding: '8px 12px', borderRadius: '6px', background: '#0f172a', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+            style={{ flex: 1, minWidth: '220px', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-background)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
           />
 
           <select
             value={selectedType}
             onChange={(e) => setSelectedType(e.target.value)}
-            style={{ padding: '8px 12px', borderRadius: '6px', background: '#0f172a', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+            style={{ padding: '8px 12px', borderRadius: '6px', background: 'var(--color-background)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
           >
             <option value="">All Voucher Types</option>
             <option value="RECEIPT_VOUCHER">Receipt Voucher</option>
@@ -151,7 +151,7 @@ export const VouchersTab: React.FC = () => {
           <select
             value={selectedStatus}
             onChange={(e) => setSelectedStatus(e.target.value)}
-            style={{ padding: '8px 12px', borderRadius: '6px', background: '#0f172a', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+            style={{ padding: '8px 12px', borderRadius: '6px', background: 'var(--color-background)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
           >
             <option value="">All Statuses</option>
             <option value="DRAFT">Draft</option>
@@ -165,7 +165,7 @@ export const VouchersTab: React.FC = () => {
           <select
             value={selectedAccount}
             onChange={(e) => setSelectedAccount(e.target.value)}
-            style={{ padding: '8px 12px', borderRadius: '6px', background: '#0f172a', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+            style={{ padding: '8px 12px', borderRadius: '6px', background: 'var(--color-background)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
           >
             <option value="">All Treasury Accounts</option>
             {bankAccounts.map((b) => (
@@ -191,11 +191,11 @@ export const VouchersTab: React.FC = () => {
       )}
 
       {/* Vouchers Table */}
-      <div style={{ background: '#1e293b', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', overflow: 'hidden' }}>
+      <div style={{ background: 'var(--color-surface)', borderRadius: '8px', border: '1px solid var(--color-border)', overflow: 'hidden' }}>
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left' }}>
             <thead>
-              <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', color: '#94a3b8', fontSize: '12px', background: 'rgba(15,23,42,0.4)' }}>
+              <tr style={{ borderBottom: '1px solid var(--color-border)', color: '#94a3b8', fontSize: '12px', background: 'rgba(15,23,42,0.4)' }}>
                 <th style={{ padding: '12px 14px' }}>Voucher #</th>
                 <th style={{ padding: '12px 14px' }}>Type</th>
                 <th style={{ padding: '12px 14px' }}>Date</th>
@@ -225,7 +225,7 @@ export const VouchersTab: React.FC = () => {
                       key={v.id}
                       onClick={() => setSelectedVoucher(v)}
                       style={{
-                        borderBottom: '1px solid rgba(255,255,255,0.04)',
+                        borderBottom: '1px solid var(--color-border)',
                         cursor: 'pointer',
                         transition: 'background 0.1s ease'
                       }}
@@ -255,15 +255,15 @@ export const VouchersTab: React.FC = () => {
                           {v.voucher_type_display || v.voucher_type}
                         </span>
                       </td>
-                      <td style={{ padding: '12px 14px', color: '#cbd5e1', whiteSpace: 'nowrap' }}>{v.date}</td>
-                      <td style={{ padding: '12px 14px', color: '#f8fafc', fontWeight: 500 }}>
+                      <td style={{ padding: '12px 14px', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>{v.date}</td>
+                      <td style={{ padding: '12px 14px', color: 'var(--color-text)', fontWeight: 500 }}>
                         {v.counterparty_name || v.payee_name || '—'}
                       </td>
                       <td style={{ padding: '12px 14px', color: '#94a3b8' }}>
                         {v.bank_account_title || '—'}
                         {v.destination_bank_account_title ? ` ➔ ${v.destination_bank_account_title}` : ''}
                       </td>
-                      <td style={{ padding: '12px 14px', color: '#cbd5e1' }}>{v.payment_method}</td>
+                      <td style={{ padding: '12px 14px', color: 'var(--color-text-muted)' }}>{v.payment_method}</td>
                       <td style={{ padding: '12px 14px', textAlign: 'right', color: '#38bdf8', fontWeight: 700 }}>
                         {Number(v.total_amount || v.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       </td>
@@ -302,7 +302,7 @@ export const VouchersTab: React.FC = () => {
                           style={{
                             padding: '4px 10px',
                             borderRadius: '4px',
-                            background: 'rgba(255,255,255,0.06)',
+                            background: 'var(--color-surface-secondary)',
                             border: '1px solid rgba(255,255,255,0.1)',
                             color: '#e2e8f0',
                             fontSize: '11px',

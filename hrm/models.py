@@ -130,6 +130,7 @@ class Employee(BaseModel):
             ('SUSPENDED', 'Suspended'),
             ('RESIGNED', 'Resigned'),
             ('TERMINATED', 'Terminated'),
+            ('DISCHARGED', 'Discharged (Full & Final Completed)'),
             ('JUMP', 'Jump'),
             ('OSL', 'OSL (Pending Confirmation)'),
             ('OSL_CONFIRMED', 'OSL (Confirmed / Inactive)'),
@@ -2059,4 +2060,74 @@ class PayslipDisbursement(BaseModel):
 
     def __str__(self):
         return f"{self.payslip.payslip_number} - {self.amount}"
+
+
+class FullAndFinalSettlement(BaseModel):
+    """
+    Security Industry Full & Final Settlement Record.
+    Requires all Finance Salary Holds to be released before completion.
+    Marks the employee DISCHARGED (inactive) on save/completion.
+    """
+    settlement_number = models.CharField(max_length=50, blank=True, default='', db_index=True)
+    employee = models.ForeignKey(Employee, on_delete=models.RESTRICT, related_name='full_and_final_settlements')
+    previous_status = models.CharField(max_length=30, blank=True, default='')
+
+    # Snapshots from employee & deployment at settlement time
+    employee_code = models.CharField(max_length=60, blank=True, default='')
+    employee_name = models.CharField(max_length=255, blank=True, default='')
+    father_name = models.CharField(max_length=255, blank=True, default='')
+    cnic_number = models.CharField(max_length=50, blank=True, default='')
+    designation_name = models.CharField(max_length=150, blank=True, default='')
+    location = models.ForeignKey('operations.OperationalSite', on_delete=models.SET_NULL, null=True, blank=True, related_name='fnf_settlements')
+    location_name = models.CharField(max_length=255, blank=True, default='')
+    enrollment_date = models.DateField(null=True, blank=True)
+    date_of_discharge = models.DateField(default=date.today)
+    settlement_month = models.CharField(max_length=7, blank=True, default='', db_index=True)
+
+    # Earnings / Additions
+    rate_salary = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    present_days = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    calculated_salary = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    ot_hours = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    ot_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    total_additions = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    gross_salary = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+
+    # 8 Standardized Security Industry Deductions
+    advance_deduction = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    penalty_deduction = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    other_deduction = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    mess_deduction = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    eobi_deduction = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    admin_deduction = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    insurance_deduction = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    document_charges_deduction = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    total_deductions = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+
+    # Net Outcome & Notes
+    net_salary = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    reason_for_discharge = models.TextField(blank=True, default='')
+    notes = models.TextField(blank=True, default='')
+    breakdown_json = models.JSONField(default=dict, blank=True)
+
+    status = models.CharField(
+        max_length=20,
+        choices=[('COMPLETED', 'Completed & Discharged'), ('CANCELLED', 'Cancelled')],
+        default='COMPLETED',
+        db_index=True,
+    )
+    processed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='processed_fnf_settlements')
+    processed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta(BaseModel.Meta):
+        ordering = ['-date_of_discharge', '-created_at']
+
+    def clean(self):
+        super().clean()
+        if self.employee_id and str(self.employee.company_id) != str(self.company_id):
+            raise ValidationError({'employee': 'Employee must belong to the same company.'})
+
+    def __str__(self):
+        return f"{self.settlement_number or 'FNF'} - {self.employee_name} (Net {self.net_salary})"
+
 

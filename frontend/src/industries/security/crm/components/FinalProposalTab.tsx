@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import type {
     SecurityProposal, ProposalVersion, ProposalServiceLine,
     ContractEquipmentRequirement, ProposalAdditionalCharge,
-    SecurityAssessment, ClientLocation, SecurityServiceType
+    SecurityAssessment, ClientLocation, SecurityServiceType,
+    LocationEffectiveRevision
 } from '../api';
 import {
     getProposalVersions, updateProposalVersion, importAssessmentRecommendations,
@@ -10,7 +11,7 @@ import {
     deleteProposalServiceLine, createContractEquipment, updateContractEquipment,
     deleteContractEquipment, createProposalAdditionalCharge, updateProposalAdditionalCharge,
     deleteProposalAdditionalCharge, prepareFinalProposalEmail, sendFinalProposalEmail,
-    syncProposalToOperations
+    syncProposalToOperations, getLocationRevisions, cancelLocationRevision
 } from '../api';
 import { ImportRecommendationsModal } from './ImportRecommendationsModal';
 import { AddServiceLineModal } from './AddServiceLineModal';
@@ -191,6 +192,23 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
     });
 
     const [savingTerms, setSavingTerms] = useState(false);
+    const [termsEffectiveFrom, setTermsEffectiveFrom] = useState(() => new Date().toISOString().slice(0, 10));
+    const [termsChangeSummary, setTermsChangeSummary] = useState('');
+    const [revisions, setRevisions] = useState<LocationEffectiveRevision[]>([]);
+    const [deletingLineId, setDeletingLineId] = useState<string | null>(null);
+    const [deleteEffectiveFrom, setDeleteEffectiveFrom] = useState(() => new Date().toISOString().slice(0, 10));
+    const [deleteChangeSummary, setDeleteChangeSummary] = useState('');
+    const [isDeletingLine, setIsDeletingLine] = useState(false);
+
+    const loadRevisions = async () => {
+        if (!locationId && !customerId) return;
+        try {
+            const revs = await getLocationRevisions(locationId ? { location: locationId } : { customer: customerId });
+            setRevisions(revs || []);
+        } catch {
+            // non-fatal
+        }
+    };
 
     const loadVersions = async () => {
         try {
@@ -200,6 +218,7 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
                 const finalVer = data.find((v: ProposalVersion) => v.version_type?.toLowerCase().includes('final')) || data[0];
                 setSelectedVersionId(prev => (prev && data.some((v: ProposalVersion) => v.id === prev) ? prev : finalVer.id));
             }
+            loadRevisions();
         } catch (err) {
             console.error('Failed to load proposal versions', err);
             useToastStore.getState().error('Failed to load proposal versions.');
@@ -258,7 +277,21 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
         const totalExpense = totalStrength * overheadPerGuard;
 
         const serviceChargesPerGuard = Number(termsState.service_charges_per_guard !== '' && termsState.service_charges_per_guard !== undefined ? termsState.service_charges_per_guard : (activeVersion?.service_charges_per_guard ?? 0));
-        const totalServiceCharges = serviceChargesPerGuard;
+        const totalServiceCharges = totalStrength > 0 ? (serviceChargesPerGuard * totalStrength) : serviceChargesPerGuard;
+
+        let totalFoodAllowance = Number(activeVersion?.total_food_allowance ?? 0);
+        if (activeVersion?.service_lines && activeVersion.service_lines.length > 0) {
+            totalFoodAllowance = activeVersion.service_lines.reduce((acc, sl) => {
+                if (sl.billing_unit && !['MONTHLY', 'MONTH'].includes(String(sl.billing_unit).toUpperCase())) return acc;
+                const loc = locations?.find(l => String(l.id) === String(sl.location || locationId));
+                const fa = Number(loc?.food_allowance || 0);
+                return acc + (Number(sl.quantity || 0) * fa);
+            }, 0);
+        } else {
+            const loc = locations?.find(l => String(l.id) === String(locationId));
+            const fa = Number(loc?.food_allowance || 0);
+            if (fa > 0 && totalStrength > 0) totalFoodAllowance = fa * totalStrength;
+        }
 
         // Sales Tax Engine (Matching Sheet 1 / Fast Costing Grid)
         // 1. TOTAL_SALE: Total Monthly Sale × %
@@ -277,7 +310,8 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
             salesTax = monthlySale * (stRate / 100);
         }
 
-        const invoiceAmount = monthlySale + salesTax;
+        const invoiceAmount = monthlySale + totalServiceCharges + totalFoodAllowance + salesTax;
+        const cashInvoiceAmount = monthlySale + totalFoodAllowance;
 
         // Withholding Tax Engine (Matching Sheet 1 / Fast Costing Grid)
         // 1. INVOICE_AMOUNT: Invoice Amount × %
@@ -310,9 +344,10 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
         const insPct = Number(termsState.insurance_percentage ?? activeVersion?.insurance_percentage ?? 2);
         const insurance = termsState.insurance_enabled ? (monthlySale * (insPct / 100)) : 0;
 
-        const difference = monthlySale - monthlySalary - wht - sessi - eobi - adminCharges - insurance;
+        const grossRevenue = monthlySale + totalServiceCharges + totalFoodAllowance;
+        const difference = grossRevenue - monthlySalary - wht - sessi - eobi - adminCharges - insurance;
         const diffPerHead = totalStrength > 0 ? (difference / totalStrength) : 0;
-        const profitLoss = monthlySale - monthlySalary - totalExpense - wht - adminCharges - insurance;
+        const profitLoss = grossRevenue - monthlySalary - totalExpense - wht - adminCharges - insurance;
 
         return {
             totalStrength,
@@ -322,9 +357,11 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
             totalExpense,
             serviceChargesPerGuard,
             totalServiceCharges,
+            totalFoodAllowance: Math.round(totalFoodAllowance * 100) / 100,
             salesTaxRate: stRate,
             salesTax: Math.round(salesTax * 100) / 100,
             invoiceAmount: Math.round(invoiceAmount * 100) / 100,
+            cashInvoiceAmount: Math.round(cashInvoiceAmount * 100) / 100,
             taxWhtRate: whtRate,
             wht: Math.round(wht * 100) / 100,
             sessi,
@@ -341,7 +378,7 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
             diffPerHead: Math.round(diffPerHead * 100) / 100,
             profitLoss: Math.round(profitLoss * 100) / 100
         };
-    }, [activeVersion, termsState]);
+    }, [activeVersion, termsState, locations, locationId]);
 
     const handleSaveTerms = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -350,10 +387,14 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
             useToastStore.getState().error('Cannot modify terms of a frozen proposal version.');
             return;
         }
+        if (!termsEffectiveFrom) {
+            useToastStore.getState().error('Effective From Date is compulsory when saving commercial & tax changes.');
+            return;
+        }
 
         setSavingTerms(true);
         try {
-            await updateProposalVersion(activeVersion.id, {
+            const updatedVer: any = await updateProposalVersion(activeVersion.id, {
                 ...termsState,
                 security_deposit: Number(termsState.security_deposit) || 0,
                 discount_value: Number(termsState.discount_value) || 0,
@@ -376,12 +417,21 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
                 total_eobi: Math.round(liveCosting.eobi),
                 proposal_validity_days: Number(termsState.proposal_validity_days) || 30,
                 contract_duration_months: Number(termsState.contract_duration_months) || 12,
-                expected_start_date: termsState.expected_start_date || null
-            });
-            useToastStore.getState().success('Commercial terms saved successfully.');
+                expected_start_date: termsState.expected_start_date || null,
+                effective_from: termsEffectiveFrom,
+                change_summary: termsChangeSummary.trim() || undefined,
+            } as any);
+            if (updatedVer?.revision_pending) {
+                useToastStore.getState().success(`Commercial terms scheduled effective ${updatedVer.revision_effective_from}. Current values remain active until then.`);
+            } else {
+                useToastStore.getState().success(`Commercial terms saved effective ${termsEffectiveFrom}.`);
+            }
+            setTermsChangeSummary('');
             await loadVersions();
         } catch (err: any) {
-            useToastStore.getState().error(err?.response?.data?.detail || err?.message || 'Failed to save terms.');
+            const d = err?.response?.data;
+            const effErr = Array.isArray(d?.effective_from) ? d.effective_from[0] : d?.effective_from;
+            useToastStore.getState().error(effErr || d?.detail || err?.message || 'Failed to save terms.');
         } finally {
             setSavingTerms(false);
         }
@@ -405,24 +455,53 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
 
     // Service Line actions
     const handleSaveServiceLine = async (payload: Partial<ProposalServiceLine>) => {
+        let res: any;
         if (editingServiceLine) {
-            await updateProposalServiceLine(editingServiceLine.id, payload);
-            useToastStore.getState().success('Service requirement updated.');
+            res = await updateProposalServiceLine(editingServiceLine.id, payload);
+            useToastStore.getState().success(
+                res?.revision_pending
+                    ? `Requirement update scheduled effective ${res.effective_from}.`
+                    : 'Service requirement updated.'
+            );
         } else {
-            await createProposalServiceLine(payload);
-            useToastStore.getState().success('Service requirement added.');
+            res = await createProposalServiceLine(payload);
+            useToastStore.getState().success(
+                res?.revision_pending
+                    ? `New requirement scheduled effective ${res.effective_from}.`
+                    : 'Service requirement added.'
+            );
         }
         await loadVersions();
     };
 
-    const handleDeleteServiceLine = async (id: string) => {
-        if (!window.confirm('Are you sure you want to remove this service line?')) return;
+    const handleDeleteServiceLine = (id: string) => {
+        setDeletingLineId(id);
+        setDeleteEffectiveFrom(new Date().toISOString().slice(0, 10));
+        setDeleteChangeSummary('');
+    };
+
+    const confirmDeleteServiceLine = async () => {
+        if (!deletingLineId) return;
+        if (!deleteEffectiveFrom) {
+            useToastStore.getState().error('Effective From Date is compulsory when removing a service requirement.');
+            return;
+        }
+        setIsDeletingLine(true);
         try {
-            await deleteProposalServiceLine(id);
-            useToastStore.getState().success('Service line removed.');
+            const res: any = await deleteProposalServiceLine(deletingLineId, deleteEffectiveFrom, deleteChangeSummary.trim() || undefined);
+            useToastStore.getState().success(
+                res?.revision_pending
+                    ? `Service line removal scheduled effective ${res.effective_from}.`
+                    : `Service line removed effective ${deleteEffectiveFrom}.`
+            );
+            setDeletingLineId(null);
             await loadVersions();
         } catch (err: any) {
-            useToastStore.getState().error(err?.response?.data?.detail || err?.message || 'Failed to delete service line.');
+            const d = err?.response?.data;
+            const effErr = Array.isArray(d?.effective_from) ? d.effective_from[0] : d?.effective_from;
+            useToastStore.getState().error(effErr || d?.detail || err?.message || 'Failed to delete service line.');
+        } finally {
+            setIsDeletingLine(false);
         }
     };
 
@@ -1112,14 +1191,31 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
                                 </div>
                             </div>
                             {!isFrozen && (
-                                <button
-                                    onClick={handleSaveTerms}
-                                    disabled={savingTerms}
-                                    className="fp-btn-send-main"
-                                    style={{ padding: '6px 14px', fontSize: '12px' }}
-                                >
-                                    <i className='bx bx-save'></i> {savingTerms ? 'Saving...' : 'Save Terms'}
-                                </button>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                    <label style={{ fontSize: '11.5px', fontWeight: 700, color: '#92400e' }}>Effective From *:</label>
+                                    <input
+                                        type="date"
+                                        required
+                                        value={termsEffectiveFrom}
+                                        onChange={(e) => setTermsEffectiveFrom(e.target.value)}
+                                        style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid rgba(217, 119, 6, 0.5)', fontSize: '12px', fontWeight: 600 }}
+                                    />
+                                    <input
+                                        type="text"
+                                        placeholder="Reason (optional)"
+                                        value={termsChangeSummary}
+                                        onChange={(e) => setTermsChangeSummary(e.target.value)}
+                                        style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid var(--color-border)', fontSize: '12px', width: '140px' }}
+                                    />
+                                    <button
+                                        onClick={handleSaveTerms}
+                                        disabled={savingTerms || !termsEffectiveFrom}
+                                        className="fp-btn-send-main"
+                                        style={{ padding: '6px 14px', fontSize: '12px' }}
+                                    >
+                                        <i className='bx bx-save'></i> {savingTerms ? 'Saving...' : 'Save Terms'}
+                                    </button>
+                                </div>
                             )}
                         </div>
 
@@ -1619,12 +1715,22 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
                             </div>
                             <div className="fp-costing-line">
                                 <div className="label-col">
-                                    <span>Service Charges</span>
+                                    <span>Service Charges ({liveCosting.totalStrength} Guards)</span>
                                 </div>
                                 <span className="val-col">
                                     PKR {Number(liveCosting.totalServiceCharges).toLocaleString()}
                                 </span>
                             </div>
+                            {Number(liveCosting.totalFoodAllowance) > 0 && (
+                                <div className="fp-costing-line">
+                                    <div className="label-col">
+                                        <span>Food Allowance ({liveCosting.totalStrength} Guards)</span>
+                                    </div>
+                                    <span className="val-col" style={{ color: '#059669', fontWeight: 600 }}>
+                                        PKR {Number(liveCosting.totalFoodAllowance).toLocaleString()}
+                                    </span>
+                                </div>
+                            )}
                             <div className="fp-costing-line">
                                 <div className="label-col">
                                     <span>Sales Tax ({liveCosting.salesTaxRate}%)</span>
@@ -1635,10 +1741,18 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
                             </div>
                             <div className="fp-costing-line">
                                 <div className="label-col">
-                                    <span>Total Invoice Amount</span>
+                                    <span>Cheque Invoice Amount</span>
                                 </div>
-                                <span className="val-col" style={{ fontWeight: 700, color: 'var(--color-text)' }}>
+                                <span className="val-col" style={{ fontWeight: 700, color: '#8b5cf6' }}>
                                     PKR {Number(liveCosting.invoiceAmount).toLocaleString()}
+                                </span>
+                            </div>
+                            <div className="fp-costing-line">
+                                <div className="label-col">
+                                    <span>Cash Invoice Amount</span>
+                                </div>
+                                <span className="val-col" style={{ fontWeight: 700, color: '#0d9488' }}>
+                                    PKR {Number(liveCosting.cashInvoiceAmount).toLocaleString()}
                                 </span>
                             </div>
                             <div className="fp-costing-line">
@@ -1844,12 +1958,18 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
                             {/* Grand Total Highlight Box */}
                             <div className="fp-grand-total-box">
                                 <div>
-                                    <div className="fp-grand-total-label">Total Invoice Amount</div>
-                                    <div className="fp-grand-total-sub">Total commercial proposal offer</div>
+                                    <div className="fp-grand-total-label">Cheque Invoice Amount</div>
+                                    <div className="fp-grand-total-sub">With Service Charges &amp; Sales Tax</div>
                                 </div>
                                 <div className="fp-grand-total-amount">
-                                    PKR {Number(liveCosting.invoiceAmount || activeVersion?.total_invoice_amount || 0).toLocaleString()}
+                                    PKR {Number(liveCosting.invoiceAmount || activeVersion?.cheque_invoice_amount || activeVersion?.total_invoice_amount || 0).toLocaleString()}
                                 </div>
+                            </div>
+                            <div className="fp-summary-line" style={{ padding: '6px 10px', marginTop: '6px', borderRadius: '8px', background: 'rgba(13, 148, 136, 0.08)', border: '1px solid rgba(13, 148, 136, 0.25)', color: '#0f766e', fontWeight: 700 }}>
+                                <span>Cash Invoice (No Tax/Charges):</span>
+                                <span style={{ fontFamily: 'monospace' }}>
+                                    PKR {Number(liveCosting.cashInvoiceAmount || activeVersion?.cash_invoice_amount || 0).toLocaleString()}
+                                </span>
                             </div>
                         </div>
 
@@ -1931,6 +2051,105 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
                         initialScenario="existing_site"
                     />
                 </>
+            )}
+
+            {/* Section 5: Effective Change Timeline & Pending Changes */}
+            {revisions.length > 0 && (
+                <div className="fp-card" style={{ marginTop: '16px' }}>
+                    <div className="fp-card-header">
+                        <div className="fp-card-header-left">
+                            <div className="fp-card-badge-icon terms">
+                                <i className='bx bx-history'></i>
+                            </div>
+                            <div>
+                                <h3 className="fp-card-title">Effective Change Timeline &amp; Scheduled Updates</h3>
+                                <p className="fp-card-subtitle">Date-wise history of service requirements, rates, food allowance, service charges &amp; taxes</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div style={{ padding: '14px 20px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        {revisions.map(rev => (
+                            <div key={rev.id} style={{
+                                padding: '10px 14px', borderRadius: '8px',
+                                border: rev.is_pending ? '1px solid rgba(245, 158, 11, 0.5)' : '1px solid var(--color-border)',
+                                background: rev.is_pending ? 'rgba(245, 158, 11, 0.06)' : 'var(--color-surface-secondary)',
+                                display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap'
+                            }}>
+                                <div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                        <strong>Effective {rev.effective_from}</strong>
+                                        <span style={{
+                                            fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px',
+                                            background: rev.is_pending ? '#fef3c7' : '#dcfce7',
+                                            color: rev.is_pending ? '#b45309' : '#15803d'
+                                        }}>
+                                            {rev.is_pending ? 'Scheduled Future Change' : `Applied (Rev #${rev.revision_number})`}
+                                        </span>
+                                    </div>
+                                    <div style={{ fontSize: '12.5px', marginTop: '4px' }}>{rev.change_summary || 'Requirements / Commercial Snapshot'}</div>
+                                    <div style={{ fontSize: '11.5px', color: 'var(--color-text-muted)', marginTop: '2px' }}>
+                                        Strength: <strong>{rev.total_strength ?? 0}</strong> &nbsp;•&nbsp;
+                                        Food: <strong>PKR {Number(rev.food_allowance || 0).toLocaleString()}</strong> &nbsp;•&nbsp;
+                                        SC/Guard: <strong>PKR {Number(rev.service_charges_per_guard || 0).toLocaleString()}</strong> &nbsp;•&nbsp;
+                                        Tax: <strong>{Number(rev.tax_rate || 0)}%</strong>
+                                    </div>
+                                </div>
+                                {rev.is_pending && (
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            if (!window.confirm('Cancel this scheduled future change?')) return;
+                                            try {
+                                                await cancelLocationRevision(rev.id);
+                                                useToastStore.getState().success('Scheduled change cancelled.');
+                                                loadRevisions();
+                                            } catch (err: any) {
+                                                useToastStore.getState().error(err?.response?.data?.detail || 'Failed to cancel.');
+                                            }
+                                        }}
+                                        style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #fca5a5', background: '#fef2f2', color: '#dc2626', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
+                                    >
+                                        Cancel Scheduled
+                                    </button>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            {/* Delete Service Line Compulsory Effective Date Modal */}
+            {deletingLineId && (
+                <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(15, 23, 42, 0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
+                    <div style={{ width: '100%', maxWidth: '440px', background: 'var(--color-surface)', borderRadius: '12px', border: '1px solid var(--color-border)', padding: '20px', boxShadow: '0 24px 48px rgba(0,0,0,0.25)' }}>
+                        <h3 style={{ margin: '0 0 8px', fontSize: '16px', fontWeight: 700 }}>Confirm Requirement Removal Date</h3>
+                        <p style={{ margin: '0 0 12px', fontSize: '12.5px', color: 'var(--color-text-muted)' }}>
+                            Select the Effective From Date from which this requirement is removed. Previous dates will keep the old requirement for Monthly Muster &amp; Finance.
+                        </p>
+                        <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, marginBottom: '4px' }}>Effective From Date *</label>
+                        <input
+                            type="date"
+                            required
+                            value={deleteEffectiveFrom}
+                            onChange={(e) => setDeleteEffectiveFrom(e.target.value)}
+                            style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid var(--color-border)', marginBottom: '10px', fontSize: '13.5px', fontWeight: 600 }}
+                        />
+                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>Reason (Optional)</label>
+                        <input
+                            type="text"
+                            placeholder="e.g. Client reduced post requirement"
+                            value={deleteChangeSummary}
+                            onChange={(e) => setDeleteChangeSummary(e.target.value)}
+                            style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid var(--color-border)', marginBottom: '14px', fontSize: '13px' }}
+                        />
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                            <button type="button" onClick={() => setDeletingLineId(null)} disabled={isDeletingLine} style={{ padding: '7px 14px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface-secondary)', cursor: 'pointer' }}>Cancel</button>
+                            <button type="button" onClick={confirmDeleteServiceLine} disabled={isDeletingLine || !deleteEffectiveFrom} style={{ padding: '7px 14px', borderRadius: '6px', border: 'none', background: '#ef4444', color: '#ffffff', fontWeight: 600, cursor: 'pointer' }}>
+                                {isDeletingLine ? 'Removing...' : 'Confirm Removal'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
             )}
         </div>
     );

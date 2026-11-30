@@ -276,14 +276,14 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
 
       {/* DATE FILTERS BAR */}
       {subView !== 'ALLOCATIONS' && (
-        <div style={{ background: '#1e293b', padding: '14px 20px', borderRadius: '8px', marginBottom: '24px', display: 'flex', gap: '16px', alignItems: 'center' }}>
+        <div style={{ background: 'var(--color-surface)', padding: '14px 20px', borderRadius: '8px', marginBottom: '24px', display: 'flex', gap: '16px', alignItems: 'center' }}>
           <div>
             <label style={{ fontSize: '12px', color: '#94a3b8', marginRight: '8px' }}>From:</label>
-            <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} style={{ padding: '6px', background: '#0f172a', border: '1px solid #334155', color: '#fff', borderRadius: '4px' }} />
+            <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} style={{ padding: '6px', background: 'var(--color-background)', border: '1px solid var(--color-border)', color: 'var(--color-text)', borderRadius: '4px' }} />
           </div>
           <div>
             <label style={{ fontSize: '12px', color: '#94a3b8', marginRight: '8px' }}>To:</label>
-            <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} style={{ padding: '6px', background: '#0f172a', border: '1px solid #334155', color: '#fff', borderRadius: '4px' }} />
+            <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} style={{ padding: '6px', background: 'var(--color-background)', border: '1px solid var(--color-border)', color: 'var(--color-text)', borderRadius: '4px' }} />
           </div>
           <button onClick={loadActiveViewData} style={{ padding: '6px 14px', background: '#0284c7', color: '#fff', border: 'none', borderRadius: '4px', fontWeight: 600, cursor: 'pointer' }}>
             Filter
@@ -305,23 +305,23 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
       {!loading && subView === 'SITES' && (
         <div style={{ display: 'grid', gap: '20px' }}>
           {sites.length === 0 ? (
-            <div style={{ background: '#1e293b', padding: '40px', textAlign: 'center', color: '#94a3b8', borderRadius: '8px' }}>
+            <div style={{ background: 'var(--color-surface)', padding: '40px', textAlign: 'center', color: '#94a3b8', borderRadius: '8px' }}>
               No operational sites found or no posted transactions linked to sites.
             </div>
           ) : (
             sites.map((s) => (
-              <div key={s.site_id} style={{ background: '#1e293b', padding: '20px', borderRadius: '10px', borderLeft: '4px solid #0284c7' }}>
+              <div key={s.site_id} style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', padding: '20px', borderRadius: '10px', borderLeft: '4px solid #0284c7' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px' }}>
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <h2 style={{ fontSize: '18px', fontWeight: 700, margin: 0, color: '#f8fafc' }}>{s.site_name} — {s.city}</h2>
+                      <h2 style={{ fontSize: '18px', fontWeight: 700, margin: 0, color: 'var(--color-text)' }}>{s.site_name} — {s.city}</h2>
                       {renderStatusBadge(s.management_status)}
                     </div>
                     <div style={{ fontSize: '13px', color: '#94a3b8', marginTop: '4px' }}>Client: <strong>{s.client_name}</strong></div>
                   </div>
                   <button
                     onClick={() => handleOpenDrilldown('SITE', s.site_id, s.site_name)}
-                    style={{ padding: '6px 12px', background: '#334155', color: '#38bdf8', border: '1px solid #0284c7', borderRadius: '4px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}
+                    style={{ padding: '6px 12px', background: 'var(--color-border)', color: '#38bdf8', border: '1px solid #0284c7', borderRadius: '4px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}
                   >
                     <i className="bx bx-search-alt"></i>
                     <span>Drill-Down GL</span>
@@ -329,25 +329,25 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
                 </div>
 
                 {/* Profitability Table matching exact spec */}
-                <table style={{ width: '100%', fontSize: '14px', borderCollapse: 'collapse', background: '#0f172a', borderRadius: '6px', overflow: 'hidden' }}>
+                <table style={{ width: '100%', fontSize: '14px', borderCollapse: 'collapse', background: 'var(--color-background)', borderRadius: '6px', overflow: 'hidden' }}>
                   <tbody>
-                    <tr style={{ borderBottom: '1px solid #334155' }}>
+                    <tr style={{ borderBottom: '1px solid var(--color-border)' }}>
                       <td style={{ padding: '10px 16px', fontWeight: 600, color: '#38bdf8' }}>Service Revenue</td>
                       <td style={{ padding: '10px 16px', textAlign: 'right', fontWeight: 700, color: '#60a5fa' }}>{fmtCurrency(s.revenue)}</td>
                     </tr>
-                    <tr style={{ background: '#1e293b' }}><td colSpan={2} style={{ padding: '6px 16px', fontSize: '12px', fontWeight: 700, color: '#94a3b8' }}>DIRECT COSTS</td></tr>
-                    <tr style={{ borderBottom: '1px solid #1e293b' }}><td style={{ padding: '8px 24px', color: '#cbd5e1' }}>Guard Salaries & Wages</td><td style={{ padding: '8px 16px', textAlign: 'right', color: '#f87171' }}>({fmtCurrency(s.guard_salaries)})</td></tr>
-                    <tr style={{ borderBottom: '1px solid #1e293b' }}><td style={{ padding: '8px 24px', color: '#cbd5e1' }}>Supervisor Salaries</td><td style={{ padding: '8px 16px', textAlign: 'right', color: '#f87171' }}>({fmtCurrency(s.supervisor_salaries)})</td></tr>
-                    <tr style={{ borderBottom: '1px solid #1e293b' }}><td style={{ padding: '8px 24px', color: '#cbd5e1' }}>Employee Overtime</td><td style={{ padding: '8px 16px', textAlign: 'right', color: '#f87171' }}>({fmtCurrency(s.employee_ot)})</td></tr>
-                    <tr style={{ borderBottom: '1px solid #1e293b' }}><td style={{ padding: '8px 24px', color: '#cbd5e1' }}>Site Transport & Fuel</td><td style={{ padding: '8px 16px', textAlign: 'right', color: '#f87171' }}>({fmtCurrency(s.transport)})</td></tr>
-                    <tr style={{ borderBottom: '1px solid #1e293b' }}><td style={{ padding: '8px 24px', color: '#cbd5e1' }}>Equipment & Devices</td><td style={{ padding: '8px 16px', textAlign: 'right', color: '#f87171' }}>({fmtCurrency(s.equipment)})</td></tr>
-                    <tr style={{ borderBottom: '1px solid #1e293b' }}><td style={{ padding: '8px 24px', color: '#cbd5e1' }}>Site Utilities & Expense</td><td style={{ padding: '8px 16px', textAlign: 'right', color: '#f87171' }}>({fmtCurrency(s.site_expenses)})</td></tr>
+                    <tr style={{ background: 'var(--color-surface)' }}><td colSpan={2} style={{ padding: '6px 16px', fontSize: '12px', fontWeight: 700, color: '#94a3b8' }}>DIRECT COSTS</td></tr>
+                    <tr style={{ borderBottom: '1px solid var(--color-border)' }}><td style={{ padding: '8px 24px', color: 'var(--color-text-muted)' }}>Guard Salaries & Wages</td><td style={{ padding: '8px 16px', textAlign: 'right', color: '#f87171' }}>({fmtCurrency(s.guard_salaries)})</td></tr>
+                    <tr style={{ borderBottom: '1px solid var(--color-border)' }}><td style={{ padding: '8px 24px', color: 'var(--color-text-muted)' }}>Supervisor Salaries</td><td style={{ padding: '8px 16px', textAlign: 'right', color: '#f87171' }}>({fmtCurrency(s.supervisor_salaries)})</td></tr>
+                    <tr style={{ borderBottom: '1px solid var(--color-border)' }}><td style={{ padding: '8px 24px', color: 'var(--color-text-muted)' }}>Employee Overtime</td><td style={{ padding: '8px 16px', textAlign: 'right', color: '#f87171' }}>({fmtCurrency(s.employee_ot)})</td></tr>
+                    <tr style={{ borderBottom: '1px solid var(--color-border)' }}><td style={{ padding: '8px 24px', color: 'var(--color-text-muted)' }}>Site Transport & Fuel</td><td style={{ padding: '8px 16px', textAlign: 'right', color: '#f87171' }}>({fmtCurrency(s.transport)})</td></tr>
+                    <tr style={{ borderBottom: '1px solid var(--color-border)' }}><td style={{ padding: '8px 24px', color: 'var(--color-text-muted)' }}>Equipment & Devices</td><td style={{ padding: '8px 16px', textAlign: 'right', color: '#f87171' }}>({fmtCurrency(s.equipment)})</td></tr>
+                    <tr style={{ borderBottom: '1px solid var(--color-border)' }}><td style={{ padding: '8px 24px', color: 'var(--color-text-muted)' }}>Site Utilities & Expense</td><td style={{ padding: '8px 16px', textAlign: 'right', color: '#f87171' }}>({fmtCurrency(s.site_expenses)})</td></tr>
 
-                    <tr style={{ borderTop: '2px solid #334155', background: '#0f172a', fontWeight: 700 }}>
+                    <tr style={{ borderTop: '2px solid var(--color-border)', background: 'var(--color-background)', fontWeight: 700 }}>
                       <td style={{ padding: '10px 16px', color: '#34d399' }}>DIRECT PROFIT</td>
                       <td style={{ padding: '10px 16px', textAlign: 'right', color: '#34d399' }}>{fmtCurrency(s.direct_profit)}</td>
                     </tr>
-                    <tr style={{ borderBottom: '1px solid #334155' }}>
+                    <tr style={{ borderBottom: '1px solid var(--color-border)' }}>
                       <td style={{ padding: '8px 16px', color: '#94a3b8' }}>Allocated Head Office Overhead</td>
                       <td style={{ padding: '8px 16px', textAlign: 'right', color: '#fb923c' }}>({fmtCurrency(s.allocated_ho_overhead)})</td>
                     </tr>
@@ -367,11 +367,11 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
       {/* 2. CLIENTS PROFITABILITY VIEW */}
       {/* ------------------------------------------------------------------ */}
       {!loading && subView === 'CLIENTS' && (
-        <div style={{ background: '#1e293b', borderRadius: '8px', padding: '20px' }}>
+        <div style={{ background: 'var(--color-surface)', borderRadius: '8px', padding: '20px' }}>
           <h2 style={{ fontSize: '16px', color: '#38bdf8', marginBottom: '16px' }}>Client Portfolio Profitability Summary</h2>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
             <thead>
-              <tr style={{ background: '#0f172a', color: '#94a3b8', textAlign: 'left' }}>
+              <tr style={{ background: 'var(--color-background)', color: '#94a3b8', textAlign: 'left' }}>
                 <th style={{ padding: '12px' }}>Client Name</th>
                 <th style={{ padding: '12px', textAlign: 'right' }}>Revenue</th>
                 <th style={{ padding: '12px', textAlign: 'right' }}>Direct Cost</th>
@@ -384,7 +384,7 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
             </thead>
             <tbody>
               {clients.map((c) => (
-                <tr key={c.client_id} style={{ borderBottom: '1px solid #334155' }}>
+                <tr key={c.client_id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                   <td style={{ padding: '12px', fontWeight: 600 }}>{c.client_name}</td>
                   <td style={{ padding: '12px', textAlign: 'right', color: '#60a5fa' }}>{fmtCurrency(c.revenue)}</td>
                   <td style={{ padding: '12px', textAlign: 'right', color: '#f87171' }}>{fmtCurrency(c.direct_costs)}</td>
@@ -393,7 +393,7 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
                   <td style={{ padding: '12px', textAlign: 'right', fontWeight: 600 }}>{c.margin_pct}%</td>
                   <td style={{ padding: '12px', textAlign: 'center' }}>{renderStatusBadge(c.management_status)}</td>
                   <td style={{ padding: '12px', textAlign: 'center' }}>
-                    <button onClick={() => handleOpenDrilldown('CLIENT', c.client_id, c.client_name)} style={{ padding: '4px 10px', background: '#334155', color: '#38bdf8', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}>Drill-Down</button>
+                    <button onClick={() => handleOpenDrilldown('CLIENT', c.client_id, c.client_name)} style={{ padding: '4px 10px', background: 'var(--color-surface-secondary)', color: '#38bdf8', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}>Drill-Down</button>
                   </td>
                 </tr>
               ))}
@@ -406,11 +406,11 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
       {/* 3. CONTRACTS PROFITABILITY VIEW */}
       {/* ------------------------------------------------------------------ */}
       {!loading && subView === 'CONTRACTS' && (
-        <div style={{ background: '#1e293b', borderRadius: '8px', padding: '20px' }}>
+        <div style={{ background: 'var(--color-surface)', borderRadius: '8px', padding: '20px' }}>
           <h2 style={{ fontSize: '16px', color: '#38bdf8', marginBottom: '16px' }}>Service Contract Profitability</h2>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
             <thead>
-              <tr style={{ background: '#0f172a', color: '#94a3b8', textAlign: 'left' }}>
+              <tr style={{ background: 'var(--color-background)', color: '#94a3b8', textAlign: 'left' }}>
                 <th style={{ padding: '12px' }}>Contract #</th>
                 <th style={{ padding: '12px' }}>Client</th>
                 <th style={{ padding: '12px', textAlign: 'right' }}>Revenue</th>
@@ -422,7 +422,7 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
             </thead>
             <tbody>
               {contracts.map((ct) => (
-                <tr key={ct.contract_id} style={{ borderBottom: '1px solid #334155' }}>
+                <tr key={ct.contract_id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                   <td style={{ padding: '12px', fontWeight: 600, color: '#38bdf8' }}>{ct.contract_number}</td>
                   <td style={{ padding: '12px' }}>{ct.client_name}</td>
                   <td style={{ padding: '12px', textAlign: 'right', color: '#60a5fa' }}>{fmtCurrency(ct.revenue)}</td>
@@ -441,11 +441,11 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
       {/* 4. ALLOCATION PROFILES VIEW */}
       {/* ------------------------------------------------------------------ */}
       {!loading && subView === 'ALLOCATIONS' && (
-        <div style={{ background: '#1e293b', borderRadius: '8px', padding: '20px' }}>
+        <div style={{ background: 'var(--color-surface)', borderRadius: '8px', padding: '20px' }}>
           <h2 style={{ fontSize: '16px', color: '#38bdf8', marginBottom: '16px' }}>Overhead Allocation Rules & Profiles</h2>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
             <thead>
-              <tr style={{ background: '#0f172a', color: '#94a3b8', textAlign: 'left' }}>
+              <tr style={{ background: 'var(--color-background)', color: '#94a3b8', textAlign: 'left' }}>
                 <th style={{ padding: '12px' }}>Profile Name</th>
                 <th style={{ padding: '12px' }}>Method</th>
                 <th style={{ padding: '12px' }}>Target Type</th>
@@ -456,7 +456,7 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
             </thead>
             <tbody>
               {allocations.map((a) => (
-                <tr key={a.id} style={{ borderBottom: '1px solid #334155' }}>
+                <tr key={a.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                   <td style={{ padding: '12px', fontWeight: 600 }}>{a.name}</td>
                   <td style={{ padding: '12px', color: '#38bdf8' }}>{a.method_display || a.method}</td>
                   <td style={{ padding: '12px' }}>{a.target_type}</td>
@@ -480,14 +480,14 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
       {/* 5. UNATTRIBUTED EXCEPTIONS VIEW */}
       {/* ------------------------------------------------------------------ */}
       {!loading && subView === 'EXCEPTIONS' && (
-        <div style={{ background: '#1e293b', borderRadius: '8px', padding: '20px' }}>
+        <div style={{ background: 'var(--color-surface)', borderRadius: '8px', padding: '20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}>
             <i className="bx bx-error-circle" style={{ fontSize: '20px', color: '#f59e0b' }}></i>
             <h2 style={{ fontSize: '16px', color: '#f59e0b', margin: 0 }}>Unattributed Financial Dimensions Exception Report</h2>
           </div>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
             <thead>
-              <tr style={{ background: '#0f172a', color: '#94a3b8', textAlign: 'left' }}>
+              <tr style={{ background: 'var(--color-background)', color: '#94a3b8', textAlign: 'left' }}>
                 <th style={{ padding: '12px' }}>Entry #</th>
                 <th style={{ padding: '12px' }}>Account</th>
                 <th style={{ padding: '12px' }}>Exception Type</th>
@@ -497,7 +497,7 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
             </thead>
             <tbody>
               {exceptions.map((ex) => (
-                <tr key={ex.line_id} style={{ borderBottom: '1px solid #334155' }}>
+                <tr key={ex.line_id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                   <td style={{ padding: '12px', color: '#38bdf8' }}>{ex.entry_number}</td>
                   <td style={{ padding: '12px' }}>{ex.account_code} - {ex.account_name}</td>
                   <td style={{ padding: '12px' }}>
@@ -505,7 +505,7 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
                       {ex.exception_type}
                     </span>
                   </td>
-                  <td style={{ padding: '12px', color: '#cbd5e1' }}>{ex.narration}</td>
+                  <td style={{ padding: '12px', color: 'var(--color-text-muted)' }}>{ex.narration}</td>
                   <td style={{ padding: '12px', textAlign: 'right', fontWeight: 600, color: '#f87171' }}>{fmtCurrency(ex.amount)}</td>
                 </tr>
               ))}
@@ -517,7 +517,7 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
       {/* DRILL-DOWN MODAL */}
       {showDrilldown && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999 }}>
-          <div style={{ background: '#1e293b', padding: '24px', borderRadius: '12px', maxWidth: '850px', width: '100%', maxHeight: '85vh', overflowY: 'auto', color: '#fff' }}>
+          <div style={{ background: 'var(--color-surface)', padding: '24px', borderRadius: '12px', maxWidth: '850px', width: '100%', maxHeight: '85vh', overflowY: 'auto', color: 'var(--color-text)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <i className="bx bx-search-alt" style={{ fontSize: '22px', color: '#38bdf8' }}></i>
               <h2 style={{ fontSize: '20px', color: '#38bdf8', margin: 0 }}>Profitability GL Drill-Down: {drilldownTitle}</h2>
@@ -525,7 +525,7 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
 
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', marginTop: '16px' }}>
               <thead>
-                <tr style={{ background: '#0f172a', color: '#94a3b8', textAlign: 'left' }}>
+                <tr style={{ background: 'var(--color-background)', color: '#94a3b8', textAlign: 'left' }}>
                   <th style={{ padding: '10px' }}>Date</th>
                   <th style={{ padding: '10px' }}>Entry #</th>
                   <th style={{ padding: '10px' }}>Account</th>
@@ -537,12 +537,12 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
               </thead>
               <tbody>
                 {drilldownLines?.map((d) => (
-                  <tr key={d.line_id} style={{ borderBottom: '1px solid #334155' }}>
+                  <tr key={d.line_id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                     <td style={{ padding: '10px', color: '#94a3b8' }}>{d.posting_date}</td>
                     <td style={{ padding: '10px', color: '#60a5fa' }}>{d.entry_number}</td>
                     <td style={{ padding: '10px' }}>{d.account_code} - {d.account_name}</td>
                     <td style={{ padding: '10px' }}>{d.description}</td>
-                    <td style={{ padding: '10px', color: '#cbd5e1' }}>{d.source_type} ({d.source_number})</td>
+                    <td style={{ padding: '10px', color: 'var(--color-text-muted)' }}>{d.source_type} ({d.source_number})</td>
                     <td style={{ padding: '10px', textAlign: 'right' }}>{d.debit > 0 ? fmtCurrency(d.debit) : '—'}</td>
                     <td style={{ padding: '10px', textAlign: 'right' }}>{d.credit > 0 ? fmtCurrency(d.credit) : '—'}</td>
                   </tr>
@@ -562,16 +562,16 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
       {/* ALLOCATION PROFILE MODAL */}
       {showAllocationModal && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999 }}>
-          <div style={{ background: '#1e293b', padding: '24px', borderRadius: '12px', maxWidth: '500px', width: '100%', color: '#fff' }}>
+          <div style={{ background: 'var(--color-surface)', padding: '24px', borderRadius: '12px', maxWidth: '500px', width: '100%', color: 'var(--color-text)' }}>
             <h2 style={{ fontSize: '18px', color: '#38bdf8', marginTop: 0 }}>+ Create Overhead Allocation Rule</h2>
             <form onSubmit={handleCreateAllocation}>
               <div style={{ marginBottom: '14px' }}>
                 <label style={{ display: 'block', fontSize: '12px', color: '#94a3b8', marginBottom: '4px' }}>Rule Name</label>
-                <input required type="text" value={newAllocName} onChange={(e) => setNewAllocName(e.target.value)} placeholder="e.g. HO Management Allocation" style={{ width: '100%', padding: '8px', background: '#0f172a', border: '1px solid #334155', color: '#fff', borderRadius: '4px' }} />
+                <input required type="text" value={newAllocName} onChange={(e) => setNewAllocName(e.target.value)} placeholder="e.g. HO Management Allocation" style={{ width: '100%', padding: '8px', background: 'var(--color-background)', border: '1px solid var(--color-border)', color: 'var(--color-text)', borderRadius: '4px' }} />
               </div>
               <div style={{ marginBottom: '14px' }}>
                 <label style={{ display: 'block', fontSize: '12px', color: '#94a3b8', marginBottom: '4px' }}>Allocation Method</label>
-                <select value={newAllocMethod} onChange={(e: any) => setNewAllocMethod(e.target.value)} style={{ width: '100%', padding: '8px', background: '#0f172a', border: '1px solid #334155', color: '#fff', borderRadius: '4px' }}>
+                <select value={newAllocMethod} onChange={(e: any) => setNewAllocMethod(e.target.value)} style={{ width: '100%', padding: '8px', background: 'var(--color-background)', border: '1px solid var(--color-border)', color: 'var(--color-text)', borderRadius: '4px' }}>
                   <option value="BY_REVENUE">Proportional by Site Revenue</option>
                   <option value="BY_SITE">Equal Split per Site</option>
                   <option value="BY_FIXED_PERCENTAGE">Fixed Percentage Allocation</option>
@@ -579,10 +579,10 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
               </div>
               <div style={{ marginBottom: '18px' }}>
                 <label style={{ display: 'block', fontSize: '12px', color: '#94a3b8', marginBottom: '4px' }}>Percentage or Weight (%)</label>
-                <input type="number" step="0.01" value={newAllocWeight} onChange={(e) => setNewAllocWeight(e.target.value)} style={{ width: '100%', padding: '8px', background: '#0f172a', border: '1px solid #334155', color: '#fff', borderRadius: '4px' }} />
+                <input type="number" step="0.01" value={newAllocWeight} onChange={(e) => setNewAllocWeight(e.target.value)} style={{ width: '100%', padding: '8px', background: 'var(--color-background)', border: '1px solid var(--color-border)', color: 'var(--color-text)', borderRadius: '4px' }} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-                <button type="button" onClick={() => setShowAllocationModal(false)} style={{ padding: '8px 16px', background: '#334155', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer' }}>Cancel</button>
+                <button type="button" onClick={() => setShowAllocationModal(false)} style={{ padding: '8px 16px', background: 'var(--color-surface-secondary)', color: 'var(--color-text)', border: 'none', borderRadius: '4px', cursor: 'pointer' }}>Cancel</button>
                 <button type="submit" style={{ padding: '8px 16px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '4px', fontWeight: 600, cursor: 'pointer' }}>Save Profile</button>
               </div>
             </form>

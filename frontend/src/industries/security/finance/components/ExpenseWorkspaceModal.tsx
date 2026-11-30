@@ -188,13 +188,13 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
     }}>
       <div style={{
         background: 'var(--color-surface, #1e222b)',
-        border: '1px solid var(--color-border, #333a48)',
+        border: '1px solid var(--color-border)',
         borderRadius: '12px',
         width: '100%',
         maxWidth: '780px',
         maxHeight: '90vh',
         overflowY: 'auto',
-        color: 'var(--color-text, #fff)',
+        color: 'var(--color-text)',
         boxShadow: '0 20px 40px rgba(0,0,0,0.5)',
         display: 'flex',
         flexDirection: 'column'
@@ -202,7 +202,7 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
         {/* Header */}
         <div style={{
           padding: '20px 24px',
-          borderBottom: '1px solid var(--color-border, #333a48)',
+          borderBottom: '1px solid var(--color-border)',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center'
@@ -215,15 +215,15 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
               {getStatusBadge(currentExpense.status)}
               <span style={{
                 fontSize: '0.75rem',
-                color: 'var(--color-text-secondary, #94a3b8)',
-                background: 'rgba(255,255,255,0.06)',
+                color: 'var(--color-text-muted)',
+                background: 'var(--color-surface-secondary)',
                 padding: '2px 8px',
                 borderRadius: '4px'
               }}>
                 {currentExpense.expense_type.replace(/_/g, ' ')}
               </span>
             </div>
-            <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--color-text-secondary, #94a3b8)' }}>
+            <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
               {currentExpense.title}
             </p>
           </div>
@@ -232,7 +232,7 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
             style={{
               background: 'transparent',
               border: 'none',
-              color: 'var(--color-text-secondary, #94a3b8)',
+              color: 'var(--color-text-muted)',
               fontSize: '1.5rem',
               cursor: 'pointer',
               lineHeight: 1
@@ -262,34 +262,34 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
             display: 'grid',
             gridTemplateColumns: 'repeat(4, 1fr)',
             gap: '12px',
-            backgroundColor: 'rgba(255,255,255,0.02)',
+            backgroundColor: 'var(--color-surface-secondary)',
             padding: '16px',
             borderRadius: '8px',
-            border: '1px solid var(--color-border, #333a48)'
+            border: '1px solid var(--color-border)'
           }}>
             <div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary, #94a3b8)' }}>Total Amount</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Total Amount</div>
               <div style={{ fontSize: '1.15rem', fontWeight: 700, color: '#38bdf8', marginTop: '2px' }}>
                 PKR {parseFloat(currentExpense.total_amount || '0').toLocaleString(undefined, { minimumFractionDigits: 2 })}
               </div>
             </div>
 
             <div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary, #94a3b8)' }}>Expense Date</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Expense Date</div>
               <div style={{ fontSize: '0.9rem', fontWeight: 500, marginTop: '2px' }}>
                 {currentExpense.expense_date}
               </div>
             </div>
 
             <div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary, #94a3b8)' }}>Category</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Category</div>
               <div style={{ fontSize: '0.9rem', fontWeight: 500, marginTop: '2px' }}>
                 {currentExpense.category_name || 'Uncategorized'}
               </div>
             </div>
 
             <div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary, #94a3b8)' }}>Payee / Beneficiary</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>Payee / Beneficiary</div>
               <div style={{ fontSize: '0.9rem', fontWeight: 500, marginTop: '2px' }}>
                 {currentExpense.payee || currentExpense.employee_name || currentExpense.vendor_name || 'N/A'}
               </div>
@@ -300,33 +300,33 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <div style={{ fontSize: '0.85rem' }}>
-                <span style={{ color: 'var(--color-text-secondary, #94a3b8)' }}>Cost Center: </span>
+                <span style={{ color: 'var(--color-text-muted)' }}>Cost Center: </span>
                 <strong>{currentExpense.cost_center_name || 'General / None'}</strong>
               </div>
               <div style={{ fontSize: '0.85rem' }}>
-                <span style={{ color: 'var(--color-text-secondary, #94a3b8)' }}>Site: </span>
+                <span style={{ color: 'var(--color-text-muted)' }}>Site: </span>
                 <strong>{currentExpense.site_name || 'None'}</strong>
               </div>
               <div style={{ fontSize: '0.85rem' }}>
-                <span style={{ color: 'var(--color-text-secondary, #94a3b8)' }}>Receipt Ref: </span>
+                <span style={{ color: 'var(--color-text-muted)' }}>Receipt Ref: </span>
                 <strong>{currentExpense.receipt_reference || 'N/A'}</strong>
               </div>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <div style={{ fontSize: '0.85rem' }}>
-                <span style={{ color: 'var(--color-text-secondary, #94a3b8)' }}>Payment Status: </span>
+                <span style={{ color: 'var(--color-text-muted)' }}>Payment Status: </span>
                 <strong>{currentExpense.payment_status}</strong>
               </div>
               <div style={{ fontSize: '0.85rem' }}>
-                <span style={{ color: 'var(--color-text-secondary, #94a3b8)' }}>Treasury Voucher: </span>
+                <span style={{ color: 'var(--color-text-muted)' }}>Treasury Voucher: </span>
                 <strong style={{ color: currentExpense.voucher_number ? '#10b981' : '#94a3b8' }}>
                   {currentExpense.voucher_number || 'Not Generated Yet'}
                 </strong>
               </div>
               {currentExpense.bank_account_title && (
                 <div style={{ fontSize: '0.85rem' }}>
-                  <span style={{ color: 'var(--color-text-secondary, #94a3b8)' }}>Paid From Account: </span>
+                  <span style={{ color: 'var(--color-text-muted)' }}>Paid From Account: </span>
                   <strong>{currentExpense.bank_account_title}</strong>
                 </div>
               )}
@@ -339,7 +339,7 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
               <h4 style={{ fontSize: '0.9rem', margin: '0 0 8px', fontWeight: 600 }}>Split Cost Allocations</h4>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
                 <thead>
-                  <tr style={{ borderBottom: '1px solid var(--color-border, #333a48)', textAlign: 'left', color: '#94a3b8' }}>
+                  <tr style={{ borderBottom: '1px solid var(--color-border)', textAlign: 'left', color: '#94a3b8' }}>
                     <th style={{ padding: '6px' }}>Cost Center</th>
                     <th style={{ padding: '6px' }}>Site</th>
                     <th style={{ padding: '6px' }}>Description</th>
@@ -348,7 +348,7 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
                 </thead>
                 <tbody>
                   {currentExpense.allocations.map((alloc, i) => (
-                    <tr key={i} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                    <tr key={i} style={{ borderBottom: '1px solid var(--color-border)' }}>
                       <td style={{ padding: '8px 6px' }}>{alloc.cost_center_name || '-'}</td>
                       <td style={{ padding: '8px 6px' }}>{alloc.site_name || '-'}</td>
                       <td style={{ padding: '8px 6px' }}>{alloc.description || '-'}</td>
@@ -391,7 +391,7 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
         {/* Action Controls Footer */}
         <div style={{
           padding: '16px 24px',
-          borderTop: '1px solid var(--color-border, #333a48)',
+          borderTop: '1px solid var(--color-border)',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
@@ -531,12 +531,12 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
         }}>
           <div style={{
             background: 'var(--color-surface, #1e222b)',
-            border: '1px solid var(--color-border, #333a48)',
+            border: '1px solid var(--color-border)',
             borderRadius: '10px',
             width: '100%',
             maxWidth: '480px',
             padding: '20px',
-            color: '#fff'
+            color: 'var(--color-text)'
           }}>
             <h4 style={{ margin: '0 0 6px', fontSize: '1.1rem' }}>Disburse Expense Payment</h4>
             <p style={{ margin: '0 0 16px', fontSize: '0.85rem', color: '#94a3b8' }}>
@@ -554,9 +554,9 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.85rem'
                   }}
                 >
@@ -577,9 +577,9 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.85rem'
                   }}
                 >
@@ -601,9 +601,9 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border, #333a48)',
-                    background: 'var(--color-background, #14171f)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontSize: '0.85rem'
                   }}
                 />
@@ -615,8 +615,8 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
                   onClick={() => setShowPayModal(false)}
                   style={{
                     background: 'transparent',
-                    border: '1px solid var(--color-border, #333a48)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    color: 'var(--color-text)',
                     borderRadius: '6px',
                     padding: '8px 14px',
                     fontSize: '0.85rem',
@@ -664,12 +664,12 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
         }}>
           <div style={{
             background: 'var(--color-surface, #1e222b)',
-            border: '1px solid var(--color-border, #333a48)',
+            border: '1px solid var(--color-border)',
             borderRadius: '10px',
             width: '100%',
             maxWidth: '440px',
             padding: '20px',
-            color: '#fff'
+            color: 'var(--color-text)'
           }}>
             <h4 style={{ margin: '0 0 6px', fontSize: '1.1rem', color: '#ef4444' }}>Reject Expense</h4>
             <p style={{ margin: '0 0 14px', fontSize: '0.85rem', color: '#94a3b8' }}>
@@ -687,9 +687,9 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
                   width: '100%',
                   padding: '8px 10px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.85rem'
                 }}
               />
@@ -700,8 +700,8 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
                   onClick={() => setShowRejectModal(false)}
                   style={{
                     background: 'transparent',
-                    border: '1px solid var(--color-border, #333a48)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    color: 'var(--color-text)',
                     borderRadius: '6px',
                     padding: '8px 14px',
                     fontSize: '0.85rem',
@@ -749,12 +749,12 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
         }}>
           <div style={{
             background: 'var(--color-surface, #1e222b)',
-            border: '1px solid var(--color-border, #333a48)',
+            border: '1px solid var(--color-border)',
             borderRadius: '10px',
             width: '100%',
             maxWidth: '440px',
             padding: '20px',
-            color: '#fff'
+            color: 'var(--color-text)'
           }}>
             <h4 style={{ margin: '0 0 6px', fontSize: '1.1rem', color: '#a855f7' }}>Perform Audit Reversal</h4>
             <p style={{ margin: '0 0 14px', fontSize: '0.85rem', color: '#94a3b8' }}>
@@ -772,9 +772,9 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
                   width: '100%',
                   padding: '8px 10px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.85rem'
                 }}
               />
@@ -785,8 +785,8 @@ export const ExpenseWorkspaceModal: React.FC<ExpenseWorkspaceModalProps> = ({
                   onClick={() => setShowReverseModal(false)}
                   style={{
                     background: 'transparent',
-                    border: '1px solid var(--color-border, #333a48)',
-                    color: '#fff',
+                    border: '1px solid var(--color-border)',
+                    color: 'var(--color-text)',
                     borderRadius: '6px',
                     padding: '8px 14px',
                     fontSize: '0.85rem',

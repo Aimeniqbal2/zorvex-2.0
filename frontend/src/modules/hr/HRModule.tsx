@@ -21,9 +21,13 @@ import { OvertimeList } from './components/OvertimeList';
 import { CompanyPayrollPolicyForm } from './components/CompanyPayrollPolicyForm';
 import { AttendanceRegisterView } from './components/AttendanceRegisterView';
 import { PayslipReportView } from './components/PayslipReportView';
+import { FullAndFinalWorkspace } from './components/FullAndFinalWorkspace';
+import { SalaryHoldsTab } from '../../industries/security/finance/components/SalaryHoldsTab';
 
 type TabId = 
     | 'EMPLOYEES'
+    | 'FULL_AND_FINAL'
+    | 'HOLD_SALARIES'
     | 'RECRUITMENT'
     | 'DESIGNATIONS'
     | 'DEPARTMENTS'
@@ -60,6 +64,10 @@ export const HRModule: React.FC<HRModuleProps> = ({ isSecurity: propIsSecurity }
         switch (activeTab) {
             case 'EMPLOYEES':
                 return <EmployeeList key={`${company?.id || 'emp'}-${isSecurity ? 'sec' : 'univ'}`} isSecurity={isSecurity} />;
+            case 'FULL_AND_FINAL':
+                return <FullAndFinalWorkspace />;
+            case 'HOLD_SALARIES':
+                return <SalaryHoldsTab readOnly={true} />;
             case 'RECRUITMENT':
                 return <RecruitmentList />;
             case 'DESIGNATIONS':
@@ -119,6 +127,8 @@ export const HRModule: React.FC<HRModuleProps> = ({ isSecurity: propIsSecurity }
     const tabs: Array<{ id: TabId; label: string; icon: string }> = isSecurity
         ? [
             { id: 'EMPLOYEES', label: 'Guards & Staff', icon: 'bx-group' },
+            { id: 'FULL_AND_FINAL', label: 'Full & Final Settlement', icon: 'bx-check-double' },
+            { id: 'HOLD_SALARIES', label: 'Hold Salaries (View Only)', icon: 'bx-lock-alt' },
             { id: 'ATTENDANCE_REGISTER', label: 'Attendance Register', icon: 'bx-calendar-event' },
             { id: 'PAYSLIP_REPORT', label: 'Pay Slips Report', icon: 'bx-receipt' },
             { id: 'RECRUITMENT', label: 'Recruitment', icon: 'bx-user-plus' },

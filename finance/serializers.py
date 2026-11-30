@@ -12,7 +12,7 @@ from .models import (
     PayrollAccountingIntegration, PayrollEmployeeFinanceSnapshot, PayrollAccountMapping,
     EmployeePaymentDestination, SalaryPaymentBatch, SalaryPaymentBatchLine, PayrollDisbursementProviderConfig,
     FinancePaymentMode, SalarySheet, SalarySheetLine,
-    AdvanceSheet, AdvanceSheetLine,
+    AdvanceSheet, AdvanceSheetLine, SalaryHold,
     TaxAuthority, CompanyTaxProfile, TaxPeriod, TaxTransaction,
     ClientWithholdingCertificate, VendorWithholdingRecord, TaxPaymentVoucher, TaxAdjustment,
     AllocationProfile, CashCount, SubledgerReconciliationSnapshot, ControlException
@@ -791,8 +791,11 @@ class TaxTransactionSerializer(BaseTenantSerializer):
 class ClientWithholdingCertificateSerializer(BaseTenantSerializer):
     client_name = serializers.CharField(source='client.name', read_only=True)
     invoice_number = serializers.CharField(source='client_invoice.invoice_number', read_only=True)
+    receipt_number = serializers.CharField(source='receipt.receipt_number', read_only=True)
+    billing_month = serializers.CharField(source='client_invoice.billing_month', read_only=True)
     tax_code_name = serializers.CharField(source='tax_code.name', read_only=True)
     verified_by_name = serializers.SerializerMethodField()
+    confirmed_by_name = serializers.SerializerMethodField()
 
     class Meta:
         model = ClientWithholdingCertificate
@@ -801,6 +804,40 @@ class ClientWithholdingCertificateSerializer(BaseTenantSerializer):
     def get_verified_by_name(self, obj):
         if obj.verified_by:
             return obj.verified_by.get_full_name() or obj.verified_by.username or obj.verified_by.email
+        return None
+
+    def get_confirmed_by_name(self, obj):
+        if obj.confirmed_by:
+            return obj.confirmed_by.get_full_name() or obj.confirmed_by.username or obj.confirmed_by.email
+        return None
+
+
+from .models import SalesTaxSplitRecord
+
+
+class SalesTaxSplitRecordSerializer(BaseTenantSerializer):
+    client_name = serializers.CharField(source='client.name', read_only=True)
+    invoice_number = serializers.CharField(source='invoice.invoice_number', read_only=True)
+    billing_month = serializers.CharField(source='invoice.billing_month', read_only=True)
+    period_start = serializers.DateField(source='invoice.period_start', read_only=True)
+    period_end = serializers.DateField(source='invoice.period_end', read_only=True)
+    receipt_number = serializers.CharField(source='receipt.receipt_number', read_only=True)
+    treasury_account_title = serializers.CharField(source='treasury_account.account_title', read_only=True)
+    recorded_by_name = serializers.SerializerMethodField()
+    confirmed_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SalesTaxSplitRecord
+        fields = '__all__'
+
+    def get_recorded_by_name(self, obj):
+        if obj.recorded_by:
+            return obj.recorded_by.get_full_name() or obj.recorded_by.username or obj.recorded_by.email
+        return None
+
+    def get_confirmed_by_name(self, obj):
+        if obj.confirmed_by:
+            return obj.confirmed_by.get_full_name() or obj.confirmed_by.username or obj.confirmed_by.email
         return None
 
 
@@ -943,6 +980,36 @@ class SalarySheetDetailSerializer(BaseTenantSerializer):
         return SalarySheetService.get_company_branding(obj.company)
 
 
+class SalaryHoldSerializer(BaseTenantSerializer):
+    employee_name = serializers.SerializerMethodField()
+    employee_code = serializers.SerializerMethodField()
+    designation_name = serializers.CharField(source='employee.designation.name', read_only=True)
+    held_by_name = serializers.SerializerMethodField()
+    released_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SalaryHold
+        fields = '__all__'
+
+    def get_employee_name(self, obj):
+        return f"{obj.employee.first_name} {obj.employee.last_name}".strip() if obj.employee else ''
+
+    def get_employee_code(self, obj):
+        if not obj.employee:
+            return ''
+        return getattr(obj.employee, 'display_code', None) or obj.employee.employee_code or str(obj.employee_id)[:8]
+
+    def get_held_by_name(self, obj):
+        if obj.held_by:
+            return obj.held_by.get_full_name() or obj.held_by.username or obj.held_by.email
+        return None
+
+    def get_released_by_name(self, obj):
+        if obj.released_by:
+            return obj.released_by.get_full_name() or obj.released_by.username or obj.released_by.email
+        return None
+
+
 class AdvanceSheetLineSerializer(BaseTenantSerializer):
     voucher_number = serializers.CharField(source='voucher.voucher_number', read_only=True)
     treasury_account_title = serializers.CharField(source='treasury_account.account_title', read_only=True)
@@ -987,6 +1054,36 @@ class AdvanceSheetDetailSerializer(AdvanceSheetListSerializer):
     def get_branding(self, obj):
         from finance.services.salary_sheet_service import SalarySheetService
         return SalarySheetService.get_company_branding(obj.company)
+
+
+class SalaryHoldSerializer(BaseTenantSerializer):
+    employee_name = serializers.SerializerMethodField()
+    employee_code = serializers.SerializerMethodField()
+    designation_name = serializers.CharField(source='employee.designation.name', read_only=True)
+    held_by_name = serializers.SerializerMethodField()
+    released_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SalaryHold
+        fields = '__all__'
+
+    def get_employee_name(self, obj):
+        return f"{obj.employee.first_name} {obj.employee.last_name}".strip() if obj.employee else ''
+
+    def get_employee_code(self, obj):
+        if not obj.employee:
+            return ''
+        return getattr(obj.employee, 'display_code', None) or obj.employee.employee_code or str(obj.employee_id)[:8]
+
+    def get_held_by_name(self, obj):
+        if obj.held_by:
+            return obj.held_by.get_full_name() or obj.held_by.username or obj.held_by.email
+        return None
+
+    def get_released_by_name(self, obj):
+        if obj.released_by:
+            return obj.released_by.get_full_name() or obj.released_by.username or obj.released_by.email
+        return None
 
 
 

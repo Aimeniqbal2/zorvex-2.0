@@ -7,6 +7,7 @@ import { OperationsPerformanceTab } from './components/OperationsPerformanceTab'
 import { ApprovalsHubTab } from './components/ApprovalsHubTab';
 import { GrowthAdvisorTab } from './components/GrowthAdvisorTab';
 import { YearlyDrillDownTab } from './components/YearlyDrillDownTab';
+import { BlacklistRegistryTab } from './components/BlacklistRegistryTab';
 
 export const ExecutiveCommandModule: React.FC = () => {
     const today = new Date();
@@ -41,6 +42,7 @@ export const ExecutiveCommandModule: React.FC = () => {
         { id: 'financial', label: 'Financial Margins', subtitle: 'Contract Profitability', icon: 'bx-trending-up' },
         { id: 'operations', label: 'Workforce & Ops', subtitle: 'Deployments & Rosters', icon: 'bx-shield-quarter' },
         { id: 'approvals', label: 'CEO Approvals', subtitle: 'Governance & Sanctions', icon: 'bx-check-double', badge: data?.approvals_queue?.length },
+        { id: 'blacklist', label: 'Blacklisted Staff', subtitle: 'Delist & Rehire Control', icon: 'bx-shield-x', badge: data?.blacklist_summary?.active_count },
         { id: 'growth_advisor', label: 'Growth Advisor', subtitle: 'AI Diagnostics', icon: 'bx-bulb', highlight: true, badge: data?.growth_advisor?.length ? `${data.growth_advisor.length}` : undefined },
         { id: 'yearly_matrix', label: '12M Trajectory', subtitle: 'Audit Matrix', icon: 'bx-calendar-alt' }
     ];
@@ -332,6 +334,13 @@ export const ExecutiveCommandModule: React.FC = () => {
                     {activeTab === 'financial' && <FinancialTrajectoryTab data={data} />}
                     {activeTab === 'operations' && <OperationsPerformanceTab data={data} />}
                     {activeTab === 'approvals' && <ApprovalsHubTab approvals={data.approvals_queue} onRefresh={loadData} />}
+                    {activeTab === 'blacklist' && (
+                        <BlacklistRegistryTab
+                            records={data.blacklisted_employees || []}
+                            summary={data.blacklist_summary}
+                            onRefresh={loadData}
+                        />
+                    )}
                     {activeTab === 'growth_advisor' && <GrowthAdvisorTab recommendations={data.growth_advisor} />}
                     {activeTab === 'yearly_matrix' && <YearlyDrillDownTab data={data} />}
                 </div>

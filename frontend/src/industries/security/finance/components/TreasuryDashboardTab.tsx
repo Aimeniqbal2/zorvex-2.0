@@ -169,7 +169,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
       {/* Header & Quick Action Bar */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
         <div>
-          <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: '#f8fafc' }}>
+          <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: 'var(--color-text)' }}>
             Treasury & Liquidity Command Center
           </h2>
           <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#94a3b8' }}>
@@ -201,9 +201,9 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
             style={{
               padding: '8px 14px',
               borderRadius: '6px',
-              background: 'rgba(255,255,255,0.06)',
+              background: 'var(--color-surface-secondary)',
               color: '#e2e8f0',
-              border: '1px solid rgba(255,255,255,0.12)',
+              border: '1px solid var(--color-border)',
               fontWeight: 500,
               fontSize: '13px',
               cursor: 'pointer',
@@ -266,7 +266,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
       {/* KPI Cards Grid */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
         {/* Total Liquidity */}
-        <div style={{ background: '#1e293b', padding: '16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ background: 'var(--color-surface)', padding: '16px', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
           <div style={{ fontSize: '12px', color: '#94a3b8', fontWeight: 500 }}>Total Treasury Liquidity</div>
           <div style={{ fontSize: '22px', fontWeight: 700, color: '#38bdf8', marginTop: '6px' }}>
             PKR {data?.total_liquidity?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0.00'}
@@ -275,7 +275,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
         </div>
 
         {/* Bank Total */}
-        <div style={{ background: '#1e293b', padding: '16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ background: 'var(--color-surface)', padding: '16px', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
           <div style={{ fontSize: '12px', color: '#94a3b8', fontWeight: 500 }}>Commercial Banks</div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: '#4ade80', marginTop: '6px' }}>
             PKR {data?.bank_total?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0.00'}
@@ -284,7 +284,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
         </div>
 
         {/* Cash & Petty Cash Total */}
-        <div style={{ background: '#1e293b', padding: '16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ background: 'var(--color-surface)', padding: '16px', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
           <div style={{ fontSize: '12px', color: '#94a3b8', fontWeight: 500 }}>Cash & Petty Floats</div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: '#fbbf24', marginTop: '6px' }}>
             PKR {((data?.cash_total || 0) + (data?.petty_cash_total || 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -293,7 +293,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
         </div>
 
         {/* Uncleared Cheques */}
-        <div style={{ background: '#1e293b', padding: '16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ background: 'var(--color-surface)', padding: '16px', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
           <div style={{ fontSize: '12px', color: '#94a3b8', fontWeight: 500 }}>Uncleared Cheques Float</div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: '#c084fc', marginTop: '6px' }}>
             PKR {data?.uncleared_cheques_amount?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0.00'}
@@ -307,7 +307,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
       {/* Treasury Accounts Overview Grid */}
       <div>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-          <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: '#f8fafc' }}>
+          <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: 'var(--color-text)' }}>
             Treasury Accounts & Running Balances
           </h3>
           <span style={{ fontSize: '12px', color: '#94a3b8' }}>
@@ -322,9 +322,9 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
               <div
                 key={acc.id}
                 style={{
-                  background: '#1e293b',
+                  background: 'var(--color-surface)',
                   borderRadius: '8px',
-                  border: '1px solid rgba(255,255,255,0.08)',
+                  border: '1px solid var(--color-border)',
                   padding: '18px',
                   display: 'flex',
                   flexDirection: 'column',
@@ -336,7 +336,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                     <div>
-                      <div style={{ fontSize: '14px', fontWeight: 600, color: '#f8fafc' }}>{acc.account_title}</div>
+                      <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text)' }}>{acc.account_title}</div>
                       <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '2px' }}>
                         {acc.bank_name ? `${acc.bank_name} • ` : ''}{acc.account_number || acc.account_type_display}
                       </div>
@@ -359,7 +359,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                             : acc.account_type === 'PETTY_CASH'
                             ? '#fbbf24'
                             : '#34d399',
-                        border: '1px solid rgba(255,255,255,0.08)'
+                        border: '1px solid var(--color-border)'
                       }}
                     >
                       {acc.account_type_display}
@@ -383,7 +383,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--color-border)', paddingTop: '12px' }}>
                   <div style={{ fontSize: '11px', color: acc.is_opening_balance_locked ? '#10b981' : '#eab308' }}>
                     {acc.is_opening_balance_locked ? '🔒 OB Initialized' : '⚠️ OB Unlocked'}
                   </div>
@@ -410,10 +410,10 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
       </div>
 
       {/* Recent Treasury Transactions Table */}
-      <div style={{ background: '#1e293b', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', padding: '20px' }}>
+      <div style={{ background: 'var(--color-surface)', borderRadius: '8px', border: '1px solid var(--color-border)', padding: '20px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: '#f8fafc' }}>
+            <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: 'var(--color-text)' }}>
               Recent Operational Movements
             </h3>
             <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: '#94a3b8' }}>
@@ -425,7 +425,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left' }}>
             <thead>
-              <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', color: '#94a3b8', fontSize: '12px' }}>
+              <tr style={{ borderBottom: '1px solid var(--color-border)', color: '#94a3b8', fontSize: '12px' }}>
                 <th style={{ padding: '10px 12px' }}>Date</th>
                 <th style={{ padding: '10px 12px' }}>Account</th>
                 <th style={{ padding: '10px 12px' }}>Type</th>
@@ -439,9 +439,9 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
             <tbody>
               {data?.recent_transactions && data.recent_transactions.length > 0 ? (
                 data.recent_transactions.map((tx) => (
-                  <tr key={tx.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                  <tr key={tx.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                     <td style={{ padding: '10px 12px', color: '#e2e8f0', whiteSpace: 'nowrap' }}>{tx.date}</td>
-                    <td style={{ padding: '10px 12px', color: '#f8fafc', fontWeight: 500 }}>{tx.account_title}</td>
+                    <td style={{ padding: '10px 12px', color: 'var(--color-text)', fontWeight: 500 }}>{tx.account_title}</td>
                     <td style={{ padding: '10px 12px' }}>
                       <span
                         style={{
@@ -458,7 +458,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                     <td style={{ padding: '10px 12px', color: '#94a3b8' }}>
                       {tx.voucher_number || tx.reference || '—'}
                     </td>
-                    <td style={{ padding: '10px 12px', color: '#cbd5e1', maxWidth: '240px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <td style={{ padding: '10px 12px', color: 'var(--color-text-muted)', maxWidth: '240px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {tx.description || '—'}
                     </td>
                     <td style={{ padding: '10px 12px', textAlign: 'right', color: '#4ade80', fontWeight: 600 }}>
@@ -501,9 +501,9 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
         >
           <div
             style={{
-              background: '#0f172a',
+              background: 'var(--color-background)',
               borderRadius: '10px',
-              border: '1px solid rgba(255,255,255,0.12)',
+              border: '1px solid var(--color-border)',
               width: '100%',
               maxWidth: '900px',
               maxHeight: '90vh',
@@ -514,9 +514,9 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
             }}
           >
             {/* Statement Header */}
-            <div style={{ padding: '20px', borderBottom: '1px solid rgba(255,255,255,0.08)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ padding: '20px', borderBottom: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#f8fafc' }}>
+                <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: 'var(--color-text)' }}>
                   Account Statement Ledger
                 </h3>
                 <div style={{ fontSize: '13px', color: '#94a3b8', marginTop: '3px' }}>
@@ -538,20 +538,20 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
             </div>
 
             {/* Filter Bar & Summary */}
-            <div style={{ padding: '16px 20px', background: '#1e293b', borderBottom: '1px solid rgba(255,255,255,0.08)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+            <div style={{ padding: '16px 20px', background: 'var(--color-surface)', borderBottom: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                 <input
                   type="date"
                   value={stmtStartDate}
                   onChange={(e) => setStmtStartDate(e.target.value)}
-                  style={{ padding: '6px 10px', borderRadius: '5px', background: '#0f172a', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '12px' }}
+                  style={{ padding: '6px 10px', borderRadius: '5px', background: 'var(--color-background)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '12px' }}
                 />
                 <span style={{ color: '#64748b' }}>to</span>
                 <input
                   type="date"
                   value={stmtEndDate}
                   onChange={(e) => setStmtEndDate(e.target.value)}
-                  style={{ padding: '6px 10px', borderRadius: '5px', background: '#0f172a', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '12px' }}
+                  style={{ padding: '6px 10px', borderRadius: '5px', background: 'var(--color-background)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '12px' }}
                 />
                 <button
                   onClick={handleApplyStmtFilter}
@@ -584,7 +584,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
               ) : (
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
                   <thead>
-                    <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', color: '#94a3b8', fontSize: '12px' }}>
+                    <tr style={{ borderBottom: '1px solid var(--color-border)', color: '#94a3b8', fontSize: '12px' }}>
                       <th style={{ padding: '8px' }}>Date</th>
                       <th style={{ padding: '8px' }}>Type</th>
                       <th style={{ padding: '8px' }}>Reference</th>
@@ -596,8 +596,8 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                   </thead>
                   <tbody>
                     {statementData.transactions.map((tx) => (
-                      <tr key={tx.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                        <td style={{ padding: '8px', color: '#cbd5e1' }}>{tx.date}</td>
+                      <tr key={tx.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
+                        <td style={{ padding: '8px', color: 'var(--color-text-muted)' }}>{tx.date}</td>
                         <td style={{ padding: '8px' }}>
                           <span style={{ fontSize: '11px', padding: '2px 6px', borderRadius: '4px', background: tx.transaction_type.includes('IN') ? 'rgba(34,197,94,0.15)' : 'rgba(239,68,68,0.15)', color: tx.transaction_type.includes('IN') ? '#4ade80' : '#f87171' }}>
                             {tx.transaction_type_display}
@@ -627,8 +627,8 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
       {/* Contra Transfer Modal */}
       {showContraModal && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 1000, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '24px' }}>
-          <div style={{ background: '#0f172a', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.12)', width: '100%', maxWidth: '520px', padding: '24px' }}>
-            <h3 style={{ margin: '0 0 16px 0', fontSize: '18px', fontWeight: 700, color: '#f8fafc' }}>
+          <div style={{ background: 'var(--color-background)', borderRadius: '10px', border: '1px solid var(--color-border)', width: '100%', maxWidth: '520px', padding: '24px' }}>
+            <h3 style={{ margin: '0 0 16px 0', fontSize: '18px', fontWeight: 700, color: 'var(--color-text)' }}>
               Create Contra Transfer
             </h3>
             {contraError && (
@@ -643,7 +643,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                   value={contraFromAccount}
                   onChange={(e) => setContraFromAccount(e.target.value)}
                   required
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                 >
                   <option value="">Select source account...</option>
                   {data?.accounts.map((acc) => (
@@ -660,7 +660,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                   value={contraToAccount}
                   onChange={(e) => setContraToAccount(e.target.value)}
                   required
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                 >
                   <option value="">Select destination account...</option>
                   {data?.accounts.map((acc) => (
@@ -681,7 +681,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                     onChange={(e) => setContraAmount(e.target.value)}
                     required
                     placeholder="0.00"
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                   />
                 </div>
                 <div>
@@ -691,7 +691,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                     value={contraDate}
                     onChange={(e) => setContraDate(e.target.value)}
                     required
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                   />
                 </div>
               </div>
@@ -703,7 +703,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                   value={contraRef}
                   onChange={(e) => setContraRef(e.target.value)}
                   placeholder="e.g. CHQ-881290 or ATM-WITHDRAW"
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                 />
               </div>
 
@@ -714,7 +714,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                   onChange={(e) => setContraDesc(e.target.value)}
                   placeholder="Reason for transfer (e.g. Petty cash float replenishment)..."
                   rows={2}
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                 />
               </div>
 
@@ -722,7 +722,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                 <button
                   type="button"
                   onClick={() => setShowContraModal(false)}
-                  style={{ padding: '8px 14px', borderRadius: '6px', background: 'transparent', border: '1px solid rgba(255,255,255,0.15)', color: '#94a3b8', cursor: 'pointer' }}
+                  style={{ padding: '8px 14px', borderRadius: '6px', background: 'transparent', border: '1px solid var(--color-border)', color: '#94a3b8', cursor: 'pointer' }}
                 >
                   Cancel
                 </button>
@@ -742,8 +742,8 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
       {/* Opening Balance Modal */}
       {showOpeningModal && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 1000, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '24px' }}>
-          <div style={{ background: '#0f172a', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.12)', width: '100%', maxWidth: '480px', padding: '24px' }}>
-            <h3 style={{ margin: '0 0 8px 0', fontSize: '18px', fontWeight: 700, color: '#f8fafc' }}>
+          <div style={{ background: 'var(--color-background)', borderRadius: '10px', border: '1px solid var(--color-border)', width: '100%', maxWidth: '480px', padding: '24px' }}>
+            <h3 style={{ margin: '0 0 8px 0', fontSize: '18px', fontWeight: 700, color: 'var(--color-text)' }}>
               Initialize Opening Balance
             </h3>
             <p style={{ margin: '0 0 16px 0', fontSize: '12px', color: '#94a3b8' }}>
@@ -761,7 +761,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                   value={openingAccountId}
                   onChange={(e) => setOpeningAccountId(e.target.value)}
                   required
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                 >
                   <option value="">Select account...</option>
                   {data?.accounts
@@ -784,7 +784,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                     onChange={(e) => setOpeningAmount(e.target.value)}
                     required
                     placeholder="0.00"
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                   />
                 </div>
                 <div>
@@ -794,7 +794,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                     value={openingDate}
                     onChange={(e) => setOpeningDate(e.target.value)}
                     required
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                   />
                 </div>
               </div>
@@ -806,7 +806,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                   value={openingRef}
                   onChange={(e) => setOpeningRef(e.target.value)}
                   placeholder="e.g. Audit Confirmed 2026 Opening Balance"
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#1e293b', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: '13px' }}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: 'var(--color-surface)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--color-text)', fontSize: '13px' }}
                 />
               </div>
 
@@ -814,7 +814,7 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                 <button
                   type="button"
                   onClick={() => setShowOpeningModal(false)}
-                  style={{ padding: '8px 14px', borderRadius: '6px', background: 'transparent', border: '1px solid rgba(255,255,255,0.15)', color: '#94a3b8', cursor: 'pointer' }}
+                  style={{ padding: '8px 14px', borderRadius: '6px', background: 'transparent', border: '1px solid var(--color-border)', color: '#94a3b8', cursor: 'pointer' }}
                 >
                   Cancel
                 </button>

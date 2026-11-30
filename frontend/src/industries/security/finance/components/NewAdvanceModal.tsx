@@ -109,13 +109,13 @@ export const NewAdvanceModal: React.FC<NewAdvanceModalProps> = ({
     }}>
       <div style={{
         background: 'var(--color-surface, #1e222b)',
-        border: '1px solid var(--color-border, #333a48)',
+        border: '1px solid var(--color-border)',
         borderRadius: '12px',
         width: '100%',
         maxWidth: '580px',
         maxHeight: '90vh',
         overflowY: 'auto',
-        color: 'var(--color-text, #fff)',
+        color: 'var(--color-text)',
         boxShadow: '0 20px 40px rgba(0,0,0,0.5)',
         display: 'flex',
         flexDirection: 'column'
@@ -123,14 +123,14 @@ export const NewAdvanceModal: React.FC<NewAdvanceModalProps> = ({
         {/* Header */}
         <div style={{
           padding: '20px 24px',
-          borderBottom: '1px solid var(--color-border, #333a48)',
+          borderBottom: '1px solid var(--color-border)',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center'
         }}>
           <div>
             <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 600 }}>Request Employee Advance</h3>
-            <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--color-text-secondary, #94a3b8)' }}>
+            <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
               Operational floats, salary advances, and site deployment advances.
             </p>
           </div>
@@ -139,7 +139,7 @@ export const NewAdvanceModal: React.FC<NewAdvanceModalProps> = ({
             style={{
               background: 'transparent',
               border: 'none',
-              color: 'var(--color-text-secondary, #94a3b8)',
+              color: 'var(--color-text-muted)',
               fontSize: '1.5rem',
               cursor: 'pointer',
               lineHeight: 1
@@ -179,9 +179,9 @@ export const NewAdvanceModal: React.FC<NewAdvanceModalProps> = ({
                   padding: '7px 10px',
                   marginBottom: '6px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.82rem',
                   boxSizing: 'border-box'
                 }}
@@ -194,9 +194,9 @@ export const NewAdvanceModal: React.FC<NewAdvanceModalProps> = ({
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.9rem'
                 }}
               >
@@ -220,9 +220,9 @@ export const NewAdvanceModal: React.FC<NewAdvanceModalProps> = ({
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.9rem'
                 }}
               >
@@ -252,9 +252,9 @@ export const NewAdvanceModal: React.FC<NewAdvanceModalProps> = ({
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.9rem'
                 }}
               />
@@ -271,9 +271,9 @@ export const NewAdvanceModal: React.FC<NewAdvanceModalProps> = ({
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.9rem'
                 }}
               >
@@ -305,7 +305,7 @@ export const NewAdvanceModal: React.FC<NewAdvanceModalProps> = ({
                 />
                 <span>Auto-deduct from next payroll salary once disbursed (PAID)</span>
               </label>
-              <span style={{ color: '#cbd5e1', fontSize: '0.75rem' }}>
+              <span style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>
                 Once approved & disbursed, this advance automatically deducts in the payroll month matching <strong>Expected Settlement Date</strong> (or <strong>Advance Date</strong> if left blank). For monthly installments, leave this unchecked or create recurring Advance Recovery deductions.
               </span>
             </div>
@@ -324,9 +324,9 @@ export const NewAdvanceModal: React.FC<NewAdvanceModalProps> = ({
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.9rem'
                 }}
               />
@@ -344,9 +344,9 @@ export const NewAdvanceModal: React.FC<NewAdvanceModalProps> = ({
                   width: '100%',
                   padding: '10px 12px',
                   borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333a48)',
-                  background: 'var(--color-background, #14171f)',
-                  color: '#fff',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-background)',
+                  color: 'var(--color-text)',
                   fontSize: '0.9rem'
                 }}
               />
@@ -366,9 +366,9 @@ export const NewAdvanceModal: React.FC<NewAdvanceModalProps> = ({
                 width: '100%',
                 padding: '10px 12px',
                 borderRadius: '6px',
-                border: '1px solid var(--color-border, #333a48)',
-                background: 'var(--color-background, #14171f)',
-                color: '#fff',
+                border: '1px solid var(--color-border)',
+                background: 'var(--color-background)',
+                color: 'var(--color-text)',
                 fontSize: '0.9rem',
                 resize: 'vertical'
               }}
@@ -382,16 +382,16 @@ export const NewAdvanceModal: React.FC<NewAdvanceModalProps> = ({
             gap: '12px',
             marginTop: '12px',
             paddingTop: '16px',
-            borderTop: '1px solid var(--color-border, #333a48)'
+            borderTop: '1px solid var(--color-border)'
           }}>
             <button
               type="button"
               onClick={onClose}
               style={{
                 background: 'transparent',
-                border: '1px solid var(--color-border, #333a48)',
+                border: '1px solid var(--color-border)',
                 borderRadius: '6px',
-                color: 'var(--color-text, #fff)',
+                color: 'var(--color-text)',
                 padding: '10px 18px',
                 fontSize: '0.9rem',
                 cursor: 'pointer'

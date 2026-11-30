@@ -116,7 +116,7 @@ class ExecutiveFinanceDashboardService:
         # 1. P&L Overview (from GL SQL aggregation, with Billing/Operations fallback)
         pnl = FinancialStatementsService.get_profit_and_loss(company, start_date=start_date, end_date=end_date)
         totals = pnl.get('totals', {})
-        revenue_this_period = Decimal(str(totals.get('total_revenue', 0)))
+        gross_revenue_period = Decimal(str(totals.get('total_revenue', 0)))
         gross_profit = Decimal(str(totals.get('gross_profit', 0)))
         net_profit = Decimal(str(totals.get('net_profit', 0)))
         gross_margin_pct = Decimal(str(totals.get('gross_margin_pct', 0)))
@@ -124,7 +124,7 @@ class ExecutiveFinanceDashboardService:
         opex = Decimal(str(totals.get('total_operating_expenses', 0)))
 
         # Live subledger fallback if GL journals haven't been posted yet
-        if revenue_this_period == Decimal('0.0000'):
+        if gross_revenue_period == Decimal('0.0000'):
             invoiced_rev = ClientInvoice.objects.filter(
                 company=company,
                 is_deleted=False,
@@ -140,16 +140,35 @@ class ExecutiveFinanceDashboardService:
                     status__in=['ISSUED', 'SENT', 'PARTIALLY_PAID', 'PAID'],
                     billing_month=bm
                 ).aggregate(s=Sum('subtotal'))['s'] or Decimal('0.0000')
-            revenue_this_period = invoiced_rev
+            gross_revenue_period = invoiced_rev
 
-        # 2. Receivables Overview (single SQL aggregate)
+        # Subtract confirmed Client-Deducted WHT from Company Revenue
+        # (If WHT toggle was not activated in Recovery, withheld_amount == 0 so revenue remains intact)
+        wht_deducted_period = ClientReceipt.objects.filter(
+            company=company,
+            receipt_date__gte=start_date,
+            receipt_date__lte=end_date,
+            status='POSTED',
+            wht_deducted=True,
+            is_deleted=False,
+        ).aggregate(w=Sum('withheld_amount'))['w'] or Decimal('0.0000')
+        revenue_this_period = max(Decimal('0.0000'), gross_revenue_period - wht_deducted_period)
+        if wht_deducted_period > Decimal('0.0000') and gross_revenue_period > Decimal('0.0000') and totals.get('total_revenue', 0):
+            gross_profit = max(Decimal('0.0000'), gross_profit - wht_deducted_period)
+            net_profit = net_profit - wht_deducted_period
+            if revenue_this_period > Decimal('0.0000'):
+                gross_margin_pct = ((gross_profit / revenue_this_period) * Decimal('100')).quantize(Decimal('0.01'))
+                net_margin_pct = ((net_profit / revenue_this_period) * Decimal('100')).quantize(Decimal('0.01'))
+
+        # 2. Receivables Overview (single SQL aggregate, net of Cash Paid + Confirmed WHT + Settled Sales Tax)
+        settled_expr = F('paid_amount') + F('withheld_amount') + F('client_st_settled_amount') + F('company_st_settled_amount') + F('company_st_settled_amount')
         ar_agg = ClientInvoice.objects.filter(
             company=company,
             is_deleted=False,
             status__in=['ISSUED', 'SENT', 'PARTIALLY_PAID']
         ).aggregate(
-            total_ar=Sum(F('grand_total') - F('paid_amount')),
-            overdue_ar=Sum(F('grand_total') - F('paid_amount'), filter=Q(due_date__lt=date.today())),
+            total_ar=Sum(F('grand_total') - settled_expr),
+            overdue_ar=Sum(F('grand_total') - settled_expr, filter=Q(due_date__lt=date.today())),
         )
         total_ar = ar_agg['total_ar'] or Decimal('0.0000')
         overdue_ar = ar_agg['overdue_ar'] or Decimal('0.0000')
@@ -256,6 +275,8 @@ class ExecutiveFinanceDashboardService:
                 'period_close_status': period_close_status
             },
             'kpis': {
+                'gross_billing_revenue': gross_revenue_period,
+                'wht_deducted_period': wht_deducted_period,
                 'revenue_this_period': revenue_this_period,
                 'gross_profit': gross_profit,
                 'net_profit': net_profit,
@@ -289,9 +310,10 @@ class ExecutiveFinanceDashboardService:
         Returns statuses: HEALTHY, ATTENTION, CRITICAL.
         """
         total_cash = BankAccount.objects.filter(company=company, is_deleted=False).aggregate(s=Sum('current_balance'))['s'] or Decimal('0.0000')
+        settled_expr = F('paid_amount') + F('withheld_amount') + F('client_st_settled_amount') + F('company_st_settled_amount')
         ar_agg = ClientInvoice.objects.filter(company=company, is_deleted=False).aggregate(
-            total_ar=Sum(F('grand_total') - F('paid_amount')),
-            overdue_ar=Sum(F('grand_total') - F('paid_amount'), filter=Q(due_date__lt=date.today(), status__in=['ISSUED', 'PARTIALLY_PAID'])),
+            total_ar=Sum(F('grand_total') - settled_expr),
+            overdue_ar=Sum(F('grand_total') - settled_expr, filter=Q(due_date__lt=date.today(), status__in=['ISSUED', 'PARTIALLY_PAID'])),
         )
         total_ar = ar_agg['total_ar'] or Decimal('0.0000')
         overdue_ar = ar_agg['overdue_ar'] or Decimal('0.0000')

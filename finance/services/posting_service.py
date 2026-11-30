@@ -454,7 +454,9 @@ class AccountingPostingService:
                 })
         else:
             # Fallback single revenue line
-            subtotal = getattr(invoice, 'subtotal', invoice.total_amount)
+            subtotal = getattr(invoice, 'subtotal', None)
+            if subtotal is None:
+                subtotal = getattr(invoice, 'total_amount', Decimal('0.0000'))
             lines.append({
                 'account': rev_default,
                 'debit': Decimal('0.0000'),
@@ -527,18 +529,24 @@ class AccountingPostingService:
         posting_date = getattr(receipt, 'receipt_date', None) or timezone.now().date()
         received_amt = Decimal(str(getattr(receipt, 'amount', '0.0000'))).quantize(Decimal('0.0001'))
         wht_amt = Decimal(str(getattr(receipt, 'withheld_amount', getattr(receipt, 'withholding_amount', '0.0000')))).quantize(Decimal('0.0001'))
-        gross_settled = received_amt + wht_amt
+        client_st_amt = Decimal(str(getattr(receipt, 'client_st_settled_amount', '0.0000'))).quantize(Decimal('0.0001'))
+        company_st_amt = Decimal(str(getattr(receipt, 'company_st_settled_amount', '0.0000'))).quantize(Decimal('0.0001'))
+        gross_settled = received_amt + wht_amt + client_st_amt + company_st_amt
 
-        lines = [
-            {
+        tax_pay_acc = (config.tax_payable_account if config and config.tax_payable_account else
+                       ChartOfAccount.objects.filter(company=company, account_code='2300', is_active=True).first())
+
+        lines = []
+        if received_amt > Decimal('0.0000'):
+            ref_lbl = receipt.receipt_number or getattr(receipt, 'reference_number', '') or getattr(receipt, 'reference', '')
+            lines.append({
                 'account': treasury_gl,
                 'debit': received_amt,
                 'credit': Decimal('0.0000'),
-                'description': f"Funds Received: {receipt.receipt_number or receipt.reference}",
+                'description': f"Funds Received: {ref_lbl}",
                 'crm_entity': client_entity,
                 'source_line_reference': 'BANK_RECEIPT'
-            }
-        ]
+            })
 
         if wht_amt > Decimal('0.0000'):
             if not wht_rec_acc:
@@ -550,6 +558,30 @@ class AccountingPostingService:
                 'description': f"Client Tax Deduction WHT: {receipt.receipt_number}",
                 'crm_entity': client_entity,
                 'source_line_reference': 'WHT_RECEIVABLE'
+            })
+
+        if client_st_amt > Decimal('0.0000'):
+            if not tax_pay_acc:
+                raise ValidationError("Tax Payable control account (2300) is required for Client Sales Tax settlement.")
+            lines.append({
+                'account': tax_pay_acc,
+                'debit': client_st_amt,
+                'credit': Decimal('0.0000'),
+                'description': f"Client Direct Sales Tax Deposit Clearing: {receipt.receipt_number}",
+                'crm_entity': client_entity,
+                'source_line_reference': 'CLIENT_ST_DIRECT'
+            })
+
+        if company_st_amt > Decimal('0.0000'):
+            if not tax_pay_acc:
+                raise ValidationError("Tax Payable control account (2300) is required for Company Sales Tax AR settlement.")
+            lines.append({
+                'account': tax_pay_acc,
+                'debit': company_st_amt,
+                'credit': Decimal('0.0000'),
+                'description': f"Company Sales Tax AR Settlement Clearing: {receipt.receipt_number}",
+                'crm_entity': client_entity,
+                'source_line_reference': 'COMPANY_ST_AR_CLEARING'
             })
 
         lines.append({
@@ -1420,9 +1452,18 @@ class AccountingPostingService:
             is_deleted=False
         ).aggregate(
             t_total=Sum('grand_total'),
-            t_paid=Sum('paid_amount')
+            t_paid=Sum('paid_amount'),
+            t_wht=Sum('withheld_amount'),
+            t_cst=Sum('client_st_settled_amount'),
+            t_cost=Sum('company_st_settled_amount'),
         )
-        ar_subledger_bal = float((ar_subledger_unpaid['t_total'] or Decimal('0')) - (ar_subledger_unpaid['t_paid'] or Decimal('0')))
+        ar_subledger_bal = float(
+            (ar_subledger_unpaid['t_total'] or Decimal('0'))
+            - (ar_subledger_unpaid['t_paid'] or Decimal('0'))
+            - (ar_subledger_unpaid['t_wht'] or Decimal('0'))
+            - (ar_subledger_unpaid['t_cst'] or Decimal('0'))
+            - (ar_subledger_unpaid['t_cost'] or Decimal('0'))
+        )
 
         # 2. Accounts Payable
         ap_acc = ChartOfAccount.objects.filter(company=company, account_code='2100', is_active=True).first()

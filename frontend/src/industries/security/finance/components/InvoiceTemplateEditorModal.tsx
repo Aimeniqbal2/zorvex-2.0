@@ -390,7 +390,7 @@ export const InvoiceTemplateEditorModal: React.FC<InvoiceTemplateEditorModalProp
                 borderRadius: '6px',
                 border: '1px solid var(--color-border, #cbd5e1)',
                 background: 'var(--color-surface, #ffffff)',
-                color: 'var(--color-text, #334155)',
+                color: 'var(--color-text, var(--color-border))',
                 fontSize: '12px',
                 fontWeight: 600,
                 cursor: 'pointer',

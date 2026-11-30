@@ -790,6 +790,39 @@ class ClientInvoice(BaseModel):
     tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     grand_total = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     paid_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    invoice_mode = models.CharField(
+        max_length=20,
+        choices=[('CHEQUE', 'Cheque / Sales Tax Invoice'), ('CASH', 'Cash Invoice')],
+        default='CHEQUE'
+    )
+    billing_method = models.CharField(
+        max_length=30,
+        choices=[
+            ('CONTRACT_RATE', 'CRM Rate-Based'),
+            ('ATTENDANCE_RATE', 'Attendance-Based'),
+            ('TEMPORARY', 'Temporary Service'),
+            ('MANUAL', 'Manual / Billing Sheet'),
+        ],
+        default='CONTRACT_RATE'
+    )
+    grouping_mode = models.CharField(max_length=30, blank=True, default='PER_LOCATION')
+    location_group_name = models.CharField(max_length=200, blank=True, default='')
+    base_service_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    service_charges_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    food_allowance_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    crm_wht_rate = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+    crm_wht_basis = models.CharField(max_length=30, blank=True, default='INVOICE_AMOUNT')
+    crm_wht_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    client_st_share_pct = models.DecimalField(max_digits=5, decimal_places=2, default=20)
+    company_st_share_pct = models.DecimalField(max_digits=5, decimal_places=2, default=80)
+    client_st_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    company_st_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    withheld_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    wht_deducted = models.BooleanField(default=False)
+    client_st_settled_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    client_st_deposited = models.BooleanField(default=False)
+    company_st_settled_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    company_st_deposited = models.BooleanField(default=False)
     status = models.CharField(
         max_length=30,
         choices=ClientInvoiceStatus.choices,
@@ -834,9 +867,19 @@ class ClientInvoice(BaseModel):
         ]
 
     @property
+    def total_settled_amount(self):
+        from decimal import Decimal
+        return (
+            Decimal(str(self.paid_amount or '0.00'))
+            + Decimal(str(self.withheld_amount or '0.00'))
+            + Decimal(str(self.client_st_settled_amount or '0.00'))
+            + Decimal(str(self.company_st_settled_amount or '0.00'))
+        )
+
+    @property
     def outstanding_amount(self):
         from decimal import Decimal
-        return max(Decimal('0.00'), (self.grand_total or Decimal('0.00')) - (self.paid_amount or Decimal('0.00')))
+        return max(Decimal('0.00'), Decimal(str(self.grand_total or '0.00')) - self.total_settled_amount)
 
     @property
     def is_overdue(self):
@@ -957,6 +1000,12 @@ class ClientReceipt(BaseModel):
     )
     receipt_date = models.DateField()
     amount = models.DecimalField(max_digits=14, decimal_places=2)
+    withheld_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    client_st_settled_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    company_st_settled_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    wht_deducted = models.BooleanField(default=False)
+    client_st_deposited = models.BooleanField(default=False)
+    company_st_deposited = models.BooleanField(default=False)
     currency = models.ForeignKey(
         'finance.Currency',
         on_delete=models.RESTRICT,
@@ -1038,8 +1087,14 @@ class ClientReceipt(BaseModel):
             raise ValidationError({'currency': 'Currency must belong to the same company.'})
         if self.bank_account_id and str(self.bank_account.company_id) != str(self.company_id):
             raise ValidationError({'bank_account': 'Bank account must belong to the same company.'})
-        if self.amount is not None and self.amount <= 0:
-            raise ValidationError({'amount': 'Receipt amount must be strictly greater than zero.'})
+        if self.amount is not None:
+            tax_settled = (
+                (self.withheld_amount or 0)
+                + (self.client_st_settled_amount or 0)
+                + (self.company_st_settled_amount or 0)
+            )
+            if self.amount < 0 or (self.amount == 0 and tax_settled <= 0):
+                raise ValidationError({'amount': 'Receipt amount must be greater than zero unless tax settlement exceeds zero.'})
 
     def save(self, *args, **kwargs):
         if not self.receipt_number:
@@ -1161,4 +1216,171 @@ class RecoveryActivity(BaseModel):
 
     def __str__(self):
         return f"{self.activity_type} - {self.client.name} ({self.activity_date}) [{self.recovery_status_outcome}]"
+
+
+# ============================================================================
+# CLIENT BILLING CONFIGURATION & CUSTOM LOCATION GROUPS
+# ============================================================================
+
+class ClientBillingMethod(models.TextChoices):
+    CONTRACT_RATE = 'CONTRACT_RATE', 'CRM Rate-Based'
+    ATTENDANCE_RATE = 'ATTENDANCE_RATE', 'Attendance-Based'
+
+
+class ClientInvoiceModeChoice(models.TextChoices):
+    CHEQUE = 'CHEQUE', 'Cheque / Sales Tax Invoice'
+    CASH = 'CASH', 'Cash Invoice'
+
+
+class ClientLocationGroupingMode(models.TextChoices):
+    PER_LOCATION = 'PER_LOCATION', 'Separate Invoice Per Location'
+    CONSOLIDATED = 'CONSOLIDATED', 'One Combined Invoice (All Locations)'
+    CUSTOM_GROUPS = 'CUSTOM_GROUPS', 'Custom Location Groups'
+
+
+class UngroupedLocationsPolicy(models.TextChoices):
+    SEPARATE_PER_LOCATION = 'SEPARATE_PER_LOCATION', 'Bill Separately Per Location'
+    EXCLUDE_FROM_BATCH = 'EXCLUDE_FROM_BATCH', 'Hold / Require Grouping Before Invoicing'
+
+
+class ClientBillingConfiguration(BaseModel):
+    """
+    Stores per-client billing rules configured in Finance -> Client Configuration.
+    Attendance billing dates are intentionally chosen dynamically at generation time.
+    """
+    client = models.ForeignKey(
+        'crm.CRMEntity',
+        on_delete=models.CASCADE,
+        related_name='billing_configurations'
+    )
+    billing_method = models.CharField(
+        max_length=30,
+        choices=ClientBillingMethod.choices,
+        default=ClientBillingMethod.CONTRACT_RATE
+    )
+    invoice_mode = models.CharField(
+        max_length=20,
+        choices=ClientInvoiceModeChoice.choices,
+        default=ClientInvoiceModeChoice.CHEQUE
+    )
+    grouping_mode = models.CharField(
+        max_length=30,
+        choices=ClientLocationGroupingMode.choices,
+        default=ClientLocationGroupingMode.PER_LOCATION
+    )
+    ungrouped_locations_policy = models.CharField(
+        max_length=30,
+        choices=UngroupedLocationsPolicy.choices,
+        default=UngroupedLocationsPolicy.SEPARATE_PER_LOCATION
+    )
+    payment_terms = models.CharField(max_length=50, default='NET_30')
+    payment_terms_days = models.PositiveIntegerField(default=30)
+    notes = models.TextField(blank=True, default='')
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name='updated_client_billing_configs'
+    )
+
+    class Meta(BaseModel.Meta):
+        ordering = ['client__name']
+        constraints = [
+            UniqueConstraint(
+                fields=['company', 'client'],
+                condition=Q(is_deleted=False),
+                name='unique_active_client_billing_config'
+            )
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.client_id and str(self.client.company_id) != str(self.company_id):
+            raise ValidationError({'client': 'Client must belong to the same company.'})
+
+    def __str__(self):
+        return f"{self.client.name} ({self.billing_method} | {self.invoice_mode} | {self.grouping_mode})"
+
+
+class ClientLocationGroup(BaseModel):
+    """
+    Custom named group of client operational sites combined onto one invoice.
+    """
+    billing_config = models.ForeignKey(
+        ClientBillingConfiguration,
+        on_delete=models.CASCADE,
+        related_name='location_groups'
+    )
+    client = models.ForeignKey(
+        'crm.CRMEntity',
+        on_delete=models.CASCADE,
+        related_name='billing_location_groups'
+    )
+    group_name = models.CharField(max_length=150)
+    invoice_mode_override = models.CharField(
+        max_length=20,
+        blank=True,
+        default='',
+        help_text='Optional CHEQUE or CASH override for this group; blank inherits client config.'
+    )
+    is_active = models.BooleanField(default=True)
+
+    class Meta(BaseModel.Meta):
+        ordering = ['group_name', 'created_at']
+        constraints = [
+            UniqueConstraint(
+                fields=['company', 'client', 'group_name'],
+                condition=Q(is_deleted=False),
+                name='unique_active_client_location_group_name'
+            )
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.client_id and str(self.client.company_id) != str(self.company_id):
+            raise ValidationError({'client': 'Client must belong to the same company.'})
+        if self.billing_config_id and str(self.billing_config.company_id) != str(self.company_id):
+            raise ValidationError({'billing_config': 'Configuration must belong to the same company.'})
+
+    def __str__(self):
+        return f"{self.client.name} - {self.group_name}"
+
+
+class ClientLocationGroupMember(BaseModel):
+    """
+    Links an OperationalSite into a ClientLocationGroup.
+    Prevents the same location from being assigned to multiple active groups.
+    """
+    group = models.ForeignKey(
+        ClientLocationGroup,
+        on_delete=models.CASCADE,
+        related_name='members'
+    )
+    site = models.ForeignKey(
+        'operations.OperationalSite',
+        on_delete=models.CASCADE,
+        related_name='billing_group_memberships'
+    )
+
+    class Meta(BaseModel.Meta):
+        ordering = ['created_at']
+        constraints = [
+            UniqueConstraint(
+                fields=['company', 'site'],
+                condition=Q(is_deleted=False),
+                name='unique_active_site_in_billing_group'
+            )
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.group_id and str(self.group.company_id) != str(self.company_id):
+            raise ValidationError({'group': 'Group must belong to the same company.'})
+        if self.site_id and str(self.site.company_id) != str(self.company_id):
+            raise ValidationError({'site': 'Site must belong to the same company.'})
+        if self.group_id and self.site_id and self.site.crm_entity_id != self.group.client_id:
+            raise ValidationError({'site': 'Location must belong to the selected client.'})
+
+    def __str__(self):
+        return f"{self.group.group_name} -> {self.site.name}"
 

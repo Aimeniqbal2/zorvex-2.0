@@ -45,12 +45,17 @@ class ARCalculationService:
             total=Sum('allocated_amount')
         )['total'] or Decimal('0.00')
 
-        outstanding = max(Decimal('0.00'), grand_total - total_received)
+        wht_settled = Decimal(str(getattr(invoice, 'withheld_amount', 0) or '0.00'))
+        cst_settled = Decimal(str(getattr(invoice, 'client_st_settled_amount', 0) or '0.00'))
+        cost_settled = Decimal(str(getattr(invoice, 'company_st_settled_amount', 0) or '0.00'))
+        total_settled = total_received + wht_settled + cst_settled + cost_settled
+
+        outstanding = max(Decimal('0.00'), grand_total - total_settled)
 
         # Payment Status derivation
-        if total_received >= grand_total and grand_total > 0:
+        if total_settled >= grand_total and grand_total > 0:
             payment_status = ClientInvoiceStatus.PAID
-        elif total_received > 0:
+        elif total_settled > 0:
             payment_status = ClientInvoiceStatus.PARTIALLY_PAID
         elif invoice.due_date and invoice.due_date < as_of and outstanding > 0:
             payment_status = 'OVERDUE'
@@ -101,7 +106,13 @@ class ARCalculationService:
             company=company,
             client=client,
             is_deleted=False
-        ).exclude(status__in=[ClientInvoiceStatus.CANCELLED, ClientInvoiceStatus.CREDITED])
+        ).exclude(
+            status__in=[
+                ClientInvoiceStatus.DRAFT,
+                ClientInvoiceStatus.CANCELLED,
+                ClientInvoiceStatus.CREDITED,
+            ]
+        )
 
         total_invoiced = Decimal('0.00')
         total_received = Decimal('0.00')
@@ -171,7 +182,13 @@ class ARCalculationService:
         invoices = ClientInvoice.objects.filter(
             company=company,
             is_deleted=False
-        ).exclude(status__in=[ClientInvoiceStatus.CANCELLED, ClientInvoiceStatus.CREDITED])
+        ).exclude(
+            status__in=[
+                ClientInvoiceStatus.DRAFT,
+                ClientInvoiceStatus.CANCELLED,
+                ClientInvoiceStatus.CREDITED,
+            ]
+        )
 
         total_receivables = Decimal('0.00')
         current_receivables = Decimal('0.00')
@@ -220,7 +237,11 @@ class ARCalculationService:
 
         broken_promises_amount = Decimal('0.00')
         for act in promise_activities:
-            if act.invoice:
+            if act.invoice and act.invoice.status not in [
+                ClientInvoiceStatus.DRAFT,
+                ClientInvoiceStatus.CANCELLED,
+                ClientInvoiceStatus.CREDITED,
+            ]:
                 metrics = cls.calculate_invoice_ar_metrics(act.invoice, as_of)
                 if metrics['outstanding_amount'] > 0:
                     broken_promises_amount += (act.promise_amount or metrics['outstanding_amount'])

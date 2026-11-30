@@ -122,7 +122,7 @@ export const FinanceOverviewTab: React.FC<Props> = ({ onNavigateTab, onRefreshAl
           background: 'linear-gradient(135deg, rgba(30, 41, 59, 0.95), rgba(15, 23, 42, 0.98))',
           padding: '24px',
           borderRadius: '12px',
-          border: '1px solid rgba(255,255,255,0.08)',
+          border: '1px solid var(--color-border)',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
@@ -133,7 +133,7 @@ export const FinanceOverviewTab: React.FC<Props> = ({ onNavigateTab, onRefreshAl
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <span style={{ fontSize: '24px' }}>🏛️</span>
-            <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 600, color: '#f8fafc' }}>
+            <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 600, color: 'var(--color-text)' }}>
               Security Finance Foundation
             </h2>
             <span
@@ -205,10 +205,10 @@ export const FinanceOverviewTab: React.FC<Props> = ({ onNavigateTab, onRefreshAl
         <div
           onClick={() => onNavigateTab('chart_of_accounts')}
           style={{
-            background: 'var(--color-surface, #1e293b)',
+            background: 'var(--color-surface)',
             padding: '18px',
             borderRadius: '10px',
-            border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+            border: '1px solid var(--color-border, var(--color-border))',
             cursor: 'pointer',
             transition: 'transform 0.15s ease',
           }}
@@ -216,7 +216,7 @@ export const FinanceOverviewTab: React.FC<Props> = ({ onNavigateTab, onRefreshAl
           <div style={{ fontSize: '12px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
             Chart of Accounts
           </div>
-          <div style={{ fontSize: '26px', fontWeight: 700, color: '#f8fafc', margin: '8px 0 4px 0' }}>
+          <div style={{ fontSize: '26px', fontWeight: 700, color: 'var(--color-text)', margin: '8px 0 4px 0' }}>
             {accounts.length}
           </div>
           <div style={{ fontSize: '12px', color: '#60a5fa' }}>Click to view accounts & tree →</div>
@@ -225,10 +225,10 @@ export const FinanceOverviewTab: React.FC<Props> = ({ onNavigateTab, onRefreshAl
         <div
           onClick={() => onNavigateTab('accounting_periods')}
           style={{
-            background: 'var(--color-surface, #1e293b)',
+            background: 'var(--color-surface)',
             padding: '18px',
             borderRadius: '10px',
-            border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+            border: '1px solid var(--color-border, var(--color-border))',
             cursor: 'pointer',
           }}
         >
@@ -245,17 +245,17 @@ export const FinanceOverviewTab: React.FC<Props> = ({ onNavigateTab, onRefreshAl
         <div
           onClick={() => onNavigateTab('cost_centers')}
           style={{
-            background: 'var(--color-surface, #1e293b)',
+            background: 'var(--color-surface)',
             padding: '18px',
             borderRadius: '10px',
-            border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+            border: '1px solid var(--color-border, var(--color-border))',
             cursor: 'pointer',
           }}
         >
           <div style={{ fontSize: '12px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
             Cost Centers
           </div>
-          <div style={{ fontSize: '26px', fontWeight: 700, color: '#f8fafc', margin: '8px 0 4px 0' }}>
+          <div style={{ fontSize: '26px', fontWeight: 700, color: 'var(--color-text)', margin: '8px 0 4px 0' }}>
             {costCentersCount}
           </div>
           <div style={{ fontSize: '12px', color: '#94a3b8' }}>HQ, Field Ops, HR, Finance</div>
@@ -264,17 +264,17 @@ export const FinanceOverviewTab: React.FC<Props> = ({ onNavigateTab, onRefreshAl
         <div
           onClick={() => onNavigateTab('profit_centers')}
           style={{
-            background: 'var(--color-surface, #1e293b)',
+            background: 'var(--color-surface)',
             padding: '18px',
             borderRadius: '10px',
-            border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+            border: '1px solid var(--color-border, var(--color-border))',
             cursor: 'pointer',
           }}
         >
           <div style={{ fontSize: '12px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
             Profit Centers
           </div>
-          <div style={{ fontSize: '26px', fontWeight: 700, color: '#f8fafc', margin: '8px 0 4px 0' }}>
+          <div style={{ fontSize: '26px', fontWeight: 700, color: 'var(--color-text)', margin: '8px 0 4px 0' }}>
             {profitCentersCount}
           </div>
           <div style={{ fontSize: '12px', color: '#94a3b8' }}>Manned Guarding & CIT Escorts</div>
@@ -283,10 +283,10 @@ export const FinanceOverviewTab: React.FC<Props> = ({ onNavigateTab, onRefreshAl
         <div
           onClick={() => onNavigateTab('bank_accounts')}
           style={{
-            background: 'var(--color-surface, #1e293b)',
+            background: 'var(--color-surface)',
             padding: '18px',
             borderRadius: '10px',
-            border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+            border: '1px solid var(--color-border, var(--color-border))',
             cursor: 'pointer',
           }}
         >
@@ -311,10 +311,10 @@ export const FinanceOverviewTab: React.FC<Props> = ({ onNavigateTab, onRefreshAl
         {/* Date Posting Validator Widget */}
         <div
           style={{
-            background: 'var(--color-surface, #1e293b)',
+            background: 'var(--color-surface)',
             padding: '20px',
             borderRadius: '12px',
-            border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+            border: '1px solid var(--color-border, var(--color-border))',
             display: 'flex',
             flexDirection: 'column',
             gap: '14px',
@@ -322,7 +322,7 @@ export const FinanceOverviewTab: React.FC<Props> = ({ onNavigateTab, onRefreshAl
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <span style={{ fontSize: '18px' }}>🔒</span>
-            <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: '#f8fafc' }}>
+            <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: 'var(--color-text)' }}>
               Transaction Posting Validator
             </h3>
           </div>
@@ -337,14 +337,14 @@ export const FinanceOverviewTab: React.FC<Props> = ({ onNavigateTab, onRefreshAl
               onChange={(e) => setCheckDateInput(e.target.value)}
               style={{
                 padding: '8px 12px',
-                background: '#0f172a',
-                border: '1px solid #334155',
+                background: 'var(--color-background)',
+                border: '1px solid var(--color-border)',
                 borderRadius: '6px',
-                color: '#f8fafc',
+                color: 'var(--color-text)',
                 fontSize: '13px',
               }}
             />
-            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#cbd5e1', cursor: 'pointer' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--color-text-muted)', cursor: 'pointer' }}>
               <input
                 type="checkbox"
                 checked={isAdjustmentInput}
@@ -358,7 +358,7 @@ export const FinanceOverviewTab: React.FC<Props> = ({ onNavigateTab, onRefreshAl
               style={{
                 padding: '8px 14px',
                 background: '#475569',
-                color: '#f8fafc',
+                color: 'var(--color-text)',
                 border: 'none',
                 borderRadius: '6px',
                 fontSize: '12px',
@@ -393,7 +393,7 @@ export const FinanceOverviewTab: React.FC<Props> = ({ onNavigateTab, onRefreshAl
                 >
                   {dateCheckResult.can_post ? 'Posting Allowed' : 'Posting Blocked'}
                 </div>
-                <div style={{ fontSize: '12px', color: '#cbd5e1', marginTop: '2px' }}>
+                <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginTop: '2px' }}>
                   {dateCheckResult.message}
                 </div>
                 {dateCheckResult.period && (
@@ -410,10 +410,10 @@ export const FinanceOverviewTab: React.FC<Props> = ({ onNavigateTab, onRefreshAl
         {/* Security Finance Posting Configuration Summary */}
         <div
           style={{
-            background: 'var(--color-surface, #1e293b)',
+            background: 'var(--color-surface)',
             padding: '20px',
             borderRadius: '12px',
-            border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+            border: '1px solid var(--color-border, var(--color-border))',
             display: 'flex',
             flexDirection: 'column',
             gap: '14px',
@@ -422,7 +422,7 @@ export const FinanceOverviewTab: React.FC<Props> = ({ onNavigateTab, onRefreshAl
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <span style={{ fontSize: '18px' }}>⚙️</span>
-              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: '#f8fafc' }}>
+              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: 'var(--color-text)' }}>
                 Control Accounts Setup
               </h3>
             </div>
@@ -444,33 +444,33 @@ export const FinanceOverviewTab: React.FC<Props> = ({ onNavigateTab, onRefreshAl
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--color-border)' }}>
               <span style={{ color: '#94a3b8' }}>Accounts Receivable (AR):</span>
-              <span style={{ color: '#f8fafc', fontWeight: 500 }}>
+              <span style={{ color: 'var(--color-text)', fontWeight: 500 }}>
                 {config?.accounts_receivable_account_name || '1200 - Accounts Receivable'}
               </span>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--color-border)' }}>
               <span style={{ color: '#94a3b8' }}>Accounts Payable (AP):</span>
-              <span style={{ color: '#f8fafc', fontWeight: 500 }}>
+              <span style={{ color: 'var(--color-text)', fontWeight: 500 }}>
                 {config?.accounts_payable_account_name || '2100 - Accounts Payable'}
               </span>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--color-border)' }}>
               <span style={{ color: '#94a3b8' }}>Security Guarding Revenue:</span>
-              <span style={{ color: '#f8fafc', fontWeight: 500 }}>
+              <span style={{ color: 'var(--color-text)', fontWeight: 500 }}>
                 {config?.security_service_revenue_account_name || '4100 - Security Guarding Service Revenue'}
               </span>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--color-border)' }}>
               <span style={{ color: '#94a3b8' }}>Guard Salary Costs:</span>
-              <span style={{ color: '#f8fafc', fontWeight: 500 }}>
+              <span style={{ color: 'var(--color-text)', fontWeight: 500 }}>
                 {config?.salary_cost_account_name || '5100 - Guard Base Salaries'}
               </span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0' }}>
               <span style={{ color: '#94a3b8' }}>Default Operating Bank:</span>
-              <span style={{ color: '#f8fafc', fontWeight: 500 }}>
+              <span style={{ color: 'var(--color-text)', fontWeight: 500 }}>
                 {config?.default_bank_account_title || 'Main Operations Bank (HBL)'}
               </span>
             </div>

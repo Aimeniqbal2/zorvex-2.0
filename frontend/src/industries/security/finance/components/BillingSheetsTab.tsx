@@ -195,7 +195,7 @@ export const BillingSheetsTab: React.FC = () => {
               padding: '8px 12px',
               borderRadius: '6px',
               border: '1px solid var(--color-border)',
-              background: 'var(--color-bg)',
+              background: 'var(--color-background)',
               color: 'var(--color-text)',
               fontSize: '13px'
             }}
@@ -210,7 +210,7 @@ export const BillingSheetsTab: React.FC = () => {
               padding: '8px 12px',
               borderRadius: '6px',
               border: '1px solid var(--color-border)',
-              background: 'var(--color-bg)',
+              background: 'var(--color-background)',
               color: 'var(--color-text)',
               fontSize: '13px'
             }}
@@ -233,7 +233,7 @@ export const BillingSheetsTab: React.FC = () => {
               padding: '7px 12px',
               borderRadius: '6px',
               border: '1px solid var(--color-border)',
-              background: 'var(--color-bg)',
+              background: 'var(--color-background)',
               color: 'var(--color-text)',
               fontSize: '13px'
             }}
@@ -279,7 +279,7 @@ export const BillingSheetsTab: React.FC = () => {
         ) : (
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
             <thead>
-              <tr style={{ background: 'var(--color-bg-subtle, rgba(0,0,0,0.03))', borderBottom: '1px solid var(--color-border)' }}>
+              <tr style={{ background: 'var(--color-surface-secondary))', borderBottom: '1px solid var(--color-border)' }}>
                 <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-muted)' }}>Sheet #</th>
                 <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-muted)' }}>Client</th>
                 <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-muted)' }}>Contract</th>
@@ -400,7 +400,7 @@ export const BillingSheetsTab: React.FC = () => {
                     padding: '8px 12px',
                     borderRadius: '6px',
                     border: '1px solid var(--color-border)',
-                    background: 'var(--color-bg)',
+                    background: 'var(--color-background)',
                     color: 'var(--color-text)',
                     fontSize: '13px'
                   }}
@@ -429,7 +429,7 @@ export const BillingSheetsTab: React.FC = () => {
                       padding: '8px 12px',
                       borderRadius: '6px',
                       border: '1px solid var(--color-border)',
-                      background: 'var(--color-bg)',
+                      background: 'var(--color-background)',
                       color: 'var(--color-text)',
                       fontSize: '13px'
                     }}
@@ -449,7 +449,7 @@ export const BillingSheetsTab: React.FC = () => {
                       padding: '8px 12px',
                       borderRadius: '6px',
                       border: '1px solid var(--color-border)',
-                      background: 'var(--color-bg)',
+                      background: 'var(--color-background)',
                       color: 'var(--color-text)',
                       fontSize: '13px'
                     }}
@@ -471,7 +471,7 @@ export const BillingSheetsTab: React.FC = () => {
                     padding: '8px 12px',
                     borderRadius: '6px',
                     border: '1px solid var(--color-border)',
-                    background: 'var(--color-bg)',
+                    background: 'var(--color-background)',
                     color: 'var(--color-text)',
                     fontSize: '13px'
                   }}

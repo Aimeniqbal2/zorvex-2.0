@@ -593,3 +593,220 @@ class AdvanceSheetService:
             sheet.status = 'SUBMITTED'
         sheet.save(update_fields=['total_paid_amount', 'total_rejected_amount', 'status'])
 
+    @classmethod
+    @transaction.atomic
+    def import_advance_excel(
+        cls,
+        company,
+        month_param: Optional[str],
+        file_obj,
+    ) -> Dict[str, Any]:
+        """
+        Imports Employee Advance amounts from an uploaded Excel (.xlsx/.xlsm) file.
+        Strictly extracts ONLY two columns:
+          1. Employee Code / Employee No (matched against Zorvex Employee codes)
+          2. Advance amount (entered into AdvanceDraftInput for verification before Make Sheet)
+        Does NOT insert or modify any other employee or operational data.
+        """
+        import re
+        import openpyxl
+        from hrm.models import Employee
+        from finance.models import AdvanceDraftInput
+
+        if not file_obj:
+            raise ValidationError("Please select an Excel file (.xlsx / .xlsm) to upload.")
+
+        selected_month, _cm, _avail, _ps, _pe = cls.resolve_month_context(company, month_param)
+
+        try:
+            wb = openpyxl.load_workbook(file_obj, data_only=True, read_only=True)
+        except Exception as exc:
+            raise ValidationError(f"Could not read Excel file. Please upload a valid .xlsx workbook ({exc}).")
+
+        def _norm_hdr(val: Any) -> str:
+            return ' '.join(re.sub(r'[^a-z0-9]+', ' ', str(val or '').lower()).split())
+
+        def _is_code_col(h: str) -> int:
+            if not h or 'name' in h or h in ('s', 's no', 'sr no', 'serial', 'serial no'):
+                return 0
+            if h in ('employee code', 'emp code', 'employee no', 'emp no', 'oss code', 'employee number', 'emp number'):
+                return 3
+            if h == 'code':
+                return 2
+            if ('employee' in h or 'emp' in h or 'oss' in h) and ('code' in h or 'no' in h or 'num' in h or 'id' in h):
+                return 2
+            return 0
+
+        def _is_adv_col(h: str) -> int:
+            if not h or 'sheet' in h or 'status' in h or 'month' in h:
+                return 0
+            if h in ('advance', 'advance amount', 'advance amount pkr', 'advance pkr', 'adv amount', 'adv'):
+                return 3
+            if 'advance' in h and 'total' not in h:
+                return 2
+            return 0
+
+        chosen_ws = None
+        header_row_idx = None
+        code_col_idx = None
+        adv_col_idx = None
+
+        for ws in wb.worksheets:
+            for r_idx, row in enumerate(ws.iter_rows(min_row=1, max_row=15, values_only=True), start=1):
+                if not row:
+                    continue
+                best_code = (0, None)
+                best_adv = (0, None)
+                for c_idx, cell_val in enumerate(row):
+                    nh = _norm_hdr(cell_val)
+                    cs = _is_code_col(nh)
+                    if cs > best_code[0]:
+                        best_code = (cs, c_idx)
+                    as_score = _is_adv_col(nh)
+                    if as_score > best_adv[0]:
+                        best_adv = (as_score, c_idx)
+                if best_code[0] > 0 and best_adv[0] > 0 and best_code[1] != best_adv[1]:
+                    chosen_ws = ws
+                    header_row_idx = r_idx
+                    code_col_idx = best_code[1]
+                    adv_col_idx = best_adv[1]
+                    break
+            if chosen_ws is not None:
+                break
+
+        if chosen_ws is None or code_col_idx is None or adv_col_idx is None:
+            wb.close()
+            raise ValidationError(
+                "Could not find both 'Employee Code' (or 'Employee No') and 'Advance' columns in the uploaded Excel file."
+            )
+
+        # Build Employee code index (exact match prioritized over normalized / zero-stripped codes)
+        exact_map: Dict[str, Employee] = {}
+        norm_map: Dict[str, Employee] = {}
+        employees = list(
+            Employee.objects.filter(company=company, is_deleted=False).order_by('-is_active', 'created_at')
+        )
+        # Iterate inactive first then active so active employees overwrite duplicates cleanly
+        employees_ordered = sorted(employees, key=lambda e: (1 if (e.is_active and e.employment_status == 'ACTIVE') else 0))
+        for emp in employees_ordered:
+            raw_codes = [
+                getattr(emp, 'display_code', None),
+                getattr(emp, 'employee_code', None),
+                getattr(emp, 'previous_employee_code', None),
+            ]
+            for rc in raw_codes:
+                if not rc:
+                    continue
+                s = str(rc).strip()
+                if not s:
+                    continue
+                exact_map[s.lower()] = emp
+                digits_only = s.lstrip('0') or '0' if s.isdigit() else None
+                if digits_only:
+                    norm_map[digits_only] = emp
+                    norm_map[s.zfill(6).lower()] = emp
+                else:
+                    compact = re.sub(r'[\s\-]+', '', s).lower()
+                    norm_map[compact] = emp
+
+        def _clean_code_cell(val: Any) -> str:
+            if val is None:
+                return ''
+            if isinstance(val, bool):
+                return ''
+            if isinstance(val, int):
+                return str(val)
+            if isinstance(val, float):
+                if val.is_integer():
+                    return str(int(val))
+                return str(val).strip()
+            s = str(val).strip()
+            if s.endswith('.0') and s[:-2].isdigit():
+                s = s[:-2]
+            return s
+
+        def _parse_amount_cell(val: Any) -> Optional[Decimal]:
+            if val is None:
+                return None
+            if isinstance(val, (int, float, Decimal)):
+                d = Decimal(str(val))
+                return max(Decimal('0'), _round_pkr(d))
+            raw = str(val).strip()
+            if not raw or raw in ('-', '--', 'N/A', 'n/a', 'nil', 'NIL'):
+                return None
+            cleaned = re.sub(r'(?i)(rs\.?|pkr|,|\s+)', '', raw)
+            if not cleaned:
+                return None
+            try:
+                d = Decimal(cleaned)
+                return max(Decimal('0'), _round_pkr(d))
+            except Exception:
+                return None
+
+        # Parse rows after header_row_idx
+        matched_updates: Dict[str, Tuple[Employee, Decimal]] = {}
+        unmatched_codes: List[str] = []
+        skipped_blank = 0
+
+        for row in chosen_ws.iter_rows(min_row=header_row_idx + 1, values_only=True):
+            if not row:
+                continue
+            raw_code_val = row[code_col_idx] if code_col_idx < len(row) else None
+            code_str = _clean_code_cell(raw_code_val)
+            if not code_str or _norm_hdr(code_str) in ('total', 'grand total', 'sub total'):
+                continue
+
+            raw_adv_val = row[adv_col_idx] if adv_col_idx < len(row) else None
+            adv_amt = _parse_amount_cell(raw_adv_val)
+            if adv_amt is None:
+                skipped_blank += 1
+                continue
+
+            emp = exact_map.get(code_str.lower())
+            if not emp:
+                if code_str.isdigit():
+                    emp = norm_map.get(code_str.lstrip('0') or '0') or norm_map.get(code_str.zfill(6).lower())
+                else:
+                    emp = norm_map.get(re.sub(r'[\s\-]+', '', code_str).lower())
+
+            if not emp:
+                if code_str not in unmatched_codes:
+                    unmatched_codes.append(code_str)
+                continue
+
+            matched_updates[str(emp.id)] = (emp, adv_amt)
+
+        wb.close()
+
+        if not matched_updates and not unmatched_codes:
+            raise ValidationError("No employee code & advance rows were found in the uploaded Excel file.")
+
+        total_imported = Decimal('0')
+        positive_count = 0
+        for emp_id_str, (emp, amt) in matched_updates.items():
+            draft, _ = AdvanceDraftInput.objects.get_or_create(
+                company=company, employee=emp, month=selected_month, defaults={'is_deleted': False}
+            )
+            draft.amount = amt
+            draft.save(update_fields=['amount', 'updated_at'])
+            total_imported += amt
+            if amt > 0:
+                positive_count += 1
+
+        return {
+            'success': True,
+            'month': selected_month,
+            'matched_count': len(matched_updates),
+            'positive_count': positive_count,
+            'total_imported_amount': float(total_imported),
+            'unmatched_count': len(unmatched_codes),
+            'unmatched_codes': unmatched_codes[:50],
+            'skipped_blank_count': skipped_blank,
+            'message': (
+                f"Imported advances for {len(matched_updates)} employee(s) "
+                f"(Total Rs {int(total_imported):,}) into {selected_month} draft."
+                + (f" {len(unmatched_codes)} code(s) not matched." if unmatched_codes else "")
+            ),
+        }
+
+

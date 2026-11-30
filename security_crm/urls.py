@@ -10,6 +10,7 @@ from .views import (
     AssessmentEquipmentRecommendationViewSet,
     AssessmentAttachmentViewSet, ContractEquipmentRequirementViewSet,
     ProposalAdditionalChargeViewSet, ProposalSignedDocumentViewSet,
+    LocationEffectiveRevisionViewSet,
     CostingGridView, CostingGridBatchSyncView, CostingGridImportExcelView,
     CostingGridDeleteRowView, SecurityCostingSettingsView
 )
@@ -38,6 +39,7 @@ router.register(r'meetings', SecurityProposalMeetingViewSet, basename='security-
 router.register(r'participants', MeetingParticipantViewSet, basename='security-meeting-participant')
 router.register(r'follow-ups', ProposalFollowUpViewSet, basename='security-proposal-followup')
 router.register(r'followups', ProposalFollowUpViewSet, basename='security-proposal-followup-alias')
+router.register(r'location-revisions', LocationEffectiveRevisionViewSet, basename='security-location-revision')
 
 app_name = 'security_crm'
 

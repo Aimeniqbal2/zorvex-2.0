@@ -15,6 +15,9 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         token['email'] = user.email or ''
         token['full_name'] = user.get_full_name() or user.username
         token['role'] = user.role
+        token['is_superuser'] = bool(getattr(user, 'is_superuser', False))
+        token['company_role_code'] = user.company_role.code if getattr(user, 'company_role', None) else None
+        token['company_role_name'] = user.company_role.name if getattr(user, 'company_role', None) else None
         token['company_id'] = str(user.company_id) if user.company_id else None
         
         emp = getattr(user, 'employee_profile_new', None)

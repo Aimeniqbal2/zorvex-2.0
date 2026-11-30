@@ -8,6 +8,8 @@ import type {
 import {
   fetchClientInvoices,
   issueClientInvoice,
+  deleteClientInvoice,
+  revertClientInvoiceToDraft,
   sendClientInvoiceEmail,
   fetchClientInvoicePreviewContext,
   fetchCRMBillingPreview,
@@ -76,7 +78,10 @@ export const ClientInvoicesTab: React.FC = () => {
           if (!p.existing_invoice_id || p.existing_invoice_status !== 'DRAFT') return false;
           const inv = invData.find((i) => String(i.id) === String(p.existing_invoice_id));
           if (!inv || (inv.notes || '').includes('[MODE:ATTENDANCE_RATE]')) return false;
-          const expected = Number(p.crm_total_invoice_amount ?? p.contract_monthly_rate ?? 0);
+          const isCashDraft = (inv.notes || '').includes('[FMT:CASH]');
+          const expected = isCashDraft
+            ? Number(p.cash_crm_total_invoice_amount ?? p.contract_monthly_rate ?? 0)
+            : Number(p.crm_total_invoice_amount ?? p.contract_monthly_rate ?? 0);
           return expected > 0 && Math.abs(Number(inv.grand_total || 0) - expected) > 0.5;
         })
       );
@@ -160,6 +165,40 @@ export const ClientInvoicesTab: React.FC = () => {
       await loadInvoices(false);
     } catch (err: any) {
       alert(err?.response?.data?.error || err.message || 'Failed to approve & issue invoice.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDeleteDraftInvoice = async (inv: ClientInvoice) => {
+    if (!window.confirm(`Delete draft invoice ${inv.invoice_number} for ${inv.client_name}? This cannot be undone.`)) {
+      return;
+    }
+    setActionLoading(true);
+    try {
+      await deleteClientInvoice(inv.id);
+      if (previewInvoiceId === inv.id) {
+        setPreviewInvoiceId(null);
+        setPreviewContext(null);
+      }
+      await loadInvoices(false);
+    } catch (err: any) {
+      alert(err?.response?.data?.error || err.message || 'Failed to delete draft invoice.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleRevertToDraft = async (inv: ClientInvoice) => {
+    if (!window.confirm(`Reverse approval for invoice ${inv.invoice_number} (${inv.client_name})? This will remove it from Recovery / Receivables and move it back to Draft.`)) {
+      return;
+    }
+    setActionLoading(true);
+    try {
+      await revertClientInvoiceToDraft(inv.id);
+      await loadInvoices(false);
+    } catch (err: any) {
+      alert(err?.response?.data?.error || err.message || 'Failed to revert invoice to draft.');
     } finally {
       setActionLoading(false);
     }
@@ -465,7 +504,7 @@ export const ClientInvoicesTab: React.FC = () => {
               padding: '8px 12px',
               borderRadius: '6px',
               border: '1px solid var(--color-border)',
-              background: 'var(--color-bg)',
+              background: 'var(--color-background)',
               color: 'var(--color-text)',
               fontSize: '13px'
             }}
@@ -480,7 +519,7 @@ export const ClientInvoicesTab: React.FC = () => {
               padding: '8px 12px',
               borderRadius: '6px',
               border: '1px solid var(--color-border)',
-              background: 'var(--color-bg)',
+              background: 'var(--color-background)',
               color: 'var(--color-text)',
               fontSize: '13px'
             }}
@@ -502,7 +541,7 @@ export const ClientInvoicesTab: React.FC = () => {
               padding: '8px 12px',
               borderRadius: '6px',
               border: '1px solid var(--color-border)',
-              background: 'var(--color-bg)',
+              background: 'var(--color-background)',
               color: 'var(--color-text)',
               fontSize: '13px'
             }}
@@ -544,7 +583,7 @@ export const ClientInvoicesTab: React.FC = () => {
         ) : (
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
             <thead>
-              <tr style={{ background: 'var(--color-bg-subtle, rgba(0,0,0,0.03))', borderBottom: '1px solid var(--color-border)' }}>
+              <tr style={{ background: 'var(--color-surface-secondary))', borderBottom: '1px solid var(--color-border)' }}>
                 <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-muted)' }}>Invoice #</th>
                 <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-muted)' }}>Client</th>
                 <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-muted)' }}>Contract</th>
@@ -614,7 +653,7 @@ export const ClientInvoicesTab: React.FC = () => {
                             fontWeight: 700,
                             cursor: 'pointer',
                             background: isCheque ? 'rgba(2, 132, 199, 0.14)' : 'rgba(15, 23, 42, 0.08)',
-                            color: isCheque ? '#0284c7' : '#334155'
+                            color: isCheque ? '#0284c7' : 'var(--color-border)'
                           }}
                         >
                           {isCheque ? 'Cheque / Sales Tax' : 'Cash Invoice'}
@@ -666,40 +705,80 @@ export const ClientInvoicesTab: React.FC = () => {
                       )}
 
                       {inv.status === 'DRAFT' && (
-                        <button
-                          disabled={actionLoading}
-                          onClick={() => handleIssueInvoice(inv.id)}
-                          style={{
-                            padding: '4px 10px',
-                            borderRadius: '4px',
-                            border: 'none',
-                            background: '#16a34a',
-                            color: '#ffffff',
-                            cursor: 'pointer',
-                            fontSize: '12px',
-                            fontWeight: 600
-                          }}
-                        >
-                          Approve & Issue
-                        </button>
+                        <>
+                          <button
+                            disabled={actionLoading}
+                            onClick={() => handleIssueInvoice(inv.id)}
+                            style={{
+                              padding: '4px 10px',
+                              borderRadius: '4px',
+                              border: 'none',
+                              background: '#16a34a',
+                              color: '#ffffff',
+                              cursor: 'pointer',
+                              fontSize: '12px',
+                              fontWeight: 600
+                            }}
+                          >
+                            Approve & Issue
+                          </button>
+                          <button
+                            disabled={actionLoading}
+                            onClick={() => handleDeleteDraftInvoice(inv)}
+                            style={{
+                              padding: '4px 10px',
+                              borderRadius: '4px',
+                              border: '1px solid #fecaca',
+                              background: '#fef2f2',
+                              color: '#dc2626',
+                              cursor: 'pointer',
+                              fontSize: '12px',
+                              fontWeight: 600
+                            }}
+                            title="Delete this draft invoice"
+                          >
+                            Delete
+                          </button>
+                        </>
                       )}
 
                       {(inv.status === 'ISSUED' || inv.status === 'SENT') && (
-                        <button
-                          onClick={() => handleOpenEmailModal(inv)}
-                          style={{
-                            padding: '4px 10px',
-                            borderRadius: '4px',
-                            border: 'none',
-                            background: 'var(--color-primary, #0284c7)',
-                            color: '#ffffff',
-                            cursor: 'pointer',
-                            fontSize: '12px',
-                            fontWeight: 600
-                          }}
-                        >
-                          Send Email
-                        </button>
+                        <>
+                          <button
+                            onClick={() => handleOpenEmailModal(inv)}
+                            style={{
+                              padding: '4px 10px',
+                              borderRadius: '4px',
+                              border: 'none',
+                              background: 'var(--color-primary, #0284c7)',
+                              color: '#ffffff',
+                              cursor: 'pointer',
+                              fontSize: '12px',
+                              fontWeight: 600
+                            }}
+                          >
+                            Send Email
+                          </button>
+                          {Number(inv.paid_amount || 0) <= 0 && (
+                            <button
+                              disabled={actionLoading}
+                              onClick={() => handleRevertToDraft(inv)}
+                              style={{
+                                padding: '4px 10px',
+                                borderRadius: '4px',
+                                border: '1px solid #fcd34d',
+                                background: '#fffbeb',
+                                color: '#b45309',
+                                cursor: 'pointer',
+                                fontSize: '12px',
+                                fontWeight: 600
+                              }}
+                              title="Reverse approval, remove from Recovery, and send back to Draft"
+                            >
+                              Revert to Draft
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   </td>
@@ -767,7 +846,7 @@ export const ClientInvoicesTab: React.FC = () => {
                   placeholder="e.g. accounts@clientcorp.com"
                   value={emailTo}
                   onChange={(e) => setEmailTo(e.target.value)}
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-bg)', color: 'var(--color-text)' }}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-background)', color: 'var(--color-text)' }}
                 />
               </div>
 
@@ -780,7 +859,7 @@ export const ClientInvoicesTab: React.FC = () => {
                   required
                   value={emailSubject}
                   onChange={(e) => setEmailSubject(e.target.value)}
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-bg)', color: 'var(--color-text)' }}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-background)', color: 'var(--color-text)' }}
                 />
               </div>
 
@@ -979,8 +1058,8 @@ export const ClientInvoicesTab: React.FC = () => {
                     padding: '6px 14px',
                     borderRadius: '6px',
                     border: 'none',
-                    background: '#0f172a',
-                    color: '#ffffff',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
                     fontWeight: 600,
                     cursor: 'pointer',
                     fontSize: '12px'
@@ -1004,7 +1083,7 @@ export const ClientInvoicesTab: React.FC = () => {
             {/* Printable Invoice Body */}
             <div style={{ flex: 1, overflowY: 'auto', padding: '24px', background: '#cbd5e1' }}>
               {previewLoading || !previewContext ? (
-                <div style={{ textAlign: 'center', padding: '60px', color: '#334155', background: '#ffffff', borderRadius: '8px' }}>
+                <div style={{ textAlign: 'center', padding: '60px', color: 'var(--color-border)', background: '#ffffff', borderRadius: '8px' }}>
                   Loading invoice preview...
                 </div>
               ) : (

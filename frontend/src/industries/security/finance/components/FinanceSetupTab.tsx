@@ -89,13 +89,13 @@ export const FinanceSetupTab: React.FC = () => {
       {/* Header Banner */}
       <div
         style={{
-          background: 'var(--color-surface, #1e293b)',
+          background: 'var(--color-surface)',
           padding: '20px',
           borderRadius: '12px',
-          border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+          border: '1px solid var(--color-border, var(--color-border))',
         }}
       >
-        <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: '#f8fafc' }}>
+        <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: 'var(--color-text)' }}>
           ⚙️ Security Finance Posting Configuration
         </h2>
         <p style={{ margin: '6px 0 0 0', fontSize: '13px', color: '#94a3b8' }}>
@@ -125,10 +125,10 @@ export const FinanceSetupTab: React.FC = () => {
           {/* Section 1: Receivables & Payables Controls */}
           <div
             style={{
-              background: 'var(--color-surface, #1e293b)',
+              background: 'var(--color-surface)',
               padding: '20px',
               borderRadius: '12px',
-              border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+              border: '1px solid var(--color-border, var(--color-border))',
             }}
           >
             <h3 style={{ margin: '0 0 16px 0', fontSize: '15px', fontWeight: 600, color: '#38bdf8' }}>
@@ -145,10 +145,10 @@ export const FinanceSetupTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 12px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     fontSize: '13px',
                     boxSizing: 'border-box',
                   }}
@@ -172,10 +172,10 @@ export const FinanceSetupTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 12px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     fontSize: '13px',
                     boxSizing: 'border-box',
                   }}
@@ -199,10 +199,10 @@ export const FinanceSetupTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 12px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     fontSize: '13px',
                     boxSizing: 'border-box',
                   }}
@@ -226,10 +226,10 @@ export const FinanceSetupTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 12px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     fontSize: '13px',
                     boxSizing: 'border-box',
                   }}
@@ -248,10 +248,10 @@ export const FinanceSetupTab: React.FC = () => {
           {/* Section 2: Security Guarding Revenue Accounts */}
           <div
             style={{
-              background: 'var(--color-surface, #1e293b)',
+              background: 'var(--color-surface)',
               padding: '20px',
               borderRadius: '12px',
-              border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+              border: '1px solid var(--color-border, var(--color-border))',
             }}
           >
             <h3 style={{ margin: '0 0 16px 0', fontSize: '15px', fontWeight: 600, color: '#4ade80' }}>
@@ -268,10 +268,10 @@ export const FinanceSetupTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 12px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     fontSize: '13px',
                     boxSizing: 'border-box',
                   }}
@@ -295,10 +295,10 @@ export const FinanceSetupTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 12px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     fontSize: '13px',
                     boxSizing: 'border-box',
                   }}
@@ -322,10 +322,10 @@ export const FinanceSetupTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 12px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     fontSize: '13px',
                     boxSizing: 'border-box',
                   }}
@@ -344,10 +344,10 @@ export const FinanceSetupTab: React.FC = () => {
           {/* Section 3: Direct Guard Costs & Store Inventory */}
           <div
             style={{
-              background: 'var(--color-surface, #1e293b)',
+              background: 'var(--color-surface)',
               padding: '20px',
               borderRadius: '12px',
-              border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+              border: '1px solid var(--color-border, var(--color-border))',
             }}
           >
             <h3 style={{ margin: '0 0 16px 0', fontSize: '15px', fontWeight: 600, color: '#f59e0b' }}>
@@ -364,10 +364,10 @@ export const FinanceSetupTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 12px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     fontSize: '13px',
                     boxSizing: 'border-box',
                   }}
@@ -391,10 +391,10 @@ export const FinanceSetupTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 12px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     fontSize: '13px',
                     boxSizing: 'border-box',
                   }}
@@ -418,10 +418,10 @@ export const FinanceSetupTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 12px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     fontSize: '13px',
                     boxSizing: 'border-box',
                   }}
@@ -440,10 +440,10 @@ export const FinanceSetupTab: React.FC = () => {
           {/* Section 4: Treasury & Default Bank */}
           <div
             style={{
-              background: 'var(--color-surface, #1e293b)',
+              background: 'var(--color-surface)',
               padding: '20px',
               borderRadius: '12px',
-              border: '1px solid var(--color-border, rgba(255,255,255,0.06))',
+              border: '1px solid var(--color-border, var(--color-border))',
             }}
           >
             <h3 style={{ margin: '0 0 16px 0', fontSize: '15px', fontWeight: 600, color: '#c084fc' }}>
@@ -460,10 +460,10 @@ export const FinanceSetupTab: React.FC = () => {
                   style={{
                     width: '100%',
                     padding: '8px 12px',
-                    background: '#0f172a',
-                    border: '1px solid #334155',
+                    background: 'var(--color-background)',
+                    border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    color: '#f8fafc',
+                    color: 'var(--color-text)',
                     fontSize: '13px',
                     boxSizing: 'border-box',
                   }}
@@ -491,9 +491,9 @@ export const FinanceSetupTab: React.FC = () => {
                 }}
                 style={{
                   padding: '9px 18px',
-                  background: 'var(--color-surface-secondary, #1e293b)',
-                  color: 'var(--color-text, #f8fafc)',
-                  border: '1px solid var(--color-border, #334155)',
+                  background: 'var(--color-surface-secondary)',
+                  color: 'var(--color-text)',
+                  border: '1px solid var(--color-border)',
                   borderRadius: '8px',
                   fontSize: '13px',
                   fontWeight: 600,

@@ -105,8 +105,8 @@ export const NewSalaryBatchModal: React.FC<NewSalaryBatchModalProps> = ({
       backdropFilter: 'blur(4px)',
     }}>
       <div style={{
-        background: 'var(--color-surface, #1e293b)',
-        border: '1px solid var(--color-border, #334155)',
+        background: 'var(--color-surface)',
+        border: '1px solid var(--color-border)',
         borderRadius: '12px',
         width: '800px',
         maxWidth: '95vw',
@@ -114,12 +114,12 @@ export const NewSalaryBatchModal: React.FC<NewSalaryBatchModalProps> = ({
         display: 'flex',
         flexDirection: 'column',
         boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)',
-        color: 'var(--color-text, #f8fafc)',
+        color: 'var(--color-text)',
       }}>
         {/* Header */}
         <div style={{
           padding: '20px 24px',
-          borderBottom: '1px solid var(--color-border, #334155)',
+          borderBottom: '1px solid var(--color-border)',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
@@ -170,8 +170,8 @@ export const NewSalaryBatchModal: React.FC<NewSalaryBatchModalProps> = ({
                     padding: '8px 12px',
                     borderRadius: '6px',
                     background: 'rgba(0, 0, 0, 0.3)',
-                    border: '1px solid var(--color-border, #334155)',
-                    color: '#f8fafc',
+                    border: '1px solid var(--color-border)',
+                    color: 'var(--color-text)',
                     fontSize: '0.9rem',
                   }}
                 >
@@ -199,8 +199,8 @@ export const NewSalaryBatchModal: React.FC<NewSalaryBatchModalProps> = ({
                     padding: '8px 12px',
                     borderRadius: '6px',
                     background: 'rgba(0, 0, 0, 0.3)',
-                    border: '1px solid var(--color-border, #334155)',
-                    color: '#f8fafc',
+                    border: '1px solid var(--color-border)',
+                    color: 'var(--color-text)',
                     fontSize: '0.9rem',
                   }}
                 />
@@ -221,8 +221,8 @@ export const NewSalaryBatchModal: React.FC<NewSalaryBatchModalProps> = ({
                     padding: '8px 12px',
                     borderRadius: '6px',
                     background: 'rgba(0, 0, 0, 0.3)',
-                    border: '1px solid var(--color-border, #334155)',
-                    color: '#f8fafc',
+                    border: '1px solid var(--color-border)',
+                    color: 'var(--color-text)',
                     fontSize: '0.9rem',
                   }}
                 >
@@ -246,8 +246,8 @@ export const NewSalaryBatchModal: React.FC<NewSalaryBatchModalProps> = ({
                     padding: '8px 12px',
                     borderRadius: '6px',
                     background: 'rgba(0, 0, 0, 0.3)',
-                    border: '1px solid var(--color-border, #334155)',
-                    color: '#f8fafc',
+                    border: '1px solid var(--color-border)',
+                    color: 'var(--color-text)',
                     fontSize: '0.9rem',
                   }}
                 >
@@ -277,8 +277,8 @@ export const NewSalaryBatchModal: React.FC<NewSalaryBatchModalProps> = ({
                   padding: '8px 12px',
                   borderRadius: '6px',
                   background: 'rgba(0, 0, 0, 0.3)',
-                  border: '1px solid var(--color-border, #334155)',
-                  color: '#f8fafc',
+                  border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)',
                   fontSize: '0.9rem',
                 }}
               />
@@ -287,7 +287,7 @@ export const NewSalaryBatchModal: React.FC<NewSalaryBatchModalProps> = ({
             {/* Employee Selection List */}
             <div style={{ marginTop: '10px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                <label style={{ fontSize: '0.85rem', color: '#cbd5e1', fontWeight: 600 }}>
+                <label style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>
                   Select Employees to Include ({selectedIds.length} of {unpaidSnapshots.length})
                 </label>
                 <button
@@ -309,7 +309,7 @@ export const NewSalaryBatchModal: React.FC<NewSalaryBatchModalProps> = ({
               <div style={{
                 maxHeight: '220px',
                 overflowY: 'auto',
-                border: '1px solid var(--color-border, #334155)',
+                border: '1px solid var(--color-border)',
                 borderRadius: '6px',
                 background: 'rgba(0, 0, 0, 0.2)',
               }}>
@@ -322,7 +322,7 @@ export const NewSalaryBatchModal: React.FC<NewSalaryBatchModalProps> = ({
                           key={s.id}
                           onClick={() => toggleSnapshot(s.id)}
                           style={{
-                            borderBottom: '1px solid rgba(255, 255, 255, 0.05)',
+                            borderBottom: '1px solid var(--color-border)',
                             cursor: 'pointer',
                             backgroundColor: isSelected ? 'rgba(59, 130, 246, 0.1)' : 'transparent',
                           }}
@@ -336,13 +336,13 @@ export const NewSalaryBatchModal: React.FC<NewSalaryBatchModalProps> = ({
                             />
                           </td>
                           <td style={{ padding: '8px 12px' }}>
-                            <span style={{ fontWeight: 600, color: '#f8fafc' }}>{s.employee_name || 'Employee'}</span>
+                            <span style={{ fontWeight: 600, color: 'var(--color-text)' }}>{s.employee_name || 'Employee'}</span>
                             <span style={{ fontSize: '0.75rem', color: '#94a3b8', marginLeft: '6px' }}>({s.employee_code})</span>
                           </td>
                           <td style={{ padding: '8px 12px', color: '#94a3b8' }}>
                             {s.department_name || 'Operations'}
                           </td>
-                          <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 600, color: '#f8fafc' }}>
+                          <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 600, color: 'var(--color-text)' }}>
                             PKR {Number(s.net_salary).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                           </td>
                         </tr>
@@ -375,7 +375,7 @@ export const NewSalaryBatchModal: React.FC<NewSalaryBatchModalProps> = ({
           {/* Footer */}
           <div style={{
             padding: '16px 24px',
-            borderTop: '1px solid var(--color-border, #334155)',
+            borderTop: '1px solid var(--color-border)',
             display: 'flex',
             justifyContent: 'flex-end',
             gap: '12px',
@@ -388,8 +388,8 @@ export const NewSalaryBatchModal: React.FC<NewSalaryBatchModalProps> = ({
                 padding: '8px 16px',
                 borderRadius: '6px',
                 background: 'transparent',
-                border: '1px solid var(--color-border, #334155)',
-                color: '#cbd5e1',
+                border: '1px solid var(--color-border)',
+                color: 'var(--color-text-muted)',
                 fontWeight: 500,
                 cursor: 'pointer',
               }}

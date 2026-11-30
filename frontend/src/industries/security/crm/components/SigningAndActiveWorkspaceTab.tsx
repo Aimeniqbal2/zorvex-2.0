@@ -705,8 +705,12 @@ export const SigningAndActiveWorkspaceTab: React.FC<Props> = ({
                                     <span className="font-mono font-bold text-amber-400">PKR {Number(approvedVersion.sales_tax_amount ?? 0).toLocaleString()}</span>
                                 </div>
                                 <div className="flex justify-between text-slate-400">
-                                    <span>Invoice Amount:</span>
-                                    <span className="font-mono font-bold text-white">PKR {Number(approvedVersion.total_invoice_amount ?? 0).toLocaleString()}</span>
+                                    <span>Cheque Invoice:</span>
+                                    <span className="font-mono font-bold text-white">PKR {Number(approvedVersion.cheque_invoice_amount ?? approvedVersion.total_invoice_amount ?? 0).toLocaleString()}</span>
+                                </div>
+                                <div className="flex justify-between text-slate-400">
+                                    <span>Cash Invoice:</span>
+                                    <span className="font-mono font-bold text-teal-400">PKR {Number(approvedVersion.cash_invoice_amount ?? approvedVersion.total_monthly_sale ?? 0).toLocaleString()}</span>
                                 </div>
                                 <div className="flex justify-between text-slate-400">
                                     <span>WHT Tax:</span>

@@ -21,10 +21,11 @@ from .views import (
     TaxAuthorityViewSet, CompanyTaxProfileViewSet, TaxPeriodViewSet,
     TaxTransactionViewSet, ClientWithholdingCertificateViewSet,
     VendorWithholdingRecordViewSet, TaxPaymentVoucherViewSet, TaxAdjustmentViewSet,
+    SalesTaxSplitRecordViewSet,
     GeneralLedgerViewSet, AllocationProfileViewSet, FinancialStatementsViewSet, ProfitabilityViewSet,
     CashCountViewSet, SubledgerReconciliationViewSet, ControlExceptionViewSet, YearEndClosingViewSet,
     ExecutiveFinanceDashboardViewSet,
-    FinancePaymentModeViewSet, SalarySheetViewSet, AdvanceSheetViewSet
+    FinancePaymentModeViewSet, SalarySheetViewSet, AdvanceSheetViewSet, SalaryHoldViewSet
 )
 
 router = DefaultRouter()
@@ -45,6 +46,7 @@ router.register(r'client-withholding-certificates', ClientWithholdingCertificate
 router.register(r'vendor-withholding-records', VendorWithholdingRecordViewSet, basename='vendorwithholdingrecord')
 router.register(r'tax-payment-vouchers', TaxPaymentVoucherViewSet, basename='taxpaymentvoucher')
 router.register(r'tax-adjustments', TaxAdjustmentViewSet, basename='taxadjustment')
+router.register(r'sales-tax-splits', SalesTaxSplitRecordViewSet, basename='salestaxsplitrecord')
 
 router.register(r'payroll-account-mappings', PayrollAccountMappingViewSet, basename='payrollaccountmapping')
 router.register(r'employee-payment-destinations', EmployeePaymentDestinationViewSet, basename='employeepaymentdestination')
@@ -90,6 +92,7 @@ router.register(r'bank-statements', BankStatementViewSet, basename='bankstatemen
 router.register(r'security-finance-config', SecurityFinanceConfigurationViewSet, basename='securityfinanceconfig')
 router.register(r'payment-modes', FinancePaymentModeViewSet, basename='financepaymentmode')
 router.register(r'salary-sheets', SalarySheetViewSet, basename='salarysheet')
+router.register(r'salary-holds', SalaryHoldViewSet, basename='salaryhold')
 router.register(r'advance-sheets', AdvanceSheetViewSet, basename='advancesheet')
 
 urlpatterns = [

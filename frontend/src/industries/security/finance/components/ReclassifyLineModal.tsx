@@ -78,7 +78,7 @@ export const ReclassifyLineModal: React.FC<ReclassifyLineModalProps> = ({
     >
       <div
         style={{
-          backgroundColor: 'var(--color-surface, #1e293b)',
+          backgroundColor: 'var(--color-surface)',
           borderRadius: '12px',
           width: '550px',
           maxWidth: '95vw',
@@ -86,14 +86,14 @@ export const ReclassifyLineModal: React.FC<ReclassifyLineModalProps> = ({
           display: 'flex',
           flexDirection: 'column',
           boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)',
-          border: '1px solid var(--color-border, #334155)',
-          color: 'var(--color-text, #f8fafc)',
+          border: '1px solid var(--color-border)',
+          color: 'var(--color-text)',
         }}
       >
         <div
           style={{
             padding: '18px 24px',
-            borderBottom: '1px solid var(--color-border, #334155)',
+            borderBottom: '1px solid var(--color-border)',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
@@ -101,7 +101,7 @@ export const ReclassifyLineModal: React.FC<ReclassifyLineModalProps> = ({
         >
           <div>
             <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 600 }}>Reclassify Line #{line.line_number}</h3>
-            <span style={{ fontSize: '12px', color: 'var(--color-text-secondary, #94a3b8)' }}>
+            <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
               {line.item_name || 'Line'} — PKR {parseFloat(line.amount).toLocaleString()}
             </span>
           </div>
@@ -112,7 +112,7 @@ export const ReclassifyLineModal: React.FC<ReclassifyLineModalProps> = ({
               border: 'none',
               fontSize: '18px',
               cursor: 'pointer',
-              color: 'var(--color-text-secondary, #94a3b8)',
+              color: 'var(--color-text-muted)',
             }}
           >
             ✕
@@ -163,9 +163,9 @@ export const ReclassifyLineModal: React.FC<ReclassifyLineModalProps> = ({
                 width: '100%',
                 padding: '8px 12px',
                 borderRadius: '6px',
-                backgroundColor: 'var(--color-surface-sunken, #0f172a)',
-                border: '1px solid var(--color-border, #334155)',
-                color: 'var(--color-text, #f8fafc)',
+                backgroundColor: 'var(--color-background)',
+                border: '1px solid var(--color-border)',
+                color: 'var(--color-text)',
                 fontSize: '13px',
               }}
             >
@@ -191,9 +191,9 @@ export const ReclassifyLineModal: React.FC<ReclassifyLineModalProps> = ({
                 width: '100%',
                 padding: '8px 12px',
                 borderRadius: '6px',
-                backgroundColor: 'var(--color-surface-sunken, #0f172a)',
-                border: '1px solid var(--color-border, #334155)',
-                color: 'var(--color-text, #f8fafc)',
+                backgroundColor: 'var(--color-background)',
+                border: '1px solid var(--color-border)',
+                color: 'var(--color-text)',
                 fontSize: '13px',
               }}
             >
@@ -218,9 +218,9 @@ export const ReclassifyLineModal: React.FC<ReclassifyLineModalProps> = ({
                 width: '100%',
                 padding: '8px 12px',
                 borderRadius: '6px',
-                backgroundColor: 'var(--color-surface-sunken, #0f172a)',
-                border: '1px solid var(--color-border, #334155)',
-                color: 'var(--color-text, #f8fafc)',
+                backgroundColor: 'var(--color-background)',
+                border: '1px solid var(--color-border)',
+                color: 'var(--color-text)',
                 fontSize: '13px',
               }}
             >
@@ -245,9 +245,9 @@ export const ReclassifyLineModal: React.FC<ReclassifyLineModalProps> = ({
                 width: '100%',
                 padding: '8px 12px',
                 borderRadius: '6px',
-                backgroundColor: 'var(--color-surface-sunken, #0f172a)',
-                border: '1px solid var(--color-border, #334155)',
-                color: 'var(--color-text, #f8fafc)',
+                backgroundColor: 'var(--color-background)',
+                border: '1px solid var(--color-border)',
+                color: 'var(--color-text)',
                 fontSize: '13px',
               }}
             >
@@ -268,9 +268,9 @@ export const ReclassifyLineModal: React.FC<ReclassifyLineModalProps> = ({
               style={{
                 padding: '8px 16px',
                 borderRadius: '6px',
-                backgroundColor: 'var(--color-surface-hover, #334155)',
+                backgroundColor: 'var(--color-surface-secondary)',
                 border: '1px solid var(--color-border, #475569)',
-                color: 'var(--color-text, #f8fafc)',
+                color: 'var(--color-text)',
                 fontSize: '13px',
                 cursor: 'pointer',
               }}

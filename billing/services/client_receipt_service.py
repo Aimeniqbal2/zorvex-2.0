@@ -121,7 +121,15 @@ class ClientReceiptService:
                     receipt__is_deleted=False
                 ).aggregate(total=models_sum())['total'] or Decimal('0.00')
 
-                current_outstanding = max(Decimal('0.00'), invoice.grand_total - posted_allocs_total)
+                current_outstanding = max(
+                    Decimal('0.00'),
+                    invoice.grand_total - (
+                        posted_allocs_total
+                        + Decimal(str(getattr(invoice, 'withheld_amount', 0) or 0))
+                        + Decimal(str(getattr(invoice, 'client_st_settled_amount', 0) or 0))
+                        + Decimal(str(getattr(invoice, 'company_st_settled_amount', 0) or 0))
+                    )
+                )
 
                 if alloc_amount > current_outstanding:
                     raise ValidationError(
@@ -169,7 +177,15 @@ class ClientReceiptService:
                     receipt__is_deleted=False
                 ).exclude(receipt_id=locked_receipt.id).aggregate(total=models_sum())['total'] or Decimal('0.00')
 
-                remaining_outstanding = max(Decimal('0.00'), invoice.grand_total - other_posted)
+                remaining_outstanding = max(
+                    Decimal('0.00'),
+                    invoice.grand_total - (
+                        other_posted
+                        + Decimal(str(getattr(invoice, 'withheld_amount', 0) or 0))
+                        + Decimal(str(getattr(invoice, 'client_st_settled_amount', 0) or 0))
+                        + Decimal(str(getattr(invoice, 'company_st_settled_amount', 0) or 0))
+                    )
+                )
 
                 if alloc.allocated_amount > remaining_outstanding:
                     raise ValidationError(
@@ -220,6 +236,17 @@ class ClientReceiptService:
             locked_receipt.reversal_reason = reason.strip()
             locked_receipt.save(update_fields=['status', 'reversed_at', 'reversed_by', 'reversal_reason', 'updated_at'])
 
+            # Mark linked tax records inactive/pending if reversed receipt recorded WHT or Client ST
+            from finance.models import ClientWithholdingCertificate, SalesTaxSplitRecord, SalesTaxSplitPortionType
+            ClientWithholdingCertificate.objects.filter(
+                company=locked_receipt.company, receipt=locked_receipt, is_deleted=False
+            ).update(is_deleted=True)
+            SalesTaxSplitRecord.objects.filter(
+                company=locked_receipt.company, receipt=locked_receipt,
+                portion_type__in=[SalesTaxSplitPortionType.CLIENT, SalesTaxSplitPortionType.COMPANY],
+                is_deleted=False
+            ).update(payment_status='PENDING', challan_status='PENDING_CHALLAN', challan_number='', confirmed_by=None, confirmed_at=None)
+
             # Refresh all affected invoices
             for alloc in allocations:
                 cls._refresh_invoice_payment_status(alloc.invoice)
@@ -246,19 +273,42 @@ class ClientReceiptService:
         Recomputes invoice paid_amount and updates status based strictly on active POSTED allocations.
         """
         invoice.refresh_from_db()
-        posted_total = invoice.receipt_allocations.filter(
+        active_allocs = invoice.receipt_allocations.filter(
             is_deleted=False,
             receipt__status=ReceiptStatus.POSTED,
             receipt__is_deleted=False
-        ).aggregate(total=models_sum())['total'] or Decimal('0.00')
+        )
+        posted_total = active_allocs.aggregate(total=models_sum())['total'] or Decimal('0.00')
+        posted_receipts = ClientReceipt.objects.filter(
+            id__in=active_allocs.values_list('receipt_id', flat=True),
+            status=ReceiptStatus.POSTED,
+            is_deleted=False
+        )
+        from django.db.models import Sum
+        tax_agg = posted_receipts.aggregate(
+            wht=Sum('withheld_amount'),
+            cst=Sum('client_st_settled_amount'),
+            cost=Sum('company_st_settled_amount'),
+        )
+        posted_wht = Decimal(str(tax_agg['wht'] or '0.00')).quantize(Decimal('0.01'))
+        posted_cst = Decimal(str(tax_agg['cst'] or '0.00')).quantize(Decimal('0.01'))
+        posted_cost = Decimal(str(tax_agg['cost'] or '0.00')).quantize(Decimal('0.01'))
 
         invoice.paid_amount = posted_total
-        grand_total = invoice.grand_total or Decimal('0.00')
+        invoice.withheld_amount = posted_wht
+        invoice.wht_deducted = posted_wht > Decimal('0.00')
+        invoice.client_st_settled_amount = posted_cst
+        invoice.client_st_deposited = posted_cst > Decimal('0.00')
+        invoice.company_st_settled_amount = posted_cost
+        invoice.company_st_deposited = posted_cost > Decimal('0.00')
 
-        if posted_total >= grand_total and grand_total > Decimal('0.00'):
+        grand_total = invoice.grand_total or Decimal('0.00')
+        settled_total = posted_total + posted_wht + posted_cst + posted_cost
+
+        if settled_total >= grand_total and grand_total > Decimal('0.00'):
             invoice.status = ClientInvoiceStatus.PAID
             invoice.recovery_status = RecoveryStatus.RECOVERED
-        elif posted_total > Decimal('0.00'):
+        elif settled_total > Decimal('0.00'):
             invoice.status = ClientInvoiceStatus.PARTIALLY_PAID
             if invoice.recovery_status in [RecoveryStatus.NOT_DUE, RecoveryStatus.DUE]:
                 invoice.recovery_status = RecoveryStatus.PARTIALLY_RECOVERED
@@ -269,7 +319,12 @@ class ClientReceiptService:
             if invoice.recovery_status in [RecoveryStatus.RECOVERED, RecoveryStatus.PARTIALLY_RECOVERED]:
                 invoice.recovery_status = RecoveryStatus.DUE if invoice.is_overdue else RecoveryStatus.NOT_DUE
 
-        invoice.save(update_fields=['paid_amount', 'status', 'recovery_status', 'updated_at'])
+        invoice.save(update_fields=[
+            'paid_amount', 'withheld_amount', 'wht_deducted',
+            'client_st_settled_amount', 'client_st_deposited',
+            'company_st_settled_amount', 'company_st_deposited',
+            'status', 'recovery_status', 'updated_at'
+        ])
 
 
 def models_sum():

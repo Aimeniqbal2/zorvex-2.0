@@ -48,7 +48,7 @@ export const AccountingPreviewModal: React.FC<AccountingPreviewModalProps> = ({
     >
       <div
         style={{
-          backgroundColor: 'var(--color-surface, #1e293b)',
+          backgroundColor: 'var(--color-surface)',
           borderRadius: '12px',
           width: '900px',
           maxWidth: '95vw',
@@ -56,15 +56,15 @@ export const AccountingPreviewModal: React.FC<AccountingPreviewModalProps> = ({
           display: 'flex',
           flexDirection: 'column',
           boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5)',
-          border: '1px solid var(--color-border, #334155)',
-          color: 'var(--color-text, #f8fafc)',
+          border: '1px solid var(--color-border)',
+          color: 'var(--color-text)',
         }}
       >
         {/* Header */}
         <div
           style={{
             padding: '20px 24px',
-            borderBottom: '1px solid var(--color-border, #334155)',
+            borderBottom: '1px solid var(--color-border)',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
@@ -96,8 +96,8 @@ export const AccountingPreviewModal: React.FC<AccountingPreviewModalProps> = ({
                 {status}
               </span>
             </div>
-            <p style={{ margin: '4px 0 0', fontSize: '13px', color: 'var(--color-text-secondary, #94a3b8)' }}>
-              Source: <strong style={{ color: 'var(--color-text, #f8fafc)' }}>{sourceNumber}</strong> ({sourceType.replace('_', ' ')})
+            <p style={{ margin: '4px 0 0', fontSize: '13px', color: 'var(--color-text-muted)' }}>
+              Source: <strong style={{ color: 'var(--color-text)' }}>{sourceNumber}</strong> ({sourceType.replace('_', ' ')})
             </p>
           </div>
           <button
@@ -107,7 +107,7 @@ export const AccountingPreviewModal: React.FC<AccountingPreviewModalProps> = ({
               border: 'none',
               fontSize: '20px',
               cursor: 'pointer',
-              color: 'var(--color-text-secondary, #94a3b8)',
+              color: 'var(--color-text-muted)',
               padding: '4px 8px',
             }}
           >
@@ -142,7 +142,7 @@ export const AccountingPreviewModal: React.FC<AccountingPreviewModalProps> = ({
         <div style={{ padding: '20px 24px', overflowY: 'auto', flex: 1 }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
             <thead>
-              <tr style={{ borderBottom: '1px solid var(--color-border, #334155)', color: 'var(--color-text-secondary, #94a3b8)' }}>
+              <tr style={{ borderBottom: '1px solid var(--color-border)', color: 'var(--color-text-muted)' }}>
                 <th style={{ textAlign: 'left', padding: '8px 10px', fontWeight: 500 }}>#</th>
                 <th style={{ textAlign: 'left', padding: '8px 10px', fontWeight: 500 }}>Item / Description</th>
                 <th style={{ textAlign: 'left', padding: '8px 10px', fontWeight: 500 }}>Debit Account</th>
@@ -155,7 +155,7 @@ export const AccountingPreviewModal: React.FC<AccountingPreviewModalProps> = ({
             <tbody>
               {lines.length === 0 ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', padding: '24px', color: 'var(--color-text-secondary, #94a3b8)' }}>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: '24px', color: 'var(--color-text-muted)' }}>
                     No journal entry preview lines found.
                   </td>
                 </tr>
@@ -164,15 +164,15 @@ export const AccountingPreviewModal: React.FC<AccountingPreviewModalProps> = ({
                   <tr
                     key={line.id || idx}
                     style={{
-                      borderBottom: '1px solid var(--color-border, #334155)',
+                      borderBottom: '1px solid var(--color-border)',
                       backgroundColor: line.is_unresolved ? 'rgba(239, 68, 68, 0.05)' : 'transparent',
                     }}
                   >
-                    <td style={{ padding: '10px', color: 'var(--color-text-secondary, #94a3b8)' }}>{line.line_number}</td>
+                    <td style={{ padding: '10px', color: 'var(--color-text-muted)' }}>{line.line_number}</td>
                     <td style={{ padding: '10px' }}>
                       <div style={{ fontWeight: 500 }}>{line.item_name || (line.is_tax_line ? 'Tax Line' : 'Line')}</div>
                       {line.description && (
-                        <div style={{ fontSize: '11px', color: 'var(--color-text-secondary, #94a3b8)' }}>{line.description}</div>
+                        <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>{line.description}</div>
                       )}
                     </td>
                     <td style={{ padding: '10px' }}>
@@ -193,7 +193,7 @@ export const AccountingPreviewModal: React.FC<AccountingPreviewModalProps> = ({
                         <span style={{ color: '#f87171', fontWeight: 600 }}>Unmapped Credit</span>
                       )}
                     </td>
-                    <td style={{ padding: '10px', fontSize: '12px', color: 'var(--color-text-secondary, #94a3b8)' }}>
+                    <td style={{ padding: '10px', fontSize: '12px', color: 'var(--color-text-muted)' }}>
                       {line.site_name && <div>📍 Site: {line.site_name}</div>}
                       {line.cost_center_name && <div>🏢 CC: {line.cost_center_name}</div>}
                       {line.warehouse_name && <div>📦 WH: {line.warehouse_name}</div>}
@@ -209,9 +209,9 @@ export const AccountingPreviewModal: React.FC<AccountingPreviewModalProps> = ({
                           style={{
                             padding: '4px 10px',
                             borderRadius: '6px',
-                            backgroundColor: 'var(--color-surface-hover, #334155)',
+                            backgroundColor: 'var(--color-surface-secondary)',
                             border: '1px solid var(--color-border, #475569)',
-                            color: 'var(--color-text, #f8fafc)',
+                            color: 'var(--color-text)',
                             fontSize: '11px',
                             cursor: 'pointer',
                           }}
@@ -232,22 +232,22 @@ export const AccountingPreviewModal: React.FC<AccountingPreviewModalProps> = ({
               marginTop: '20px',
               padding: '14px 18px',
               borderRadius: '8px',
-              backgroundColor: 'var(--color-surface-sunken, #0f172a)',
+              backgroundColor: 'var(--color-background)',
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
-              border: '1px solid var(--color-border, #334155)',
+              border: '1px solid var(--color-border)',
             }}
           >
             <div style={{ display: 'flex', gap: '20px', alignItems: 'center' }}>
               <div>
-                <span style={{ fontSize: '11px', color: 'var(--color-text-secondary, #94a3b8)' }}>Total Debits:</span>
+                <span style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Total Debits:</span>
                 <div style={{ fontWeight: 600, color: '#38bdf8' }}>
                   PKR {totalDebits.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
               </div>
               <div>
-                <span style={{ fontSize: '11px', color: 'var(--color-text-secondary, #94a3b8)' }}>Total Credits:</span>
+                <span style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Total Credits:</span>
                 <div style={{ fontWeight: 600, color: '#a78bfa' }}>
                   PKR {totalCredits.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
@@ -273,7 +273,7 @@ export const AccountingPreviewModal: React.FC<AccountingPreviewModalProps> = ({
         <div
           style={{
             padding: '16px 24px',
-            borderTop: '1px solid var(--color-border, #334155)',
+            borderTop: '1px solid var(--color-border)',
             display: 'flex',
             justifyContent: 'flex-end',
             gap: '12px',
@@ -284,9 +284,9 @@ export const AccountingPreviewModal: React.FC<AccountingPreviewModalProps> = ({
             style={{
               padding: '8px 18px',
               borderRadius: '6px',
-              backgroundColor: 'var(--color-surface-hover, #334155)',
+              backgroundColor: 'var(--color-surface-secondary)',
               border: '1px solid var(--color-border, #475569)',
-              color: 'var(--color-text, #f8fafc)',
+              color: 'var(--color-text)',
               fontSize: '13px',
               cursor: 'pointer',
               fontWeight: 500,

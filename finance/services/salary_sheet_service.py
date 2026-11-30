@@ -87,6 +87,7 @@ def ensure_payroll_schema_synced():
             "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS net_salary_payable numeric(12, 2) DEFAULT 0;",
             "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS is_stop_payment boolean DEFAULT false;",
             "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS stop_payment_reason text DEFAULT '';",
+            "ALTER TABLE IF EXISTS finance_salarysheetline ALTER COLUMN locations_text TYPE text;",
 
             # 3. MonthlyPayrollDraftInput columns
             "ALTER TABLE IF EXISTS finance_monthlypayrolldraftinput ADD COLUMN IF NOT EXISTS food_allowance_override numeric(12, 2);",
@@ -921,6 +922,8 @@ class SalarySheetService:
         t_ded = Decimal('0')
         t_net = Decimal('0')
 
+        from finance.services.salary_hold_service import SalaryHoldService
+        held_map = SalaryHoldService.get_held_employee_map(company, billing_month=selected_month)
         lines_to_create = []
         for row in preview['rows']:
             b = Decimal(str(row['basic_salary']))
@@ -956,19 +959,20 @@ class SalarySheetService:
 
             cnic_issue_dt = date.fromisoformat(row['cnic_issue_date']) if row.get('cnic_issue_date') else None
             ps_no = f"PS-{ym_clean}-{int(row['serial_no']):04d}"
+            hold_info = held_map.get(str(row['employee_id']))
 
             lines_to_create.append(SalarySheetLine(
                 company=company,
                 salary_sheet=sheet,
                 employee_id=row['employee_id'],
                 serial_no=row['serial_no'],
-                oss_code=row['oss_code'],
-                employee_name=row['employee_name'],
-                father_name=row.get('father_name') or '',
-                designation_name=row.get('designation_name') or '',
-                department_name=row.get('department_name') or '',
-                contact_number=row.get('contact_number') or '',
-                cnic_number=row.get('cnic_number') or '',
+                oss_code=(row.get('oss_code') or '')[:60],
+                employee_name=(row.get('employee_name') or '')[:255],
+                father_name=(row.get('father_name') or '')[:255],
+                designation_name=(row.get('designation_name') or '')[:150],
+                department_name=(row.get('department_name') or '')[:150],
+                contact_number=(row.get('contact_number') or '')[:50],
+                cnic_number=(row.get('cnic_number') or '')[:50],
                 cnic_issue_date=cnic_issue_dt,
                 basic_salary=b,
                 food_allowance=food_amt,
@@ -992,12 +996,14 @@ class SalarySheetService:
                 other_deductions=oth,
                 total_deduction=tot_d,
                 net_salary_payable=net,
-                mode_of_payment=row.get('mode_of_payment') or '',
+                mode_of_payment=(row.get('mode_of_payment') or '')[:100],
                 locations_summary=row.get('locations_summary') or [],
                 locations_text=row.get('locations_text') or '',
                 primary_site_id=row.get('primary_site_id') or None,
                 payslip_number=ps_no,
                 payment_status='UNPAID',
+                is_stop_payment=bool(hold_info),
+                stop_payment_reason=hold_info.get('reason', '') if hold_info else '',
             ))
 
         SalarySheetLine.objects.bulk_create(lines_to_create, batch_size=500)
@@ -1066,20 +1072,35 @@ class SalarySheetService:
     @transaction.atomic
     def toggle_line_hold(cls, company, user, line_id: str, reason: str = '') -> Dict[str, Any]:
         from finance.models import SalarySheetLine
-        line = SalarySheetLine.objects.filter(id=line_id, company=company, is_deleted=False).select_related('payslip').first()
+        from finance.services.salary_hold_service import SalaryHoldService
+        line = SalarySheetLine.objects.filter(id=line_id, company=company, is_deleted=False).select_related('payslip', 'salary_sheet').first()
         if not line:
             raise ValidationError("Salary sheet line not found.")
         if line.payment_status == 'PAID':
             raise ValidationError("Cannot hold/unhold an already PAID salary line.")
-        line.is_stop_payment = not bool(line.is_stop_payment)
-        line.stop_payment_reason = (reason or '').strip() if line.is_stop_payment else ''
-        line.save(update_fields=['is_stop_payment', 'stop_payment_reason'])
-
-        if line.payslip:
-            line.payslip._allow_frozen_update = True
-            line.payslip.is_stop_payment = line.is_stop_payment
-            line.payslip.stop_payment_reason = line.stop_payment_reason
-            line.payslip.save(update_fields=['is_stop_payment', 'stop_payment_reason'])
+        next_hold = not bool(line.is_stop_payment)
+        bm = line.salary_sheet.month if line.salary_sheet else ''
+        if bm:
+            if next_hold:
+                SalaryHoldService.place_hold(
+                    company=company, user=user, employee_id=str(line.employee_id),
+                    billing_month=bm, reason=reason, held_amount=line.net_salary_payable
+                )
+            else:
+                SalaryHoldService.release_hold(
+                    company=company, user=user, employee_id=str(line.employee_id),
+                    billing_month=bm, release_notes=reason
+                )
+            line.refresh_from_db()
+        else:
+            line.is_stop_payment = next_hold
+            line.stop_payment_reason = (reason or '').strip() if line.is_stop_payment else ''
+            line.save(update_fields=['is_stop_payment', 'stop_payment_reason'])
+            if line.payslip:
+                line.payslip._allow_frozen_update = True
+                line.payslip.is_stop_payment = line.is_stop_payment
+                line.payslip.stop_payment_reason = line.stop_payment_reason
+                line.payslip.save(update_fields=['is_stop_payment', 'stop_payment_reason'])
 
         return {
             'success': True,
@@ -1124,6 +1145,22 @@ class SalarySheetService:
         if not treasury_acc:
             raise ValidationError("No active Bank or Cash Treasury account found. Please configure one in Vouchers & Treasury.")
 
+        from finance.services.salary_hold_service import SalaryHoldService
+
+        if line_ids:
+            req_lines = list(SalarySheetLine.objects.filter(
+                salary_sheet=sheet, company=company, is_deleted=False, id__in=line_ids
+            ))
+            held_lines = [ln for ln in req_lines if ln.is_stop_payment]
+            if held_lines:
+                raise ValidationError(
+                    f"Cannot pay salary on HOLD for {', '.join(ln.employee_name for ln in held_lines[:3])}. Release the hold first."
+                )
+            SalaryHoldService.assert_no_active_hold_for_payment(
+                company, [str(ln.employee_id) for ln in req_lines], billing_month=sheet.month
+            )
+
+        held_map = SalaryHoldService.get_held_employee_map(company, billing_month=sheet.month)
         lines_qs = SalarySheetLine.objects.filter(
             salary_sheet=sheet, company=company, is_deleted=False,
             payment_status='UNPAID', is_stop_payment=False
@@ -1132,7 +1169,7 @@ class SalarySheetService:
         if line_ids:
             lines_qs = lines_qs.filter(id__in=line_ids)
 
-        payable_lines = [ln for ln in lines_qs if (ln.net_salary_payable or 0) > 0]
+        payable_lines = [ln for ln in lines_qs if (ln.net_salary_payable or 0) > 0 and str(ln.employee_id) not in held_map]
         if not payable_lines:
             raise ValidationError("No eligible unpaid, non-hold salary lines with positive net payable were found.")
 

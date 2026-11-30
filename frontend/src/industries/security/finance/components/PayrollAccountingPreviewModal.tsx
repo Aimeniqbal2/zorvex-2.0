@@ -31,19 +31,19 @@ export const PayrollAccountingPreviewModal: React.FC<PayrollAccountingPreviewMod
       backdropFilter: 'blur(4px)',
     }}>
       <div style={{
-        background: 'var(--color-surface, #1e293b)',
-        border: '1px solid var(--color-border, #334155)',
+        background: 'var(--color-surface)',
+        border: '1px solid var(--color-border)',
         borderRadius: '12px',
         width: '900px',
         maxWidth: '95vw',
         maxHeight: '90vh',
         overflowY: 'auto',
         boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)',
-        color: 'var(--color-text, #f8fafc)',
+        color: 'var(--color-text)',
         padding: '24px',
       }}>
         {/* Header */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', borderBottom: '1px solid var(--color-border, #334155)', paddingBottom: '12px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', borderBottom: '1px solid var(--color-border)', paddingBottom: '12px' }}>
           <div>
             <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px' }}>
               <span>⚖️</span> Payroll Accrual Accounting Preview
@@ -110,10 +110,10 @@ export const PayrollAccountingPreviewModal: React.FC<PayrollAccountingPreviewMod
             </div>
 
             {/* Table */}
-            <div style={{ overflowX: 'auto', border: '1px solid var(--color-border, #334155)', borderRadius: '8px' }}>
+            <div style={{ overflowX: 'auto', border: '1px solid var(--color-border)', borderRadius: '8px' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>
                 <thead>
-                  <tr style={{ background: 'rgba(0, 0, 0, 0.2)', textAlign: 'left', borderBottom: '1px solid var(--color-border, #334155)' }}>
+                  <tr style={{ background: 'rgba(0, 0, 0, 0.2)', textAlign: 'left', borderBottom: '1px solid var(--color-border)' }}>
                     <th style={{ padding: '10px 14px', color: '#94a3b8', width: '50px' }}>#</th>
                     <th style={{ padding: '10px 14px', color: '#94a3b8', width: '90px' }}>Entry Type</th>
                     <th style={{ padding: '10px 14px', color: '#94a3b8' }}>GL Account</th>
@@ -127,7 +127,7 @@ export const PayrollAccountingPreviewModal: React.FC<PayrollAccountingPreviewMod
                   {previewData.lines.map((line, idx) => {
                     const isDebit = line.type === 'DEBIT';
                     return (
-                      <tr key={idx} style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.05)', backgroundColor: idx % 2 === 0 ? 'transparent' : 'rgba(255, 255, 255, 0.02)' }}>
+                      <tr key={idx} style={{ borderBottom: '1px solid var(--color-border)', backgroundColor: idx % 2 === 0 ? 'transparent' : 'var(--color-border)' }}>
                         <td style={{ padding: '10px 14px', color: '#64748b' }}>{line.line_number}</td>
                         <td style={{ padding: '10px 14px' }}>
                           <span style={{
@@ -145,7 +145,7 @@ export const PayrollAccountingPreviewModal: React.FC<PayrollAccountingPreviewMod
                           <div style={{ fontWeight: 600, color: '#f1f5f9' }}>{line.account_code}</div>
                           <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>{line.account_name}</div>
                         </td>
-                        <td style={{ padding: '10px 14px', color: '#cbd5e1' }}>{line.description}</td>
+                        <td style={{ padding: '10px 14px', color: 'var(--color-text-muted)' }}>{line.description}</td>
                         <td style={{ padding: '10px 14px', color: '#94a3b8' }}>{line.cost_center_name || '—'}</td>
                         <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 600, color: isDebit ? '#60a5fa' : 'transparent' }}>
                           {isDebit ? line.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'}
@@ -158,8 +158,8 @@ export const PayrollAccountingPreviewModal: React.FC<PayrollAccountingPreviewMod
                   })}
                 </tbody>
                 <tfoot>
-                  <tr style={{ background: 'rgba(0, 0, 0, 0.4)', fontWeight: 700, borderTop: '2px solid var(--color-border, #334155)' }}>
-                    <td colSpan={5} style={{ padding: '12px 14px', textAlign: 'right', color: '#f8fafc' }}>
+                  <tr style={{ background: 'rgba(0, 0, 0, 0.4)', fontWeight: 700, borderTop: '2px solid var(--color-border)' }}>
+                    <td colSpan={5} style={{ padding: '12px 14px', textAlign: 'right', color: 'var(--color-text)' }}>
                       Totals:
                     </td>
                     <td style={{ padding: '12px 14px', textAlign: 'right', color: '#60a5fa', fontSize: '1rem' }}>
@@ -183,8 +183,8 @@ export const PayrollAccountingPreviewModal: React.FC<PayrollAccountingPreviewMod
               padding: '8px 18px',
               borderRadius: '6px',
               background: 'rgba(255, 255, 255, 0.1)',
-              border: '1px solid var(--color-border, #334155)',
-              color: '#f8fafc',
+              border: '1px solid var(--color-border)',
+              color: 'var(--color-text)',
               fontWeight: 500,
               cursor: 'pointer',
             }}

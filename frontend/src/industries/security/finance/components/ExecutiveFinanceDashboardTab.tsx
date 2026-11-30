@@ -79,7 +79,7 @@ export const ExecutiveFinanceDashboardTab: React.FC<ExecutiveFinanceDashboardTab
 
   if (loading) {
     return (
-      <div style={{ padding: '40px', textAlign: 'center', color: 'var(--color-text-secondary, #94a3b8)' }}>
+      <div style={{ padding: '40px', textAlign: 'center', color: 'var(--color-text-muted)' }}>
         <div className="spinner" style={{ marginBottom: '16px' }} />
         <h3>Loading Security Finance Executive Workspace...</h3>
       </div>
@@ -96,7 +96,7 @@ export const ExecutiveFinanceDashboardTab: React.FC<ExecutiveFinanceDashboardTab
         background: 'linear-gradient(135deg, rgba(30, 41, 59, 0.9) 0%, rgba(15, 23, 42, 0.95) 100%)',
         borderRadius: '16px',
         padding: '24px',
-        border: '1px solid var(--color-border, #334155)',
+        border: '1px solid var(--color-border)',
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
@@ -105,7 +105,7 @@ export const ExecutiveFinanceDashboardTab: React.FC<ExecutiveFinanceDashboardTab
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <i className="bx bx-shield-quarter" style={{ fontSize: '26px', color: '#38bdf8' }}></i>
-            <h2 style={{ margin: 0, fontSize: '1.6rem', color: '#f8fafc', fontWeight: 700 }}>
+            <h2 style={{ margin: 0, fontSize: '1.6rem', color: 'var(--color-text)', fontWeight: 700 }}>
               Security Finance Executive Dashboard
             </h2>
           </div>

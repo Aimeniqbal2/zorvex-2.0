@@ -8,7 +8,7 @@ from .models import (
     AssessmentStaffingRecommendation, AssessmentEquipmentRecommendation,
     AssessmentAttachment, RiskLevel, ProposalAdditionalCharge,
     ProposalSignedDocument, ApprovalMethod, SignedDocumentCategory,
-    SecurityCostingSetting
+    SecurityCostingSetting, LocationEffectiveRevision
 )
 from crm.models import CRMEntity, CRMContact, CRMAddress
 from django.utils import timezone
@@ -23,6 +23,7 @@ class SecurityServiceTypeSerializer(serializers.ModelSerializer):
 
 class ClientLocationSerializer(serializers.ModelSerializer):
     customer_name = serializers.CharField(source='customer.name', read_only=True)
+    inactivation_scheduled = serializers.SerializerMethodField()
     address = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     contact_person = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     designation = serializers.CharField(required=False, allow_blank=True, allow_null=True)
@@ -34,6 +35,47 @@ class ClientLocationSerializer(serializers.ModelSerializer):
         model = ClientLocation
         fields = '__all__'
         read_only_fields = ['company', 'created_at', 'updated_at', 'created_by', 'updated_by']
+
+    def get_inactivation_scheduled(self, obj):
+        return bool(obj.is_active and obj.inactive_effective_date is not None)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        today = timezone.now().date()
+        instance = getattr(self, 'instance', None)
+
+        has_is_active = 'is_active' in attrs
+        has_eff_date = 'inactive_effective_date' in attrs
+
+        requested_is_active = attrs.get('is_active', instance.is_active if instance else True)
+        eff_date = attrs.get('inactive_effective_date') if has_eff_date else (
+            instance.inactive_effective_date if instance else None
+        )
+
+        if has_is_active and requested_is_active is False:
+            if not eff_date:
+                raise serializers.ValidationError({
+                    'inactive_effective_date': 'Effective From Date is compulsory when marking a location inactive.'
+                })
+            attrs['inactive_effective_date'] = eff_date
+            # Remain active until the effective date arrives
+            attrs['is_active'] = eff_date > today
+        elif has_is_active and requested_is_active is True:
+            if has_eff_date and attrs.get('inactive_effective_date'):
+                eff_d = attrs['inactive_effective_date']
+                attrs['is_active'] = eff_d > today
+            else:
+                attrs['inactive_effective_date'] = None
+        elif has_eff_date:
+            if eff_date is None:
+                if instance and instance.is_active is False:
+                    raise serializers.ValidationError({
+                        'inactive_effective_date': 'Effective From Date is compulsory for an inactive location.'
+                    })
+            else:
+                attrs['is_active'] = eff_date > today
+
+        return attrs
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -501,8 +543,12 @@ class ProposalVersionSerializer(serializers.ModelSerializer):
     total_monthly_salary = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
     total_monthly_expense = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
     total_service_charges = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
+    multiplied_service_charges = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
+    total_food_allowance = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
     sales_tax_amount = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
     total_invoice_amount = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
+    cheque_invoice_amount = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
+    cash_invoice_amount = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
     withholding_tax_amount = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
     total_difference = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
     difference_per_head = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
@@ -519,8 +565,10 @@ class ProposalVersionSerializer(serializers.ModelSerializer):
             'total_monthly_recurring', 'total_one_time', 'subtotal',
             'discount_amount', 'taxable_amount', 'tax_amount', 'grand_total',
             'total_guard_strength', 'total_monthly_sale', 'total_monthly_salary',
-            'total_monthly_expense', 'total_service_charges', 'sales_tax_amount',
-            'total_invoice_amount', 'withholding_tax_amount', 'total_difference',
+            'total_monthly_expense', 'total_service_charges', 'multiplied_service_charges',
+            'total_food_allowance', 'sales_tax_amount', 'total_invoice_amount',
+            'cheque_invoice_amount', 'cash_invoice_amount',
+            'withholding_tax_amount', 'total_difference',
             'difference_per_head', 'net_profit_loss'
         ]
 
@@ -641,6 +689,31 @@ class SecurityCostingSettingSerializer(serializers.ModelSerializer):
         model = SecurityCostingSetting
         fields = '__all__'
         read_only_fields = ['company', 'created_at', 'updated_at', 'created_by', 'updated_by']
+
+
+class LocationEffectiveRevisionSerializer(serializers.ModelSerializer):
+    location_name = serializers.CharField(source='location.name', read_only=True)
+    customer_name = serializers.CharField(source='customer.name', read_only=True)
+    recorded_by_name = serializers.SerializerMethodField()
+    is_pending = serializers.SerializerMethodField()
+    total_strength = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LocationEffectiveRevision
+        fields = '__all__'
+        read_only_fields = ['company', 'created_at', 'updated_at', 'created_by', 'updated_by']
+
+    def get_recorded_by_name(self, obj):
+        if obj.recorded_by:
+            return obj.recorded_by.get_full_name() or obj.recorded_by.username
+        return None
+
+    def get_is_pending(self, obj):
+        return bool(obj.effective_from and obj.effective_from > timezone.now().date())
+
+    def get_total_strength(self, obj):
+        return sum(int(x.get('quantity') or 0) for x in (obj.service_lines_snapshot or []))
+
 
 
 
