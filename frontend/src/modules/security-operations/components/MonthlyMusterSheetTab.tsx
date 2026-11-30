@@ -1713,7 +1713,7 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
 
                     {/* Table Matrix Container */}
                     <div style={{ width: '100%', maxWidth: '100%', overflowX: 'auto', position: 'relative', boxSizing: 'border-box' }}>
-                        <table style={{ width: `${362 + daysInMonth * 34 + 90}px`, minWidth: '100%', tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, fontSize: '0.82rem', textAlign: 'center', boxSizing: 'border-box' }}>
+                        <table className="muster-grid-table" style={{ width: `${362 + daysInMonth * 34 + 90}px`, minWidth: '100%', tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, overflow: 'visible', borderRadius: 0, fontSize: '0.82rem', textAlign: 'center', boxSizing: 'border-box' }}>
                             <colgroup>
                                 <col style={{ width: '362px' }} />
                                 {Array.from({ length: daysInMonth }).map((_, i) => (
@@ -2339,13 +2339,15 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                         boxSizing: 'border-box'
                                     }}
                                 >
-                                    <table style={{
+                                    <table className="muster-grid-table" style={{
                                         width: `${362 + daysInMonth * 34 + 296}px`,
                                         minWidth: `${362 + daysInMonth * 34 + 296}px`,
                                         maxWidth: `${362 + daysInMonth * 34 + 296}px`,
                                         tableLayout: 'fixed',
                                         borderCollapse: 'separate',
                                         borderSpacing: 0,
+                                        overflow: 'visible',
+                                        borderRadius: 0,
                                         fontSize: '0.82rem',
                                         textAlign: 'center',
                                         boxSizing: 'border-box'
@@ -2623,7 +2625,6 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                                                         borderRight: '1px solid #e2e8f0',
                                                                         background: cellBg,
                                                                         opacity: (isDayClosed || isDayRelieved) ? 0.65 : 1,
-                                                                        position: 'relative',
                                                                         boxSizing: 'border-box'
                                                                     }}
                                                                 >

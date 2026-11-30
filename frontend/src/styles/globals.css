@@ -10,7 +10,7 @@ body, #root, .app-layout {
   overflow: hidden;
 }
 
-table.att-reg-table, table.fast-costing-table {
+table.att-reg-table, table.fast-costing-table, table.muster-grid-table {
   border-collapse: separate !important;
   border-spacing: 0 !important;
   overflow: visible !important;
