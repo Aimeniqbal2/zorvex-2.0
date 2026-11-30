@@ -12,12 +12,15 @@ import calendar
 from collections import Counter, defaultdict
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
+
+if TYPE_CHECKING:
+    from finance.models import AdvanceSheet
 
 
 def _round_pkr(val: Any) -> Decimal:
@@ -330,12 +333,12 @@ class AdvanceSheetService:
         sheet = AdvanceSheet.objects.create(
             company=company,
             month=selected_month,
-            title=f"ADVANCE SHEET FOR THE MONTH OF {month_label}",
+            title=f"ADVANCE SHEET FOR THE MONTH OF {month_label}"[:255],
             period_start=period_start,
             period_end=period_end,
             status='SUBMITTED',
             prepared_by=user,
-            prepared_by_name=prepared_by_name,
+            prepared_by_name=(prepared_by_name or '')[:255],
             total_employees=len(drafts),
             notes=notes or '',
         )
@@ -354,11 +357,11 @@ class AdvanceSheetService:
                     advance_sheet=sheet,
                     employee=emp,
                     serial_no=idx,
-                    oss_code=oss_code,
-                    employee_name=emp_name,
-                    father_name=emp.father_name or '',
-                    designation_name=emp.designation.name if emp.designation else 'Security Guard',
-                    location_deployed=locations_map.get(str(emp.id), 'Unassigned'),
+                    oss_code=(oss_code or '')[:60],
+                    employee_name=(emp_name or '')[:255],
+                    father_name=(emp.father_name or '')[:255],
+                    designation_name=(emp.designation.name if emp.designation else 'Security Guard')[:150],
+                    location_deployed=locations_map.get(str(emp.id), 'Unassigned') or 'Unassigned',
                     amount=amt,
                     payment_status='PENDING',
                     deduction_status='NOT_DEDUCTED',

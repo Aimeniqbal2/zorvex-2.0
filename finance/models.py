@@ -3388,7 +3388,7 @@ class AdvanceSheetLine(BaseModel):
     employee_name = models.CharField(max_length=255, blank=True, default='')
     father_name = models.CharField(max_length=255, blank=True, default='')
     designation_name = models.CharField(max_length=150, blank=True, default='')
-    location_deployed = models.CharField(max_length=255, blank=True, default='')
+    location_deployed = models.TextField(blank=True, default='')
     amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
 
     payment_status = models.CharField(

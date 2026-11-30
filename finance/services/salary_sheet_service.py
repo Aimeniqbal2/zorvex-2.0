@@ -88,6 +88,7 @@ def ensure_payroll_schema_synced():
             "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS is_stop_payment boolean DEFAULT false;",
             "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS stop_payment_reason text DEFAULT '';",
             "ALTER TABLE IF EXISTS finance_salarysheetline ALTER COLUMN locations_text TYPE text;",
+            "ALTER TABLE IF EXISTS finance_advancesheetline ALTER COLUMN location_deployed TYPE text;",
 
             # 3. MonthlyPayrollDraftInput columns
             "ALTER TABLE IF EXISTS finance_monthlypayrolldraftinput ADD COLUMN IF NOT EXISTS food_allowance_override numeric(12, 2);",
