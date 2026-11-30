@@ -1596,22 +1596,25 @@ class LifecycleService:
     def get_full_and_final_status(cls, employee: Employee, date_of_discharge: date = None) -> dict:
         import calendar
         from decimal import Decimal, ROUND_HALF_UP
-        from django.db.models import Sum
         from finance.services.salary_hold_service import SalaryHoldService
+        from finance.services.salary_sheet_service import SalarySheetService, _round_pkr
         from finance.models import (
             SalarySheetLine, EmployeeAdvance, AdvanceStatus, AdvanceSheetLine, MonthlyPayrollDraftInput
         )
         from operations.models import (
-            Deployment, DeploymentStatus, DailyDutyPay, DutyType, PayrollAddition, PayrollAdditionFrequency,
+            Deployment, DailyDutyPay, DutyType, PayrollAddition, PayrollAdditionFrequency,
             PayrollDeduction, PayrollDeductionType, PayrollDeductionFrequency
         )
-        from hrm.models import FullAndFinalSettlement, OvertimeRecord, OvertimeStatus, OvertimeType
+        from hrm.models import FullAndFinalSettlement, OvertimeRecord, OvertimeStatus, OvertimeType, CompanyPayrollPolicy
 
         def _q2(val):
             return Decimal(str(val or 0)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
         d = date_of_discharge or employee.last_working_date or employee.termination_date or employee.resignation_date or date.today()
         holds = SalaryHoldService.get_active_holds(employee.company, employee_id=str(employee.id))
+        crm_rules = SalarySheetService.get_crm_costing_rules(employee.company)
+        loc_by_key, loc_by_name = SalarySheetService._build_location_lookup(employee.company)
+        policy = CompanyPayrollPolicy.objects.filter(company=employee.company, is_active=True).first()
 
         # Most recent/active deployment for Location & rate fallback
         last_dep = Deployment.objects.filter(
@@ -1683,6 +1686,7 @@ class LifecycleService:
         doc_charges_total = Decimal('0.00')
         other_ded_total = Decimal('0.00')
         sheet_adv_total = Decimal('0.00')
+        explicit_adv_total = Decimal('0.00')
         unpaid_months_breakdown = []
 
         OT_STATUSES = {'OVERTIME', 'O', 'OVERTIME_DOZING', 'OD'}
@@ -1749,6 +1753,7 @@ class LifecycleService:
                 ot_sh = Decimal('0.00')
                 ot_amt = Decimal('0.00')
                 daily_rates = []
+                site_shifts = {}
                 for dp in dp_rows:
                     if not location_obj and dp.site:
                         location_obj = dp.site
@@ -1760,12 +1765,18 @@ class LifecycleService:
                     drate = _q2(dp.daily_payable_rate)
                     if drate > 0:
                         daily_rates.append(drate)
+
+                    reg_inc = Decimal('0.00')
+                    ot_inc = Decimal('0.00')
                     if dtype == DutyType.OVERTIME or att in OT_STATUSES:
                         ot_sh += Decimal('1.00')
                         ot_amt += amt
+                        ot_inc = Decimal('1.00')
                     elif att in PRESENT_PLUS_OT:
                         p_days += Decimal('1.00')
                         ot_sh += Decimal('1.00')
+                        reg_inc = Decimal('1.00')
+                        ot_inc = Decimal('1.00')
                         if drate > 0 and amt > drate:
                             calc_sal += drate
                             ot_amt += (amt - drate)
@@ -1773,33 +1784,143 @@ class LifecycleService:
                             calc_sal += amt
                     elif att in HALF_STATUSES:
                         p_days += Decimal('0.50')
+                        reg_inc = Decimal('0.50')
                         calc_sal += amt
                     elif att in ABSENT_STATUSES:
                         pass
                     else:
                         p_days += Decimal('1.00')
+                        reg_inc = Decimal('1.00')
                         calc_sal += amt
+
+                    if dp.site and (reg_inc > 0 or ot_inc > 0):
+                        sk = str(dp.site_id)
+                        se = site_shifts.get(sk)
+                        if se is None:
+                            se = {
+                                'site_id': sk,
+                                'site_name': (dp.site.name or '').strip(),
+                                'crm_entity_id': str(dp.site.crm_entity_id or dp.client_id or ''),
+                                'regular_shifts': Decimal('0.00'),
+                                'ot_shifts': Decimal('0.00'),
+                            }
+                            site_shifts[sk] = se
+                        se['regular_shifts'] += reg_inc
+                        se['ot_shifts'] += ot_inc
 
                 if rate_salary <= 0 and daily_rates:
                     rate_salary = _q2((sum(daily_rates) / Decimal(len(daily_rates))) * Decimal(days_in_m))
 
-                # Approved OvertimeRecord in this period
+                # Resolve CRM location costing rules (Food Allowance, EOBI, Admin, Insurance) same as SalarySheetService
+                worked_sites = list(site_shifts.values())
+                if not worked_sites and last_dep and last_dep.site:
+                    worked_sites = [{
+                        'site_id': str(last_dep.site_id),
+                        'site_name': (last_dep.site.name or '').strip(),
+                        'crm_entity_id': str(last_dep.site.crm_entity_id or ''),
+                        'regular_shifts': Decimal('0.00'),
+                        'ot_shifts': Decimal('0.00'),
+                    }]
+
+                eobi_enabled = False
+                eobi_rate_val = crm_rules['eobi_rate']
+                admin_enabled = False
+                admin_pct_val = crm_rules['admin_charges_percentage']
+                insurance_enabled = False
+                insurance_pct_val = crm_rules['insurance_percentage']
+                loc_food_allowance = Decimal('0.00')
+
+                sorted_worked_sites = sorted(
+                    worked_sites,
+                    key=lambda x: x['regular_shifts'] + x['ot_shifts'],
+                    reverse=True,
+                )
+                for ws in sorted_worked_sites:
+                    cl = SalarySheetService._resolve_client_location(
+                        loc_by_key, loc_by_name, ws['crm_entity_id'], ws['site_name']
+                    )
+                    if cl:
+                        if loc_food_allowance <= 0 and cl.food_allowance and cl.food_allowance > 0:
+                            loc_food_allowance = _q2(cl.food_allowance)
+                        if cl.eobi_enabled:
+                            eobi_enabled = True
+                            if cl.eobi_rate is not None and cl.eobi_rate > 0:
+                                eobi_rate_val = _q2(cl.eobi_rate)
+                        if cl.admin_charges_enabled:
+                            admin_enabled = True
+                            if cl.admin_charges_percentage is not None:
+                                admin_pct_val = _q2(cl.admin_charges_percentage)
+                        if cl.insurance_enabled:
+                            insurance_enabled = True
+                            if cl.insurance_percentage is not None:
+                                insurance_pct_val = _q2(cl.insurance_percentage)
+
+                draft_in = MonthlyPayrollDraftInput.objects.filter(
+                    company=employee.company, employee=employee, month=bm, is_deleted=False
+                ).first()
+
+                # Food Allowance: location food allowance prorated by worked shifts (matching Salary Sheet)
+                if draft_in and draft_in.food_allowance_override is not None:
+                    monthly_food = _q2(draft_in.food_allowance_override)
+                elif p_days > 0:
+                    monthly_food = loc_food_allowance
+                else:
+                    monthly_food = Decimal('0.00')
+
+                if monthly_food > 0 and p_days > 0:
+                    m_food = (
+                        _round_pkr(monthly_food)
+                        if p_days >= Decimal(days_in_m)
+                        else _round_pkr((monthly_food / Decimal(days_in_m)) * p_days)
+                    )
+                else:
+                    m_food = Decimal('0.00')
+
+                # Basic + Total Salary for month (matches SalarySheetService percentage base)
+                m_sa = EmployeeSalaryAssignment.objects.filter(
+                    company=employee.company, employee=employee, status='ACTIVE', is_deleted=False,
+                    effective_from__lte=m_end,
+                ).filter(
+                    Q(effective_to__isnull=True) | Q(effective_to__gte=m_end)
+                ).order_by('-effective_from').first() or curr_assign
+
+                if m_sa and m_sa.base_salary and m_sa.base_salary > 0:
+                    m_basic_sal = _round_pkr(m_sa.base_salary)
+                elif daily_rates:
+                    m_basic_sal = _round_pkr((sum(daily_rates) / Decimal(len(daily_rates))) * Decimal(days_in_m))
+                else:
+                    m_basic_sal = _round_pkr(rate_salary)
+                m_total_sal = m_basic_sal + monthly_food
+
+                # Approved OvertimeRecord in this period (with SalarySheetService fallback chain)
                 ot_rec_hrs = Decimal('0.00')
                 for ot_r in OvertimeRecord.objects.filter(
                     company=employee.company, employee=employee,
                     date__gte=m_start, date__lte=m_end, status=OvertimeStatus.APPROVED, is_deleted=False
                 ):
                     ot_rec_hrs += _q2(ot_r.hours)
+                    is_dbl = (ot_r.ot_type == OvertimeType.DOUBLE_OT)
                     if ot_r.rate_override and ot_r.rate_override > 0:
-                        ot_amt += _q2(ot_r.hours * ot_r.rate_override)
-                    elif curr_assign:
-                        r = curr_assign.double_ot_rate if ot_r.ot_type == OvertimeType.DOUBLE_OT else curr_assign.single_ot_rate
-                        ot_amt += _q2(ot_r.hours * (r or Decimal('0.00')))
+                        ot_rate = _q2(ot_r.rate_override)
+                    elif m_sa and is_dbl and m_sa.double_ot_rate and m_sa.double_ot_rate > 0:
+                        ot_rate = _q2(m_sa.double_ot_rate)
+                    elif m_sa and (not is_dbl) and m_sa.single_ot_rate and m_sa.single_ot_rate > 0:
+                        ot_rate = _q2(m_sa.single_ot_rate)
+                    elif policy and is_dbl and getattr(policy, 'default_double_ot_rate', None):
+                        ot_rate = _q2(policy.default_double_ot_rate)
+                    elif policy and (not is_dbl) and getattr(policy, 'default_single_ot_rate', None):
+                        ot_rate = _q2(policy.default_single_ot_rate)
+                    elif m_total_sal > 0:
+                        std_h = Decimal(str(getattr(policy, 'standard_monthly_hours', 240) or 240))
+                        ot_rate = _q2((m_total_sal / std_h) * (Decimal('2') if is_dbl else Decimal('1')))
+                    else:
+                        ot_rate = Decimal('0.00')
+                    ot_amt += _q2(ot_r.hours * ot_rate)
 
                 ot_hrs = ot_rec_hrs if ot_rec_hrs > 0 else _q2(ot_sh * Decimal('8'))
 
                 # Additions & Deductions
-                m_add = Decimal('0.00')
+                m_add = m_food
                 for add in PayrollAddition.objects.filter(
                     company=employee.company, employee=employee, is_active=True, is_approved=True, is_deleted=False
                 ).filter(
@@ -1811,6 +1932,7 @@ class LifecycleService:
                 m_fine = Decimal('0.00')
                 m_oth = Decimal('0.00')
                 m_mess = Decimal('0.00')
+                m_adv_explicit = Decimal('0.00')
                 for ded in PayrollDeduction.objects.filter(
                     company=employee.company, employee=employee, is_active=True, is_approved=True, is_deleted=False
                 ).filter(
@@ -1819,16 +1941,20 @@ class LifecycleService:
                 ):
                     if ded.deduction_type == 'FINE':
                         m_fine += _q2(ded.amount)
+                    elif ded.deduction_type == PayrollDeductionType.ADVANCE_RECOVERY:
+                        m_adv_explicit += _q2(ded.amount)
                     elif 'mess' in str(ded.description or '').lower():
                         m_mess += _q2(ded.amount)
-                    elif ded.deduction_type != PayrollDeductionType.ADVANCE_RECOVERY:
+                    else:
                         m_oth += _q2(ded.amount)
 
-                draft_in = MonthlyPayrollDraftInput.objects.filter(
-                    company=employee.company, employee=employee, month=bm, is_deleted=False
-                ).first()
                 if draft_in and draft_in.fine_amount:
                     m_fine += _q2(draft_in.fine_amount)
+
+                # Statutory / CRM Location Deductions (matching SalarySheetService)
+                m_eobi = _round_pkr(eobi_rate_val) if (eobi_enabled and p_days > 0) else Decimal('0.00')
+                m_admin = _round_pkr(m_total_sal * admin_pct_val / Decimal('100')) if (admin_enabled and p_days > 0 and m_total_sal > 0) else Decimal('0.00')
+                m_ins = _round_pkr(m_total_sal * insurance_pct_val / Decimal('100')) if (insurance_enabled and p_days > 0 and m_total_sal > 0) else Decimal('0.00')
 
                 present_days_total += p_days
                 calculated_salary_total += calc_sal
@@ -1839,7 +1965,13 @@ class LifecycleService:
                 penalty_total += m_fine
                 mess_total += m_mess
                 other_ded_total += m_oth
-                if calc_sal > 0 or ot_amt > 0 or p_days > 0:
+                eobi_total += m_eobi
+                admin_total += m_admin
+                insurance_total += m_ins
+                explicit_adv_total += m_adv_explicit
+
+                m_total_ded = m_fine + m_mess + m_oth + m_eobi + m_admin + m_ins
+                if calc_sal > 0 or ot_amt > 0 or p_days > 0 or m_add > 0:
                     unpaid_months_breakdown.append({
                         'month': bm,
                         'source': 'ATTENDANCE_LIVE',
@@ -1847,8 +1979,12 @@ class LifecycleService:
                         'salary': float(calc_sal),
                         'ot_amount': float(ot_amt),
                         'additions': float(m_add),
-                        'deductions': float(m_fine + m_mess + m_oth),
-                        'net_salary': float(calc_sal + ot_amt + m_add - m_fine - m_mess - m_oth),
+                        'food_allowance': float(m_food),
+                        'eobi_amount': float(m_eobi),
+                        'admin_charges': float(m_admin),
+                        'insurance_amount': float(m_ins),
+                        'deductions': float(m_total_ded),
+                        'net_salary': float(calc_sal + ot_amt + m_add - m_total_ded),
                         'is_on_hold': any(h.get('billing_month') == bm for h in holds),
                         'hold_reason': next((h.get('reason', '') for h in holds if h.get('billing_month') == bm), ''),
                     })
@@ -1872,7 +2008,7 @@ class LifecycleService:
             is_deleted=False,
         )
         sheet_adv_unsettled = sum((_q2(a.amount) for a in open_sheet_advs), Decimal('0.00'))
-        advance_deduction = max(adv_bal, sheet_adv_unsettled, sheet_adv_total)
+        advance_deduction = max(adv_bal, sheet_adv_unsettled, sheet_adv_total, explicit_adv_total)
 
         # Unpaid Documentation Charges
         if employee.doc_charges_enabled and not employee.doc_charges_paid and (employee.doc_charges_amount or 0) > 0:

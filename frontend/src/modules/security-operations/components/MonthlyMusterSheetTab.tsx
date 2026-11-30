@@ -1713,9 +1713,9 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
 
                     {/* Table Matrix Container */}
                     <div style={{ width: '100%', maxWidth: '100%', overflowX: 'auto', position: 'relative', boxSizing: 'border-box' }}>
-                        <table className="muster-grid-table" style={{ width: `${362 + daysInMonth * 34 + 90}px`, minWidth: '100%', tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, overflow: 'visible', borderRadius: 0, fontSize: '0.82rem', textAlign: 'center', boxSizing: 'border-box' }}>
+                        <table className="muster-grid-table" style={{ width: `${394 + daysInMonth * 34 + 90}px`, minWidth: '100%', tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, overflow: 'visible', borderRadius: 0, fontSize: '0.82rem', textAlign: 'center', boxSizing: 'border-box' }}>
                             <colgroup>
-                                <col style={{ width: '362px' }} />
+                                <col style={{ width: '394px' }} />
                                 {Array.from({ length: daysInMonth }).map((_, i) => (
                                     <col key={i} style={{ width: '34px' }} />
                                 ))}
@@ -1727,9 +1727,9 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                         position: 'sticky',
                                         left: 0,
                                         zIndex: 6,
-                                        width: '362px',
-                                        minWidth: '362px',
-                                        maxWidth: '362px',
+                                        width: '394px',
+                                        minWidth: '394px',
+                                        maxWidth: '394px',
                                         padding: '8px 12px',
                                         height: '40px',
                                         textAlign: 'left',
@@ -1795,9 +1795,9 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                         position: 'sticky',
                                         left: 0,
                                         zIndex: 5,
-                                        width: '362px',
-                                        minWidth: '362px',
-                                        maxWidth: '362px',
+                                        width: '394px',
+                                        minWidth: '394px',
+                                        maxWidth: '394px',
                                         padding: '6px 12px',
                                         height: '42px',
                                         textAlign: 'left',
@@ -1867,9 +1867,9 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                         position: 'sticky',
                                         left: 0,
                                         zIndex: 5,
-                                        width: '362px',
-                                        minWidth: '362px',
-                                        maxWidth: '362px',
+                                        width: '394px',
+                                        minWidth: '394px',
+                                        maxWidth: '394px',
                                         padding: '6px 12px',
                                         height: '42px',
                                         textAlign: 'left',
@@ -1941,9 +1941,9 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                         position: 'sticky',
                                         left: 0,
                                         zIndex: 5,
-                                        width: '362px',
-                                        minWidth: '362px',
-                                        maxWidth: '362px',
+                                        width: '394px',
+                                        minWidth: '394px',
+                                        maxWidth: '394px',
                                         padding: '6px 12px',
                                         height: '42px',
                                         textAlign: 'left',
@@ -2229,11 +2229,11 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                 borderTop: '1px solid rgba(0,0,0,0.05)',
                                 boxSizing: 'border-box'
                             }}>
-                                {/* Fixed Left Columns (362px): # (40px), Code (72px), Desig (60px), Guard Name (190px) */}
+                                {/* Fixed Left Columns (394px): # (40px), Code (104px), Desig (60px), Guard Name (190px) */}
                                 <div style={{ 
-                                    width: '362px', 
-                                    minWidth: '362px', 
-                                    maxWidth: '362px', 
+                                    width: '394px', 
+                                    minWidth: '394px', 
+                                    maxWidth: '394px', 
                                     flexShrink: 0,
                                     display: 'flex', 
                                     height: '40px',
@@ -2244,7 +2244,7 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                     boxSizing: 'border-box'
                                 }}>
                                     <div style={{ width: '40px', minWidth: '40px', maxWidth: '40px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#475569', borderRight: '1px solid #e2e8f0', boxSizing: 'border-box' }}>#</div>
-                                    <div style={{ width: '72px', minWidth: '72px', maxWidth: '72px', display: 'flex', alignItems: 'center', paddingLeft: '8px', fontWeight: 700, color: '#475569', borderRight: '1px solid #e2e8f0', boxSizing: 'border-box' }}>Code</div>
+                                    <div style={{ width: '104px', minWidth: '104px', maxWidth: '104px', display: 'flex', alignItems: 'center', paddingLeft: '6px', fontWeight: 700, color: '#475569', borderRight: '1px solid #e2e8f0', boxSizing: 'border-box' }}>Code</div>
                                     <div style={{ width: '60px', minWidth: '60px', maxWidth: '60px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#475569', borderRight: '1px solid #e2e8f0', boxSizing: 'border-box' }}>Desig</div>
                                     <div style={{ width: '190px', minWidth: '190px', maxWidth: '190px', display: 'flex', alignItems: 'center', paddingLeft: '12px', fontWeight: 700, color: '#475569', boxSizing: 'border-box' }}>Guard Name</div>
                                 </div>
@@ -2340,9 +2340,9 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                     }}
                                 >
                                     <table className="muster-grid-table" style={{
-                                        width: `${362 + daysInMonth * 34 + 296}px`,
-                                        minWidth: `${362 + daysInMonth * 34 + 296}px`,
-                                        maxWidth: `${362 + daysInMonth * 34 + 296}px`,
+                                        width: `${394 + daysInMonth * 34 + 296}px`,
+                                        minWidth: `${394 + daysInMonth * 34 + 296}px`,
+                                        maxWidth: `${394 + daysInMonth * 34 + 296}px`,
                                         tableLayout: 'fixed',
                                         borderCollapse: 'separate',
                                         borderSpacing: 0,
@@ -2354,7 +2354,7 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                     }}>
                                         <colgroup>
                                             <col style={{ width: '40px' }} />
-                                            <col style={{ width: '72px' }} />
+                                            <col style={{ width: '104px' }} />
                                             <col style={{ width: '60px' }} />
                                             <col style={{ width: '190px' }} />
                                             {Array.from({ length: daysInMonth }).map((_, i) => (
@@ -2404,10 +2404,10 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                                             position: 'sticky',
                                                             left: '40px',
                                                             zIndex: 5,
-                                                            padding: '4px 8px',
-                                                            width: '72px',
-                                                            minWidth: '72px',
-                                                            maxWidth: '72px',
+                                                            padding: '4px 6px',
+                                                            width: '104px',
+                                                            minWidth: '104px',
+                                                            maxWidth: '104px',
                                                             height: '44px',
                                                             fontWeight: 800,
                                                             color: '#0284c7',
@@ -2420,12 +2420,12 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                                             overflow: 'hidden',
                                                             textOverflow: 'ellipsis',
                                                             boxSizing: 'border-box'
-                                                        }}>
+                                                        }} title={guard.employee_code}>
                                                             {guard.employee_code}
                                                         </td>
                                                         <td style={{
                                                             position: 'sticky',
-                                                            left: '112px',
+                                                            left: '144px',
                                                             zIndex: 5,
                                                             padding: '2px',
                                                             width: '60px',
@@ -2491,7 +2491,7 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                                         </td>
                                                         <td style={{
                                                             position: 'sticky',
-                                                            left: '172px',
+                                                            left: '204px',
                                                             zIndex: 5,
                                                             padding: '4px 12px',
                                                             width: '190px',
@@ -2699,9 +2699,9 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                                         position: 'sticky',
                                                         left: 0,
                                                         zIndex: 5,
-                                                        width: '362px',
-                                                        minWidth: '362px',
-                                                        maxWidth: '362px',
+                                                        width: '394px',
+                                                        minWidth: '394px',
+                                                        maxWidth: '394px',
                                                         padding: '6px 14px',
                                                         textAlign: 'left',
                                                         verticalAlign: 'middle',
@@ -2733,9 +2733,9 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                                         position: 'sticky',
                                                         left: 0,
                                                         zIndex: 5,
-                                                        width: '362px',
-                                                        minWidth: '362px',
-                                                        maxWidth: '362px',
+                                                        width: '394px',
+                                                        minWidth: '394px',
+                                                        maxWidth: '394px',
                                                         padding: '6px 14px',
                                                         textAlign: 'left',
                                                         verticalAlign: 'middle',

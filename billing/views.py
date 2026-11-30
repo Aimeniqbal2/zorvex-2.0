@@ -640,12 +640,6 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                             inv.service_charges_amount = sc_amt
                             update_fields.append('service_charges_amount')
                         update_fields.extend(['crm_wht_rate', 'crm_wht_basis', 'crm_wht_amount'])
-                    else:
-                        upd_ts = int(inv.updated_at.timestamp()) if getattr(inv, 'updated_at', None) else 0
-                        cache.set(f"crm_wht_noop_{inv.id}_{upd_ts}", True, 60)
-                elif missing_wht:
-                    upd_ts = int(inv.updated_at.timestamp()) if getattr(inv, 'updated_at', None) else 0
-                    cache.set(f"crm_wht_noop_{inv.id}_{upd_ts}", True, 60)
 
             if update_fields:
                 update_fields.append('updated_at')
