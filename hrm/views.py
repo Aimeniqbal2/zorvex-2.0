@@ -4,7 +4,8 @@ from django.utils import timezone
 from rest_framework import viewsets, filters, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import BasePermission, IsAuthenticated
+from rest_framework.exceptions import PermissionDenied
 from erp_core.views import TenantModelViewSet
 from erp_core.permissions import RolePermission
 from erp_core.middleware import get_current_company
@@ -137,6 +138,39 @@ class EmployeePagination(PageNumberPagination):
     page_size = 100
     page_size_query_param = 'page_size'
     max_page_size = 2000
+
+class ReportOSLModulePermission(BasePermission):
+    """
+    Allows reporting an employee as OSL from both HR and Security Operations
+    (including Operations staff with CUSTOM access to 'operations', 'security_ops', or 'guards_staff').
+    """
+    message = "You do not have permission to report OSL for this company."
+
+    def has_permission(self, request, view):
+        user = getattr(request, 'user', None)
+        if not user or not user.is_authenticated:
+            return False
+        if user.is_superuser:
+            return True
+
+        company_id = getattr(user, 'company_id', None)
+        if not company_id:
+            return True
+
+        from platform_core.services import is_module_enabled
+        if not any(is_module_enabled(company_id, code) for code in ('hr', 'operations', 'security_ops')):
+            raise PermissionDenied(detail={'detail': "Required module is not enabled for your company.", 'module': 'operations'})
+
+        if getattr(user, 'access_mode', 'FULL_COMPANY') == 'CUSTOM':
+            has_user_access = user.custom_module_access.filter(
+                module__code__in=('hr', 'operations', 'security_ops', 'guards_staff'),
+                enabled=True,
+            ).exists()
+            if not has_user_access:
+                raise PermissionDenied(detail={'detail': "You do not have permission to report OSL.", 'module': 'operations'})
+
+        return True
+
 
 class EmployeeViewSet(TenantModelViewSet):
     required_module = 'hr'
@@ -1431,23 +1465,32 @@ class EmployeeViewSet(TenantModelViewSet):
             'history': EmploymentHistorySerializer(history).data
         })
 
-    @action(detail=True, methods=['post'], url_path='report-osl')
+    @action(
+        detail=True,
+        methods=['post'],
+        url_path='report-osl',
+        permission_classes=[IsAuthenticated, ReportOSLModulePermission],
+    )
     def report_osl(self, request, pk=None):
         employee = self.get_object()
+        from django.core.exceptions import ValidationError as DjangoValidationError
         from hrm.serializers import ReportOSLActionSerializer, EmploymentHistorySerializer, JumpRecordSerializer
         from hrm.services.lifecycle_service import LifecycleService
         serializer = ReportOSLActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        jump_rec, history = LifecycleService.report_osl(
-            employee=employee,
-            reported_by_department=data.get('reported_by_department', 'HR'),
-            effective_date=data.get('effective_date'),
-            reason=data.get('reason', ''),
-            notes=data.get('notes', ''),
-            user=request.user
-        )
+        try:
+            jump_rec, history = LifecycleService.report_osl(
+                employee=employee,
+                reported_by_department=data.get('reported_by_department', 'HR'),
+                effective_date=data.get('effective_date'),
+                reason=data.get('reason', ''),
+                notes=data.get('notes', ''),
+                user=request.user
+            )
+        except DjangoValidationError as exc:
+            return self._lifecycle_error_response(exc)
         return Response({
             'status': 'success',
             'employee': EmployeeSerializer(employee).data,
@@ -2540,6 +2583,14 @@ class FullAndFinalSettlementViewSet(TenantModelViewSet):
     search_fields = ['settlement_number', 'employee_code', 'employee_name', 'cnic_number', 'location_name', 'reason_for_discharge']
     ordering = ['-date_of_discharge', '-created_at']
 
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if getattr(self, 'action', None) == 'list':
+            include_cancelled = (self.request.query_params.get('include_cancelled') or '').lower() in ('true', '1')
+            if not include_cancelled:
+                qs = qs.filter(status='COMPLETED')
+        return qs
+
     @action(detail=False, methods=['get'], url_path='eligible-employees')
     def eligible_employees(self, request):
         from django.db.models import Q
@@ -2651,6 +2702,31 @@ class FullAndFinalSettlementViewSet(TenantModelViewSet):
         return Response({
             'status': 'success',
             'settlement': FullAndFinalSettlementSerializer(settlement).data,
+            'employee': EmployeeSerializer(employee).data,
+            'history': EmploymentHistorySerializer(history).data,
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], url_path='undo')
+    def undo_settlement(self, request, pk=None):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from hrm.serializers import FullAndFinalSettlementSerializer, EmploymentHistorySerializer
+        from hrm.services.lifecycle_service import LifecycleService
+
+        settlement = self.get_object()
+        reason = request.data.get('reason', '')
+        try:
+            history, updated_settlement, employee = LifecycleService.undo_full_and_final(
+                settlement=settlement,
+                user=request.user,
+                reason=reason,
+            )
+        except DjangoValidationError as exc:
+            return EmployeeViewSet._lifecycle_error_response(exc)
+
+        return Response({
+            'status': 'success',
+            'message': f"Full & Final {updated_settlement.settlement_number} undone. Employee restored to {employee.employment_status}.",
+            'settlement': FullAndFinalSettlementSerializer(updated_settlement).data,
             'employee': EmployeeSerializer(employee).data,
             'history': EmploymentHistorySerializer(history).data,
         }, status=status.HTTP_200_OK)

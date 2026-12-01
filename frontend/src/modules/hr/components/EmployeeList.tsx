@@ -334,7 +334,9 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
             setOslTargetEmployee(null);
             fetchEmployees(currentPage, pageSize);
         } catch (err: any) {
-            useToastStore.getState().addToast('error', err.response?.data?.error || 'Failed to report OSL');
+            const errData = err?.response?.data;
+            const detailMsg = typeof errData?.detail === 'string' ? errData.detail : errData?.detail?.detail;
+            useToastStore.getState().addToast('error', errData?.error || detailMsg || 'Failed to report OSL');
         } finally {
             setOslSubmitting(false);
         }

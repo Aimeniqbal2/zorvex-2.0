@@ -594,7 +594,7 @@ export const FastCostingPrintModal: React.FC<FastCostingPrintModalProps> = ({
                                                         {Math.round(calc.expense).toLocaleString()}
                                                     </td>
                                                     <td style={{ padding: '4px 4px', border: '1px solid #e2e8f0', textAlign: 'right', color: '#475569' }}>
-                                                        {row.ot_rate ? Number(row.ot_rate).toLocaleString() : (calc.totalStrength > 0 ? Math.round((calc.monthlySalary / calc.totalStrength) / 30) : '-')}
+                                                        {row.ot_rate ? Number(row.ot_rate).toLocaleString() : (calc.totalStrength > 0 ? Math.round(calc.monthlySalary / calc.totalStrength).toLocaleString() : '-')}
                                                     </td>
                                                     <td style={{ padding: '4px 4px', border: '1px solid #e2e8f0', textAlign: 'right', color: '#475569' }}>
                                                         {Math.round(calc.totalStrength * calc.serviceCharges).toLocaleString()}

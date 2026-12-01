@@ -1586,6 +1586,8 @@ class LifecycleService:
             return "Delisted from Blacklist" 
         elif etype in ['FULL_AND_FINAL']:
             return "Full & Final Settlement (Discharged)"
+        elif etype in ['FULL_AND_FINAL_UNDONE']:
+            return "Full & Final Settlement Undone (Reversed)"
         elif etype in [LifecycleEventType.CONFIRMATION, 'CONFIRMATION']:
             return "Employment Confirmed"
         elif etype in [LifecycleEventType.JOIN, 'JOIN', 'JOINING']:
@@ -2075,14 +2077,39 @@ class LifecycleService:
                     existing_fnf.reason_for_discharge if existing_fnf else ''
                 ),
             },
-            'existing_settlement': {
-                'id': str(existing_fnf.id),
-                'settlement_number': existing_fnf.settlement_number,
-                'date_of_discharge': existing_fnf.date_of_discharge.isoformat() if existing_fnf.date_of_discharge else '',
-                'net_salary': float(existing_fnf.net_salary or 0),
-                'reason_for_discharge': existing_fnf.reason_for_discharge or '',
-                'processed_at': existing_fnf.processed_at.isoformat() if existing_fnf.processed_at else None,
-            } if existing_fnf else None,
+            'existing_settlement': cls._serialize_existing_settlement_meta(existing_fnf),
+        }
+
+    FULL_AND_FINAL_UNDO_WINDOW_HOURS = 24
+
+    @classmethod
+    def get_full_and_final_undo_window(cls, settlement) -> tuple:
+        """
+        Returns (can_undo: bool, undo_expires_at: datetime | None) for a FullAndFinalSettlement.
+        HR has 1 day (24 hours) from completion (`processed_at` or `created_at`) to undo.
+        """
+        if not settlement or getattr(settlement, 'is_deleted', False) or getattr(settlement, 'status', '') != 'COMPLETED':
+            return False, None
+        ref_ts = getattr(settlement, 'processed_at', None) or getattr(settlement, 'created_at', None)
+        if not ref_ts:
+            return False, None
+        expires_at = ref_ts + timedelta(hours=cls.FULL_AND_FINAL_UNDO_WINDOW_HOURS)
+        return (timezone.now() <= expires_at), expires_at
+
+    @classmethod
+    def _serialize_existing_settlement_meta(cls, existing_fnf):
+        if not existing_fnf:
+            return None
+        can_undo, expires_at = cls.get_full_and_final_undo_window(existing_fnf)
+        return {
+            'id': str(existing_fnf.id),
+            'settlement_number': existing_fnf.settlement_number,
+            'date_of_discharge': existing_fnf.date_of_discharge.isoformat() if existing_fnf.date_of_discharge else '',
+            'net_salary': float(existing_fnf.net_salary or 0),
+            'reason_for_discharge': existing_fnf.reason_for_discharge or '',
+            'processed_at': existing_fnf.processed_at.isoformat() if existing_fnf.processed_at else None,
+            'can_undo': can_undo,
+            'undo_expires_at': expires_at.isoformat() if expires_at else None,
         }
 
     @classmethod
@@ -2168,6 +2195,24 @@ class LifecycleService:
         ).strip()
 
         with transaction.atomic():
+            from operations.models import Deployment, DeploymentStatus
+            pre_undo_snapshot = {
+                'previous_employment_status': old_status,
+                'previous_is_active': bool(employee.is_active),
+                'previous_last_working_date': employee.last_working_date.isoformat() if employee.last_working_date else None,
+                'previous_doc_charges_paid': bool(employee.doc_charges_paid),
+                'previous_doc_charges_paid_at': employee.doc_charges_paid_at.isoformat() if employee.doc_charges_paid_at else None,
+                'relieved_deployment_ids': [
+                    str(did) for did in Deployment.objects.filter(
+                        company=employee.company, employee=employee,
+                        status=DeploymentStatus.ACTIVE, is_deleted=False,
+                    ).values_list('id', flat=True)
+                ],
+                'settled_salary_line_ids': [],
+                'settled_advances': [],
+                'cleared_advance_sheet_line_ids': [],
+            }
+
             # 1. Auto-undeploy any active deployments
             cls._auto_undeploy_employee(
                 employee=employee,
@@ -2232,6 +2277,7 @@ class LifecycleService:
             ).select_related('salary_sheet')
             touched_sheets = set()
             for ln in unpaid_lines_qs:
+                pre_undo_snapshot['settled_salary_line_ids'].append(str(ln.id))
                 ln.payment_status = 'PAID'
                 ln.paid_at = now_ts
                 ln.payment_reference = settlement_number
@@ -2259,16 +2305,31 @@ class LifecycleService:
                         break
                     can_settle = min(adv.outstanding_balance, rem_adv)
                     if can_settle > Decimal('0.00'):
+                        pre_undo_snapshot['settled_advances'].append({
+                            'id': str(adv.id),
+                            'amount': str(can_settle),
+                            'prev_status': adv.status,
+                        })
                         adv.settled_amount += can_settle
                         adv.outstanding_balance = max(Decimal('0.00'), adv.amount - adv.settled_amount - adv.returned_amount)
                         if adv.outstanding_balance <= Decimal('0.0001'):
                             adv.status = AdvanceStatus.SETTLED
                         adv.save(update_fields=['settled_amount', 'outstanding_balance', 'status'])
                         rem_adv -= can_settle
-                AdvanceSheetLine.objects.filter(
+                asl_qs = AdvanceSheetLine.objects.filter(
                     company=employee.company, employee=employee,
                     payment_status='PAID', deduction_status='NOT_DEDUCTED', is_deleted=False
-                ).update(deduction_status='CLEARED', cleared_at=now_ts)
+                )
+                pre_undo_snapshot['cleared_advance_sheet_line_ids'] = [
+                    str(aid) for aid in asl_qs.values_list('id', flat=True)
+                ]
+                asl_qs.update(deduction_status='CLEARED', cleared_at=now_ts)
+
+            # Persist undo snapshot on settlement breakdown_json
+            bj = dict(settlement.breakdown_json or {})
+            bj['_undo_snapshot'] = pre_undo_snapshot
+            settlement.breakdown_json = bj
+            settlement.save(update_fields=['breakdown_json'])
 
             # 5. Mark Employee DISCHARGED & Doc Charges PAID if deducted
             employee.employment_status = 'DISCHARGED'
@@ -2304,3 +2365,205 @@ class LifecycleService:
                 },
             )
             return history, settlement
+
+    @classmethod
+    def undo_full_and_final(cls, settlement, user=None, reason: str = '') -> tuple:
+        """
+        Reverses a COMPLETED Full & Final settlement strictly within 24 hours (1 day)
+        of completion (`processed_at` or `created_at`). Restores employee status,
+        active flag, deployments, salary sheet lines, advances, and doc charges flag.
+        Returns (EmploymentHistory, FullAndFinalSettlement, Employee).
+        """
+        from decimal import Decimal
+        from datetime import datetime
+        from django.db.models import Sum as _Sum
+        from finance.models import (
+            SalarySheetLine, SalarySheet, EmployeeAdvance, AdvanceStatus, AdvanceSheetLine
+        )
+        from hrm.models import FullAndFinalSettlement
+        from operations.models import Deployment, DeploymentStatus
+
+        if not settlement or settlement.is_deleted:
+            raise ValidationError({'settlement': 'Full & Final Settlement record not found.'})
+        if settlement.status != 'COMPLETED':
+            raise ValidationError({'status': f"Settlement {settlement.settlement_number} is already {settlement.status} and cannot be undone."})
+
+        can_undo, _expires_at = cls.get_full_and_final_undo_window(settlement)
+        if not can_undo:
+            raise ValidationError({
+                'undo': f"Undo window expired. Full & Final settlement {settlement.settlement_number} can only be undone within 24 hours (1 day) of completion."
+            })
+
+        undo_reason = (reason or '').strip() or 'Reversed by HR within 1-day undo window'
+
+        with transaction.atomic():
+            locked_settlement = FullAndFinalSettlement.objects.select_for_update().filter(
+                id=settlement.id, is_deleted=False
+            ).first()
+            if not locked_settlement or locked_settlement.status != 'COMPLETED':
+                raise ValidationError({'status': 'Settlement has already been undone or modified.'})
+
+            employee = Employee.objects.select_for_update().filter(
+                id=locked_settlement.employee_id, company=locked_settlement.company, is_deleted=False
+            ).first()
+            if not employee:
+                raise ValidationError({'employee': 'Employee record not found.'})
+
+            undo_snap = (locked_settlement.breakdown_json or {}).get('_undo_snapshot') or {}
+
+            # 1. Revert SalarySheetLines settled by this F&F back to UNPAID & recalculate sheets
+            line_ids = undo_snap.get('settled_salary_line_ids')
+            lines_qs = SalarySheetLine.objects.filter(
+                company=locked_settlement.company,
+                employee=employee,
+                is_deleted=False,
+                payment_status='PAID',
+                payment_reference=locked_settlement.settlement_number,
+            )
+            if line_ids:
+                lines_qs = lines_qs.filter(id__in=line_ids)
+            touched_sheets = set()
+            for ln in lines_qs:
+                ln.payment_status = 'UNPAID'
+                ln.paid_at = None
+                ln.payment_reference = ''
+                ln.save(update_fields=['payment_status', 'paid_at', 'payment_reference'])
+                if ln.salary_sheet_id:
+                    touched_sheets.add(ln.salary_sheet_id)
+            for sid in touched_sheets:
+                sh = SalarySheet.objects.filter(id=sid).first()
+                if sh:
+                    paid_sum = sh.lines.filter(payment_status='PAID', is_deleted=False).aggregate(t=_Sum('net_salary_payable'))['t'] or Decimal('0.00')
+                    paid_count = sh.lines.filter(payment_status='PAID', is_deleted=False).count()
+                    unpaid_exists = sh.lines.filter(payment_status='UNPAID', is_deleted=False, net_salary_payable__gt=0).exists()
+                    sh.total_paid = paid_sum
+                    if paid_count == 0:
+                        sh.status = 'FINALIZED'
+                    elif unpaid_exists:
+                        sh.status = 'PARTIALLY_PAID'
+                    else:
+                        sh.status = 'PAID'
+                    sh.save(update_fields=['total_paid', 'status'])
+
+            # 2. Restore EmployeeAdvance balances & statuses settled in this F&F
+            for adv_info in undo_snap.get('settled_advances', []):
+                adv = EmployeeAdvance.objects.filter(
+                    id=adv_info.get('id'), company=locked_settlement.company, employee=employee, is_deleted=False
+                ).first()
+                if adv:
+                    delta = Decimal(str(adv_info.get('amount') or '0'))
+                    adv.settled_amount = max(Decimal('0.00'), Decimal(str(adv.settled_amount or 0)) - delta)
+                    adv.outstanding_balance = max(
+                        Decimal('0.00'),
+                        Decimal(str(adv.amount or 0)) - adv.settled_amount - Decimal(str(adv.returned_amount or 0))
+                    )
+                    adv.status = adv_info.get('prev_status') or (
+                        AdvanceStatus.PAID if adv.outstanding_balance > 0 else AdvanceStatus.SETTLED
+                    )
+                    adv.save(update_fields=['settled_amount', 'outstanding_balance', 'status'])
+
+            # 3. Revert AdvanceSheetLines cleared in this F&F
+            cleared_asl_ids = undo_snap.get('cleared_advance_sheet_line_ids') or []
+            if cleared_asl_ids:
+                AdvanceSheetLine.objects.filter(
+                    id__in=cleared_asl_ids,
+                    company=locked_settlement.company,
+                    employee=employee,
+                    deduction_status='CLEARED',
+                    is_deleted=False,
+                ).update(deduction_status='NOT_DEDUCTED', cleared_at=None)
+
+            # 4. Restore Employee status, active state, last_working_date, and doc_charges_paid BEFORE restoring deployments
+            prev_status = undo_snap.get('previous_employment_status') or locked_settlement.previous_status or 'ACTIVE'
+            if 'previous_is_active' in undo_snap:
+                prev_is_active = bool(undo_snap['previous_is_active'])
+            else:
+                prev_is_active = prev_status in ('ACTIVE', 'OSL', 'JUMP', 'PROBATION', 'SUSPENDED')
+
+            employee.employment_status = prev_status
+            employee.is_active = prev_is_active
+            update_flds = ['employment_status', 'is_active', 'updated_at']
+
+            if 'previous_last_working_date' in undo_snap:
+                raw_lwd = undo_snap['previous_last_working_date']
+                employee.last_working_date = date.fromisoformat(raw_lwd) if raw_lwd else None
+                update_flds.append('last_working_date')
+            elif employee.last_working_date == locked_settlement.date_of_discharge:
+                employee.last_working_date = None
+                update_flds.append('last_working_date')
+
+            if 'previous_doc_charges_paid' in undo_snap:
+                employee.doc_charges_paid = bool(undo_snap['previous_doc_charges_paid'])
+                raw_dcp_at = undo_snap.get('previous_doc_charges_paid_at')
+                employee.doc_charges_paid_at = datetime.fromisoformat(raw_dcp_at) if raw_dcp_at else None
+                update_flds.extend(['doc_charges_paid', 'doc_charges_paid_at'])
+            elif Decimal(str(locked_settlement.document_charges_deduction or 0)) > Decimal('0.00') and employee.doc_charges_paid:
+                employee.doc_charges_paid = False
+                employee.doc_charges_paid_at = None
+                update_flds.extend(['doc_charges_paid', 'doc_charges_paid_at'])
+
+            employee._skip_history_log = True
+            employee.save(update_fields=update_flds)
+
+            # 5. Restore auto-relieved deployments back to ACTIVE (now that employee status is restored)
+            relieved_dep_ids = undo_snap.get('relieved_deployment_ids')
+            if relieved_dep_ids:
+                dep_qs = Deployment.objects.filter(
+                    id__in=relieved_dep_ids,
+                    company=locked_settlement.company,
+                    employee=employee,
+                    status=DeploymentStatus.RELIEVED,
+                    is_deleted=False,
+                )
+            elif relieved_dep_ids is None:
+                # Legacy fallback when snapshot absent
+                dep_qs = Deployment.objects.filter(
+                    company=locked_settlement.company,
+                    employee=employee,
+                    status=DeploymentStatus.RELIEVED,
+                    relief_reason__startswith='Full & Final Discharge:',
+                    end_date=locked_settlement.date_of_discharge,
+                    is_deleted=False,
+                )
+            else:
+                dep_qs = Deployment.objects.none()
+
+            for dep in dep_qs:
+                dep.status = DeploymentStatus.ACTIVE
+                dep.end_date = None
+                dep.relieved_date = None
+                dep.relief_reason = ''
+                dep.relieved_by = None
+                dep.save(update_fields=['status', 'end_date', 'relieved_date', 'relief_reason', 'relieved_by', 'updated_at'])
+
+            # 6. Mark settlement CANCELLED (preserving audit history)
+            bj = dict(locked_settlement.breakdown_json or {})
+            bj['_undo_info'] = {
+                'undone_at': timezone.now().isoformat(),
+                'undone_by_id': str(user.id) if user else None,
+                'undone_by_name': (user.get_full_name() or getattr(user, 'username', '')) if user else '',
+                'reason': undo_reason,
+                'restored_status': prev_status,
+            }
+            locked_settlement.status = 'CANCELLED'
+            locked_settlement.breakdown_json = bj
+            locked_settlement.save(update_fields=['status', 'breakdown_json', 'updated_at'])
+
+            history = EmploymentHistory.objects.create(
+                company=locked_settlement.company,
+                employee=employee,
+                event_type='FULL_AND_FINAL_UNDONE',
+                effective_date=timezone.localdate(),
+                old_value='DISCHARGED',
+                new_value=prev_status,
+                reason=undo_reason,
+                notes=f"Full & Final Settlement {locked_settlement.settlement_number} undone within 1-day window. Status restored to {prev_status}.",
+                approved_by=user,
+                changed_by=user,
+                metadata={
+                    'settlement_id': str(locked_settlement.id),
+                    'settlement_number': locked_settlement.settlement_number,
+                    'restored_status': prev_status,
+                },
+            )
+            return history, locked_settlement, employee

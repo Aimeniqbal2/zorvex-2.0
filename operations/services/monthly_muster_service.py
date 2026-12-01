@@ -152,12 +152,12 @@ class MonthlyMusterService:
                 )
                 daily_rate_cache[rate_key] = daily_rate
 
-            dozing_key = (target_date if site_revs else None, desig_id)
+            dozing_key = (target_date if site_revs else None, desig_id, days_in_month)
             if dozing_key in dozing_rate_cache:
                 dozing_rate = dozing_rate_cache[dozing_key]
             else:
                 dozing_rate = MonthlyMusterService.get_site_dozing_overtime_rate(
-                    site=site, desig=effective_desig, target_date=target_date, prefetched_revs=site_revs
+                    site=site, desig=effective_desig, days_in_month=days_in_month, target_date=target_date, prefetched_revs=site_revs
                 )
                 dozing_rate_cache[dozing_key] = dozing_rate
 
@@ -317,14 +317,15 @@ class MonthlyMusterService:
         return (fallback_sal / div).quantize(Decimal('0.01'))
 
     @staticmethod
-    def get_site_dozing_overtime_rate(site, desig=None, prefetched_lines=None, prefetched_posts=None, target_date=None, prefetched_revs=None):
+    def get_site_dozing_overtime_rate(site, desig=None, days_in_month=30, prefetched_lines=None, prefetched_posts=None, target_date=None, prefetched_revs=None):
         """
-        Overtime Dozing (OD) rate.
-        Pulls the manual overtime rate configured for this site and requirement in CRM LocationEffectiveRevision / ProposalServiceLine.
-        Kept strictly manual as dozing shifts have customized rates.
+        Overtime Dozing (OD) daily rate.
+        Reads the monthly Overtime Dozing amount configured for this site in CRM
+        LocationEffectiveRevision / ProposalServiceLine and divides by days_in_month (28/29/30/31).
         """
         if not site:
             return Decimal('0.00')
+        div = Decimal(str(days_in_month if days_in_month else 30))
         company = site.company
         from security_crm.models import ProposalServiceLine
 
@@ -338,11 +339,11 @@ class MonthlyMusterService:
                     st_name = str(rl.get('service_type_name') or '').lower()
                     ot = Decimal(str(rl.get('single_ot_rate') or rl.get('double_ot_rate') or 0))
                     if (desig_name in st_name or st_name in desig_name) and ot > Decimal('0.00'):
-                        return ot
+                        return (ot / div).quantize(Decimal('0.01'))
             for rl in rev_lines:
                 ot = Decimal(str(rl.get('single_ot_rate') or rl.get('double_ot_rate') or 0))
                 if ot > Decimal('0.00'):
-                    return ot
+                    return (ot / div).quantize(Decimal('0.01'))
 
         if prefetched_lines is not None:
             lines = prefetched_lines
@@ -366,12 +367,12 @@ class MonthlyMusterService:
                 if (desig_name in st_name or st_name in desig_name):
                     ot = l.single_ot_rate or l.double_ot_rate
                     if ot and ot > Decimal('0.00'):
-                        return ot
+                        return (Decimal(str(ot)) / div).quantize(Decimal('0.01'))
 
         for l in lines:
             ot = l.single_ot_rate or l.double_ot_rate
             if ot and ot > Decimal('0.00'):
-                return ot
+                return (Decimal(str(ot)) / div).quantize(Decimal('0.01'))
 
         return Decimal('0.00')
 
@@ -652,6 +653,11 @@ class MonthlyMusterService:
             if not site_lines and site.crm_entity_id:
                 site_lines = lines_by_cust_id.get(str(site.crm_entity_id), [])
 
+            loc_pair = (str(site.crm_entity_id), site.name.strip().lower()) if site.crm_entity_id else None
+            cloc = client_locs_by_pair.get(loc_pair) if loc_pair else None
+            site_revs = revs_by_pair.get(loc_pair, []) if loc_pair else []
+            eff_target_date = today if is_current_month else end_date
+
             site_requirements = []
             supervisors_req = 0
             supervisors_sal = Decimal('0.00')
@@ -661,7 +667,8 @@ class MonthlyMusterService:
                 site, days_in_month=days_in_month, prefetched_lines=site_lines, prefetched_posts=posts
             )
             dozing_overtime_rate = MonthlyMusterService.get_site_dozing_overtime_rate(
-                site, prefetched_lines=site_lines, prefetched_posts=posts
+                site, days_in_month=days_in_month, prefetched_lines=site_lines, prefetched_posts=posts,
+                target_date=eff_target_date, prefetched_revs=site_revs
             )
 
             # Deduplicate posts by required_designation_id / normalized title to prevent duplicate rows
@@ -704,7 +711,8 @@ class MonthlyMusterService:
                     site, desig=desig_obj, days_in_month=days_in_month, prefetched_lines=site_lines, prefetched_posts=posts
                 )
                 p_dozing_ot = MonthlyMusterService.get_site_dozing_overtime_rate(
-                    site, desig=desig_obj, prefetched_lines=site_lines, prefetched_posts=posts
+                    site, desig=desig_obj, days_in_month=days_in_month, prefetched_lines=site_lines, prefetched_posts=posts,
+                    target_date=eff_target_date, prefetched_revs=site_revs
                 )
                 site_requirements.append({
                     'post_id': str(p.id),
@@ -937,9 +945,6 @@ class MonthlyMusterService:
                 })
 
             eff_dt = site_eff_date_map.get(site_id_str) or getattr(site, 'inactive_effective_date', None)
-            loc_pair = (str(site.crm_entity_id), site.name.strip().lower()) if site.crm_entity_id else None
-            cloc = client_locs_by_pair.get(loc_pair) if loc_pair else None
-            site_revs = revs_by_pair.get(loc_pair, []) if loc_pair else []
 
             daily_required_shifts = {}
             requirement_periods = []
@@ -972,7 +977,12 @@ class MonthlyMusterService:
                         st_code = str(rl.get('service_type_code') or '').strip()
                         d_code = MonthlyMusterService.normalize_designation_code(st_name, st_code)
                         sal = Decimal(str(rl.get('guard_salary') or 0))
-                        ot_manual = Decimal(str(rl.get('single_ot_rate') or rl.get('double_ot_rate') or 0))
+                        ot_manual_monthly = Decimal(str(rl.get('single_ot_rate') or rl.get('double_ot_rate') or 0))
+                        ot_manual = (
+                            (ot_manual_monthly / Decimal(str(days_in_month))).quantize(Decimal('0.01'))
+                            if (ot_manual_monthly > Decimal('0.00') and days_in_month > 0)
+                            else Decimal('0.00')
+                        )
                         daily_sal = (sal / Decimal(str(days_in_month))).quantize(Decimal('0.01')) if (sal > 0 and days_in_month > 0) else overtime_rate
 
                         if d_code == 'SUP':
@@ -1383,9 +1393,9 @@ class MonthlyMusterService:
                 )
                 # Active Overtime (O) rate strictly equals 1 full day base salary, identical to Present (P)
                 ot_rate = daily_rate
-                # Overtime Dozing (OD) rate strictly reads manual amount from CRM LocationEffectiveRevision / ProposalServiceLine
+                # Overtime Dozing (OD) daily rate = monthly OD amount / days_in_month (28/29/30/31)
                 dozing_ot_rate = MonthlyMusterService.get_site_dozing_overtime_rate(
-                    site, desig=effective_desig, target_date=target_date
+                    site, desig=effective_desig, days_in_month=days_in_month, target_date=target_date
                 )
 
                 if code == 'P':

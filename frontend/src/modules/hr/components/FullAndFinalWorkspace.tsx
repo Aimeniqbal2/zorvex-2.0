@@ -60,8 +60,11 @@ interface CompletedSettlementRecord {
   net_salary: number | string;
   reason_for_discharge: string;
   previous_status: string;
+  status?: string;
   processed_by_name?: string;
   processed_at?: string;
+  can_undo?: boolean;
+  undo_expires_at?: string | null;
 }
 
 const fmtNum = (n: number | string | undefined | null) =>
@@ -78,6 +81,7 @@ export const FullAndFinalWorkspace: React.FC = () => {
   const [loadingEmps, setLoadingEmps] = useState(false);
   const [fetchingData, setFetchingData] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [undoingId, setUndoingId] = useState<string | null>(null);
 
   // Loaded Metadata + Hold Guard
   const [empMeta, setEmpMeta] = useState<{
@@ -95,6 +99,16 @@ export const FullAndFinalWorkspace: React.FC = () => {
     already_discharged: boolean;
     active_holds: Array<{ billing_month: string; held_amount: number; reason: string }>;
     unpaid_months_breakdown: UnpaidMonthBreakdown[];
+    existing_settlement?: {
+      id: string;
+      settlement_number: string;
+      date_of_discharge: string;
+      net_salary: number;
+      reason_for_discharge: string;
+      processed_at?: string | null;
+      can_undo?: boolean;
+      undo_expires_at?: string | null;
+    } | null;
   } | null>(null);
 
   // Editable Settlement Form Values (exact parity with legacy screen + modern breakdowns)
@@ -184,6 +198,7 @@ export const FullAndFinalWorkspace: React.FC = () => {
         already_discharged: Boolean(d.already_discharged),
         active_holds: d.active_holds || [],
         unpaid_months_breakdown: d.unpaid_months_breakdown || [],
+        existing_settlement: d.existing_settlement || null,
       });
       if (d.date_of_discharge) {
         setDateOfDischarge(d.date_of_discharge);
@@ -305,6 +320,37 @@ export const FullAndFinalWorkspace: React.FC = () => {
         .error(err?.response?.data?.error || err?.response?.data?.detail || 'Failed to complete Full & Final Settlement.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleUndoSettlement = async (settlementId: string, settlementNumber: string, empName: string) => {
+    if (
+      !window.confirm(
+        `Undo Full & Final (${settlementNumber}) for ${empName}?\n\nThis is allowed within 1 day (24 hours) of completion and will restore the employee's previous HR status, deployments, advances, and unpaid salary sheet lines.`
+      )
+    ) {
+      return;
+    }
+    setUndoingId(settlementId);
+    try {
+      const res = await apiClient.post(`/api/hrm/full-and-final/${settlementId}/undo/`, {});
+      useToastStore
+        .getState()
+        .success(res.data?.message || `Full & Final (${settlementNumber}) undone successfully.`);
+      if (printRecord && printRecord.id === settlementId) {
+        setPrintRecord(null);
+      }
+      await Promise.all([
+        loadEligibleEmployees(),
+        loadHistory(),
+        selectedEmpId ? handleGetData(selectedEmpId) : Promise.resolve(),
+      ]);
+    } catch (err: any) {
+      useToastStore
+        .getState()
+        .error(err?.response?.data?.error || err?.response?.data?.detail || 'Failed to undo Full & Final Settlement.');
+    } finally {
+      setUndoingId(null);
     }
   };
 
@@ -572,9 +618,44 @@ export const FullAndFinalWorkspace: React.FC = () => {
                   color: '#7c3aed',
                   fontSize: '0.84rem',
                   fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  flexWrap: 'wrap',
                 }}
               >
-                Employee is already marked <strong>DISCHARGED</strong> with a completed Full &amp; Final Settlement. View/Print in the Discharged Register tab.
+                <span>
+                  Employee is already marked <strong>DISCHARGED</strong> with a completed Full &amp; Final Settlement. View/Print in the Discharged Register tab.
+                </span>
+                {empMeta.existing_settlement?.can_undo && (
+                  <button
+                    type="button"
+                    disabled={undoingId === empMeta.existing_settlement.id}
+                    onClick={() =>
+                      handleUndoSettlement(
+                        empMeta.existing_settlement!.id,
+                        empMeta.existing_settlement!.settlement_number,
+                        empMeta.employee_name
+                      )
+                    }
+                    title={`Undo available within 24 hours (expires ${new Date(empMeta.existing_settlement.undo_expires_at || '').toLocaleString()})`}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: '6px',
+                      border: '1px solid #d97706',
+                      background: '#fef3c7',
+                      color: '#92400e',
+                      fontSize: '0.8rem',
+                      fontWeight: 700,
+                      cursor: undoingId === empMeta.existing_settlement.id ? 'wait' : 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    <i className="bx bx-undo" style={{ marginRight: '4px' }}></i>
+                    {undoingId === empMeta.existing_settlement.id ? 'Undoing...' : 'Undo Full & Final'}
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -951,22 +1032,51 @@ export const FullAndFinalWorkspace: React.FC = () => {
                     <td style={{ padding: '11px 14px', textAlign: 'right', fontWeight: 800, color: '#059669' }}>Rs {fmtNum(s.net_salary)}</td>
                     <td style={{ padding: '11px 14px', color: 'var(--color-text-muted)', maxWidth: '220px' }}>{s.reason_for_discharge}</td>
                     <td style={{ padding: '11px 14px', textAlign: 'right' }}>
-                      <button
-                        type="button"
-                        onClick={() => setPrintRecord(s)}
-                        style={{
-                          padding: '5px 10px',
-                          borderRadius: '5px',
-                          border: '1px solid var(--color-border)',
-                          background: 'var(--color-surface)',
-                          color: 'var(--color-text)',
-                          fontSize: '0.78rem',
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        Print Slip
-                      </button>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
+                        {s.can_undo && (
+                          <button
+                            type="button"
+                            disabled={undoingId === s.id}
+                            onClick={() => handleUndoSettlement(s.id, s.settlement_number, s.employee_name)}
+                            title={
+                              s.undo_expires_at
+                                ? `Undo allowed within 1 day (expires ${new Date(s.undo_expires_at).toLocaleString()})`
+                                : 'Undo Full & Final (within 1 day)'
+                            }
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '5px',
+                              border: '1px solid #f59e0b',
+                              background: '#fef3c7',
+                              color: '#92400e',
+                              fontSize: '0.78rem',
+                              fontWeight: 700,
+                              cursor: undoingId === s.id ? 'wait' : 'pointer',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            <i className="bx bx-undo" style={{ marginRight: '3px' }}></i>
+                            {undoingId === s.id ? 'Undoing...' : 'Undo'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setPrintRecord(s)}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '5px',
+                            border: '1px solid var(--color-border)',
+                            background: 'var(--color-surface)',
+                            color: 'var(--color-text)',
+                            fontSize: '0.78rem',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          Print Slip
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

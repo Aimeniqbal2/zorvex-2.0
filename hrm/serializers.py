@@ -1025,6 +1025,8 @@ class DelistBlacklistActionSerializer(serializers.Serializer):
 
 class FullAndFinalSettlementSerializer(serializers.ModelSerializer):
     processed_by_name = serializers.SerializerMethodField()
+    can_undo = serializers.SerializerMethodField()
+    undo_expires_at = serializers.SerializerMethodField()
 
     class Meta:
         from hrm.models import FullAndFinalSettlement
@@ -1036,3 +1038,13 @@ class FullAndFinalSettlementSerializer(serializers.ModelSerializer):
         if obj.processed_by:
             return obj.processed_by.get_full_name() or obj.processed_by.username or obj.processed_by.email
         return None
+
+    def get_can_undo(self, obj):
+        from hrm.services.lifecycle_service import LifecycleService
+        can_undo, _ = LifecycleService.get_full_and_final_undo_window(obj)
+        return can_undo
+
+    def get_undo_expires_at(self, obj):
+        from hrm.services.lifecycle_service import LifecycleService
+        _, expires_at = LifecycleService.get_full_and_final_undo_window(obj)
+        return expires_at.isoformat() if expires_at else None

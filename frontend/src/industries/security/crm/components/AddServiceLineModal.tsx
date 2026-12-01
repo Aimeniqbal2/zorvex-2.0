@@ -558,7 +558,7 @@ export const AddServiceLineModal: React.FC<AddServiceLineModalProps> = ({
                                 }}>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                                         <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                                            Overtime Dozing (OD Rate / Shift)
+                                            Overtime Dozing (Monthly OD Amount)
                                         </span>
                                         <span style={{
                                             padding: '2px 8px',
@@ -578,7 +578,7 @@ export const AddServiceLineModal: React.FC<AddServiceLineModalProps> = ({
                                             step="any"
                                             value={otRate}
                                             onChange={(e) => setOtRate(e.target.value)}
-                                            placeholder="e.g. 600"
+                                            placeholder="e.g. 18000"
                                             style={{
                                                 flex: 1,
                                                 height: '38px',
@@ -596,7 +596,7 @@ export const AddServiceLineModal: React.FC<AddServiceLineModalProps> = ({
                                         <span style={{ fontSize: '12px', color: 'var(--color-text-muted)', fontWeight: 600 }}>PKR</span>
                                     </div>
                                     <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '4px' }}>
-                                        Manual fixed rate applied when marked <strong>Overtime Dozing (OD)</strong>. Active Overtime (O) automatically earns 1 full day base salary.
+                                        Monthly fixed amount divided by days in the month (28/29/30/31) when marked <strong>Overtime Dozing (OD)</strong>. Active Overtime (O) automatically earns 1 full day base salary.
                                     </div>
                                 </div>
 

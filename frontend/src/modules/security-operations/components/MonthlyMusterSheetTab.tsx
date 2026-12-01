@@ -2927,6 +2927,9 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                         </div>
                                         <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted, #64748b)' }}>
                                             OT Rate: <strong>Rs. {activeReq.overtime_rate.toLocaleString()}</strong>
+                                            {activeReq.dozing_overtime_rate && activeReq.dozing_overtime_rate > 0 ? (
+                                                <> &nbsp;•&nbsp; OD: <strong>Rs. {activeReq.dozing_overtime_rate.toLocaleString()}/day</strong></>
+                                            ) : null}
                                         </div>
                                     </div>
                                 </div>

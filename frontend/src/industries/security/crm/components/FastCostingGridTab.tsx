@@ -506,8 +506,8 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                     ot_rate: (r.ot_rate !== '' && r.ot_rate !== null && r.ot_rate !== undefined && Number(r.ot_rate) > 0) 
                         ? Number(r.ot_rate) 
                         : (rowCalc.totalStrength > 0 
-                            ? Math.round((rowCalc.monthlySalary / rowCalc.totalStrength) / 30) 
-                            : Math.round(Number(r.guard_civ_sal || 35000) / 30)),
+                            ? Math.round(rowCalc.monthlySalary / rowCalc.totalStrength) 
+                            : Math.round(Number(r.guard_civ_sal || 35000))),
                 };
             });
             const res = await syncCostingGrid(preparedRows as any, syncEffectiveFrom, syncChangeSummary.trim() || undefined);
@@ -756,7 +756,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                 Math.round(calc.monthlySalary),
                 calc.totalStrength,
                 Math.round(calc.expense),
-                row.ot_rate ? Number(row.ot_rate) : (calc.totalStrength > 0 ? Math.round((calc.monthlySalary / calc.totalStrength) / 30) : 0),
+                row.ot_rate ? Number(row.ot_rate) : (calc.totalStrength > 0 ? Math.round(calc.monthlySalary / calc.totalStrength) : 0),
                 Math.round(calc.totalStrength * calc.serviceCharges),
                 Math.round(calc.totalFoodAllowance),
                 Math.round(calc.sessi),
@@ -1549,11 +1549,11 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                                             {calc.expense.toLocaleString()}
                                         </td>
 
-                                        {/* Col OT: Overtime Rate (Default: 1-Day Salary, Editable) */}
+                                        {/* Col OT: Monthly Overtime Dozing (OD) Amount (Divided by days of month when OD marked in attendance) */}
                                         <td style={{ padding: '6px 4px' }}>
                                             {(() => {
                                                 const avgSal = calc.totalStrength > 0 ? (calc.monthlySalary / calc.totalStrength) : (row.guard_civ_sal || 35000);
-                                                const defaultOt = Math.round(avgSal / 30);
+                                                const defaultOt = Math.round(avgSal);
                                                 return (
                                                     <div style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
                                                         <input 
@@ -1562,7 +1562,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                                                             value={row.ot_rate !== undefined && row.ot_rate !== null ? row.ot_rate : ''}
                                                             onChange={(e) => handleUpdateRow(row, 'ot_rate', e.target.value)}
                                                             placeholder={String(defaultOt)}
-                                                            title={`Overtime Rate in PKR (Editable). Default: PKR ${defaultOt}. Click ⚡ to reset.`}
+                                                            title={`Monthly Overtime Dozing (OD) Amount in PKR (divided by days in month 28/29/30/31 when OD is marked). Default: PKR ${defaultOt}. Click ⚡ to reset.`}
                                                             style={{
                                                                 width: '100%',
                                                                 minWidth: '55px',
@@ -1580,7 +1580,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                                                         <button
                                                             type="button"
                                                             onClick={() => handleUpdateRow(row, 'ot_rate', defaultOt)}
-                                                            title={`Reset to default 1-day overtime rate (PKR ${defaultOt})`}
+                                                            title={`Reset to default monthly guard salary for OD (PKR ${defaultOt})`}
                                                             style={{
                                                                 padding: '4px 6px',
                                                                 fontSize: '11px',
