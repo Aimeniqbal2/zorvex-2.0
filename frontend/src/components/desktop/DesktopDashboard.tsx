@@ -26,8 +26,8 @@ const GreetingBanner: React.FC = () => {
     const timeStr = time.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
     const companyName = user?.company_name || 'Zorvex';
-    const companyLogo = user?.company_logo 
-        ? (user.company_logo.startsWith('http') ? user.company_logo : `${API_HOST_URL}${user.company_logo}`) 
+    const companyLogo = user?.company_logo
+        ? (user.company_logo.startsWith('http') ? user.company_logo : `${API_HOST_URL}${user.company_logo}`)
         : null;
 
     return (
@@ -115,11 +115,11 @@ export const DesktopDashboard: React.FC = () => {
     const [stats, setStats] = useState<DashboardStats | null>(null);
     const [loadingStats, setLoadingStats] = useState(true);
 
-    const isSecurityIndustry = company?.business_type 
+    const isSecurityIndustry = company?.business_type
         ? company.business_type.toLowerCase() === 'security'
         : (industry?.code === 'security' || user?.business_type === 'security');
 
-    const isMobileIndustry = company?.business_type 
+    const isMobileIndustry = company?.business_type
         ? company.business_type.toLowerCase() === 'mobile'
         : (industry?.code === 'mobile' || user?.business_type === 'mobile');
 
@@ -155,11 +155,11 @@ export const DesktopDashboard: React.FC = () => {
     }, []);
 
     const openModule = (code: string) => {
-        const registryToUse = isSecurityIndustry 
-            ? SECURITY_NAVIGATION 
-            : isMobileIndustry 
-            ? MOBILE_NAVIGATION 
-            : MODULE_REGISTRY;
+        const registryToUse = isSecurityIndustry
+            ? SECURITY_NAVIGATION
+            : isMobileIndustry
+                ? MOBILE_NAVIGATION
+                : MODULE_REGISTRY;
         const codeMap: Record<string, string> = {
             'executive_command': 'executive_command',
             'hr': isSecurityIndustry ? 'guards_staff' : isMobileIndustry ? 'technicians_staff' : 'hr',
