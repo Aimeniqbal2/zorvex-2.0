@@ -3662,20 +3662,34 @@ export interface LiveAttendanceEmployeeSalaryRow {
   sites: string[];
   present_days: number;
   ot_shifts: number;
+  total_shifts?: number;
+  basic_salary?: number;
+  food_allowance?: number;
+  total_salary?: number;
   duty_earnings: number;
   overtime_pay: number;
   allowances: number;
   gross_earnings: number;
+  doc_charges?: number;
+  eobi_amount?: number;
+  admin_charges?: number;
+  fine_amount?: number;
+  insurance_amount?: number;
+  other_deductions?: number;
   deductions: number;
   advance_recovery: number;
   outstanding_advance: number;
   net_salary: number;
+  mode_of_payment?: string;
   is_finalized: boolean;
   payment_status: 'UNPAID' | 'HOLD' | 'IN_BATCH' | 'PAID' | 'FAILED' | 'REVERSED';
   is_on_hold?: boolean;
   hold_reason?: string;
   hold_id?: string | null;
   held_at?: string | null;
+  salary_sheet_id?: string | null;
+  salary_sheet_number?: string | null;
+  salary_sheet_line_id?: string | null;
   snapshot_id?: string | null;
   integration_id?: string | null;
   calculation_id?: string | null;
@@ -3700,6 +3714,9 @@ export interface LiveAttendanceSalariesResponse {
   period_start: string;
   period_end: string;
   is_finalized: boolean;
+  salary_sheet_id?: string | null;
+  salary_sheet_number?: string | null;
+  salary_sheet_status?: string | null;
   integration_id?: string | null;
   integration_status: string;
   summary: {
@@ -3820,6 +3837,8 @@ export interface LiveSalarySheetRow {
   contact_number: string;
   cnic_number: string;
   cnic_issue_date?: string | null;
+  sheet_line_payment_status?: 'PAID' | 'UNPAID' | null;
+  is_paid_in_sheet?: boolean;
 }
 
 export interface CompanyBrandingInfo {
@@ -3845,6 +3864,8 @@ export interface LiveSalarySheetResponse {
   has_generated_sheet: boolean;
   existing_sheet_id?: string | null;
   existing_sheet_number?: string | null;
+  existing_sheet_status?: 'FINALIZED' | 'PARTIALLY_PAID' | 'PAID' | null;
+  existing_sheet_total_paid?: number;
   crm_rules: {
     eobi_rate: number;
     sessi_minimum_wage: number;
@@ -3988,6 +4009,17 @@ export async function makeSalarySheet(data: {
   notes?: string;
 }): Promise<SalarySheetItem> {
   const resp = await axios.post(`${API_BASE}/salary-sheets/make-sheet/`, data, getAuthHeaders());
+  return resp.data;
+}
+
+export async function updateSalarySheet(
+  sheetId: string,
+  data?: {
+    overrides?: Array<Record<string, any>>;
+    notes?: string;
+  }
+): Promise<SalarySheetItem> {
+  const resp = await axios.post(`${API_BASE}/salary-sheets/${sheetId}/update-sheet/`, data || {}, getAuthHeaders());
   return resp.data;
 }
 

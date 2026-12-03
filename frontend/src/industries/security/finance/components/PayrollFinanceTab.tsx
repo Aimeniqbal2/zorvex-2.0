@@ -353,22 +353,40 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
         <div>
           <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700, color: 'var(--color-text, #0f172a)', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <span>Payroll & Attendance Salaries</span>
-            <span
-              style={{
-                fontSize: '0.72rem',
-                fontWeight: 700,
-                background: 'rgba(34, 197, 94, 0.14)',
-                color: '#16a34a',
-                border: '1px solid rgba(34, 197, 94, 0.3)',
-                padding: '2px 8px',
-                borderRadius: '9999px',
-              }}
-            >
-              Operations Muster Linked
-            </span>
+            {liveData?.salary_sheet_number ? (
+              <span
+                style={{
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  background: 'rgba(16, 185, 129, 0.14)',
+                  color: '#047857',
+                  border: '1px solid rgba(16, 185, 129, 0.35)',
+                  padding: '2px 8px',
+                  borderRadius: '9999px',
+                }}
+              >
+                Synced with Salary Sheet {liveData.salary_sheet_number}
+              </span>
+            ) : (
+              <span
+                style={{
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  background: 'rgba(34, 197, 94, 0.14)',
+                  color: '#16a34a',
+                  border: '1px solid rgba(34, 197, 94, 0.3)',
+                  padding: '2px 8px',
+                  borderRadius: '9999px',
+                }}
+              >
+                Operations Muster Linked
+              </span>
+            )}
           </h2>
           <div style={{ fontSize: '0.85rem', color: 'var(--color-text-muted, #64748b)', marginTop: '4px' }}>
-            Automatic monthly guard & staff salaries computed from Operations duty muster, overtime, additions, deductions, and advances.
+            {liveData?.salary_sheet_number
+              ? `Showing authoritative salary figures, food allowances, statutory/fine deductions, and advances from ${liveData.salary_sheet_number} (${liveData.month}).`
+              : 'Automatic monthly guard & staff salaries computed from Operations duty muster, food allowances, statutory deductions, fines, and advances.'}
           </div>
         </div>
 
@@ -573,7 +591,10 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
         </button>
 
         <button
-          onClick={() => setActiveSubTab('LIVE_SALARIES')}
+          onClick={() => {
+            setActiveSubTab('LIVE_SALARIES');
+            loadData(selectedMonth, true);
+          }}
           style={{
             padding: '8px 16px',
             background: 'transparent',
@@ -641,6 +662,7 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
       {activeSubTab === 'SALARY_SHEETS' && (
         <SalarySheetWorkspace
           onOpenGlMappings={() => setMappingsModalOpen(true)}
+          onSheetChanged={() => loadData(selectedMonth, true)}
         />
       )}
 
@@ -788,26 +810,46 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                           {emp.sites.length > 0 ? emp.sites.join(', ') : emp.department_name}
                         </td>
                         <td style={{ padding: '12px 14px', textAlign: 'center' }}>
-                          <span style={{ fontWeight: 600, color: 'var(--color-text, #0f172a)' }}>{emp.present_days}D</span>
-                          {emp.ot_shifts > 0 && (
-                            <span style={{ marginLeft: '6px', color: '#0284c7', fontWeight: 600 }}>+{emp.ot_shifts} OT</span>
-                          )}
+                          <div>
+                            <span style={{ fontWeight: 600, color: 'var(--color-text, #0f172a)' }}>{emp.present_days}D</span>
+                            {emp.ot_shifts > 0 && (
+                              <span style={{ marginLeft: '6px', color: '#0284c7', fontWeight: 600 }}>+{emp.ot_shifts} OT</span>
+                            )}
+                          </div>
+                          {emp.total_shifts ? (
+                            <div style={{ fontSize: '0.7rem', color: 'var(--color-text-muted, #64748b)' }}>
+                              of {emp.total_shifts} shifts
+                            </div>
+                          ) : null}
                         </td>
                         <td style={{ padding: '12px 14px', textAlign: 'right', color: 'var(--color-text, #0f172a)' }}>
-                          <div>PKR {emp.gross_earnings.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
-                          {emp.overtime_pay > 0 && (
-                            <div style={{ fontSize: '0.72rem', color: '#0284c7' }}>
-                              incl. OT PKR {emp.overtime_pay.toLocaleString()}
-                            </div>
-                          )}
+                          <div style={{ fontWeight: 600 }}>PKR {emp.gross_earnings.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
+                          <div style={{ fontSize: '0.71rem', color: 'var(--color-text-muted, #64748b)' }}>
+                            Sal: {emp.duty_earnings.toLocaleString()}
+                            {(emp.food_allowance || 0) > 0 ? ` • Food: ${Number(emp.food_allowance).toLocaleString()}` : ''}
+                            {emp.overtime_pay > 0 ? ` • OT: ${emp.overtime_pay.toLocaleString()}` : ''}
+                          </div>
                         </td>
                         <td style={{ padding: '12px 14px', textAlign: 'right', color: '#dc2626' }}>
-                          <div>PKR {emp.deductions.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
-                          {emp.advance_recovery > 0 && (
-                            <div style={{ fontSize: '0.72rem', color: '#d97706' }}>
-                              incl. Adv Rec: PKR {emp.advance_recovery.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                            </div>
-                          )}
+                          <div style={{ fontWeight: 600 }}>PKR {emp.deductions.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
+                          {(() => {
+                            const parts: string[] = [];
+                            if ((emp.doc_charges || 0) > 0) parts.push(`Doc: ${Number(emp.doc_charges).toLocaleString()}`);
+                            if ((emp.eobi_amount || 0) > 0) parts.push(`EOBI: ${Number(emp.eobi_amount).toLocaleString()}`);
+                            if ((emp.admin_charges || 0) > 0) parts.push(`Adm: ${Number(emp.admin_charges).toLocaleString()}`);
+                            if ((emp.fine_amount || 0) > 0) parts.push(`Fine: ${Number(emp.fine_amount).toLocaleString()}`);
+                            if ((emp.insurance_amount || 0) > 0) parts.push(`Ins: ${Number(emp.insurance_amount).toLocaleString()}`);
+                            if (emp.advance_recovery > 0) parts.push(`Adv: ${emp.advance_recovery.toLocaleString()}`);
+                            if ((emp.other_deductions || 0) > 0) parts.push(`Oth: ${Number(emp.other_deductions).toLocaleString()}`);
+                            if (parts.length > 0) {
+                              return (
+                                <div style={{ fontSize: '0.7rem', color: '#b45309' }}>
+                                  {parts.join(' • ')}
+                                </div>
+                              );
+                            }
+                            return null;
+                          })()}
                           {emp.advance_recovery === 0 && emp.outstanding_advance > 0 && (
                             <div style={{ fontSize: '0.72rem', color: '#0284c7' }}>
                               Open Adv Bal: PKR {emp.outstanding_advance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
@@ -815,7 +857,12 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                           )}
                         </td>
                         <td style={{ padding: '12px 14px', textAlign: 'right', fontWeight: 700, color: isPaid ? '#16a34a' : 'var(--color-text, #0f172a)' }}>
-                          PKR {emp.net_salary.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          <div>PKR {emp.net_salary.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
+                          {emp.mode_of_payment && (
+                            <div style={{ fontSize: '0.7rem', fontWeight: 500, color: 'var(--color-text-muted, #64748b)' }}>
+                              {emp.mode_of_payment}
+                            </div>
+                          )}
                         </td>
                         <td style={{ padding: '12px 14px' }}>
                           <span
@@ -828,13 +875,23 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                                 ? 'rgba(34, 197, 94, 0.14)'
                                 : isHold
                                 ? 'rgba(220, 38, 38, 0.14)'
+                                : emp.salary_sheet_number
+                                ? 'rgba(16, 185, 129, 0.12)'
                                 : emp.is_finalized
                                 ? 'rgba(234, 179, 8, 0.15)'
                                 : 'rgba(59, 130, 246, 0.12)',
-                              color: isPaid ? '#16a34a' : isHold ? '#dc2626' : emp.is_finalized ? '#d97706' : '#0284c7',
+                              color: isPaid ? '#16a34a' : isHold ? '#dc2626' : emp.salary_sheet_number ? '#047857' : emp.is_finalized ? '#d97706' : '#0284c7',
                             }}
                           >
-                            {isPaid ? 'PAID' : isHold ? 'ON HOLD (PENDING)' : emp.is_finalized ? 'FINALIZED • UNPAID' : 'ATTENDANCE LIVE'}
+                            {isPaid
+                              ? 'PAID'
+                              : isHold
+                              ? 'ON HOLD (PENDING)'
+                              : emp.salary_sheet_number
+                              ? `${emp.salary_sheet_number} • UNPAID`
+                              : emp.is_finalized
+                              ? 'FINALIZED • UNPAID'
+                              : 'ATTENDANCE LIVE'}
                           </span>
                           {isHold && emp.hold_reason && (
                             <div style={{ fontSize: '0.7rem', color: '#dc2626', marginTop: '2px' }}>

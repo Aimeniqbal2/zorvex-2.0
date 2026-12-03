@@ -302,6 +302,12 @@ class SalarySheetService:
         existing_sheet = SalarySheet.objects.filter(
             company=company, month=selected_month, is_deleted=False
         ).first()
+        existing_sheet_lines_by_emp = {}
+        if existing_sheet:
+            for sln in SalarySheetLine.objects.filter(
+                salary_sheet=existing_sheet, is_deleted=False
+            ).values('employee_id', 'payment_status', 'is_stop_payment'):
+                existing_sheet_lines_by_emp[str(sln['employee_id'])] = sln
 
         # 1. Gather all DailyDutyPay rows for this month
         dp_rows = list(
@@ -714,6 +720,10 @@ class SalarySheetService:
             emp_name = f"{emp.first_name} {emp.last_name}".strip()
             contact = (emp.phone or emp.telephone_number or '').strip()
 
+            existing_ln_meta = existing_sheet_lines_by_emp.get(eid)
+            sheet_line_payment_status = existing_ln_meta['payment_status'] if existing_ln_meta else None
+            is_paid_in_sheet = bool(existing_ln_meta and existing_ln_meta['payment_status'] == 'PAID')
+
             row = {
                 'serial_no': idx,
                 'employee_id': eid,
@@ -755,6 +765,8 @@ class SalarySheetService:
                 'contact_number': contact,
                 'cnic_number': emp.cnic_number or '',
                 'cnic_issue_date': emp.cnic_issue_date.isoformat() if emp.cnic_issue_date else None,
+                'sheet_line_payment_status': sheet_line_payment_status,
+                'is_paid_in_sheet': is_paid_in_sheet,
             }
             rows.append(row)
 
@@ -785,6 +797,8 @@ class SalarySheetService:
             'has_generated_sheet': existing_sheet is not None,
             'existing_sheet_id': str(existing_sheet.id) if existing_sheet else None,
             'existing_sheet_number': existing_sheet.sheet_number if existing_sheet else None,
+            'existing_sheet_status': existing_sheet.status if existing_sheet else None,
+            'existing_sheet_total_paid': float(existing_sheet.total_paid or 0) if existing_sheet else 0.0,
             'crm_rules': {k: (float(v) if isinstance(v, Decimal) else v) for k, v in crm_rules.items()},
             'branding': branding,
             'payment_modes': [
@@ -861,16 +875,142 @@ class SalarySheetService:
         return {'success': True, 'employee_id': str(emp.id), 'month': month}
 
     @classmethod
+    def _line_fields_from_preview_row(
+        cls,
+        row: Dict[str, Any],
+        serial_no: int,
+        ps_no: str,
+        hold_info: Optional[Dict[str, Any]] = None,
+        existing_stop_payment: bool = False,
+        existing_stop_reason: str = '',
+    ) -> Dict[str, Any]:
+        """Map a live preview row into concrete SalarySheetLine field values."""
+        cnic_issue_dt = date.fromisoformat(row['cnic_issue_date']) if row.get('cnic_issue_date') else None
+        is_stop = bool(hold_info) or bool(existing_stop_payment)
+        stop_reason = (
+            hold_info.get('reason', '') if hold_info
+            else (existing_stop_reason if existing_stop_payment else '')
+        )
+        return {
+            'serial_no': serial_no,
+            'oss_code': (row.get('oss_code') or '')[:60],
+            'employee_name': (row.get('employee_name') or '')[:255],
+            'father_name': (row.get('father_name') or '')[:255],
+            'designation_name': (row.get('designation_name') or '')[:150],
+            'department_name': (row.get('department_name') or '')[:150],
+            'contact_number': (row.get('contact_number') or '')[:50],
+            'cnic_number': (row.get('cnic_number') or '')[:50],
+            'cnic_issue_date': cnic_issue_dt,
+            'basic_salary': Decimal(str(row['basic_salary'])),
+            'food_allowance': Decimal(str(row.get('food_allowance', 0) or 0)),
+            'four_hrs_ot_enabled': False,
+            'four_hrs_ot_amount': Decimal('0'),
+            'site_allowance_enabled': False,
+            'site_allowance_amount': Decimal('0'),
+            'total_salary': Decimal(str(row['total_salary'])),
+            'total_shifts': row['total_shifts'],
+            'paid_shifts': Decimal(str(row['paid_shifts'])),
+            'overtime_shifts': Decimal(str(row['overtime_shifts'])),
+            'prorated_salary': Decimal(str(row['prorated_salary'])),
+            'overtime_payable': Decimal(str(row['overtime_payable'])),
+            'gross_salary_payable': Decimal(str(row['gross_salary_payable'])),
+            'doc_charges': Decimal(str(row['doc_charges'])),
+            'eobi_amount': Decimal(str(row['eobi_amount'])),
+            'admin_charges': Decimal(str(row['admin_charges'])),
+            'fine_amount': Decimal(str(row['fine_amount'])),
+            'insurance_amount': Decimal(str(row['insurance_amount'])),
+            'advance_amount': Decimal(str(row['advance_amount'])),
+            'other_deductions': Decimal(str(row['other_deductions'])),
+            'total_deduction': Decimal(str(row['total_deduction'])),
+            'net_salary_payable': Decimal(str(row['net_salary_payable'])),
+            'mode_of_payment': (row.get('mode_of_payment') or '')[:100],
+            'locations_summary': row.get('locations_summary') or [],
+            'locations_text': row.get('locations_text') or '',
+            'primary_site_id': row.get('primary_site_id') or None,
+            'payslip_number': ps_no,
+            'payment_status': 'UNPAID',
+            'is_stop_payment': is_stop,
+            'stop_payment_reason': stop_reason,
+        }
+
+    @classmethod
+    def _recalculate_sheet_totals_and_status(cls, sheet: 'SalarySheet', lines: List['SalarySheetLine']) -> None:
+        """Aggregate line totals onto the parent SalarySheet and normalize payment status."""
+        t_basic = Decimal('0')
+        t_food = Decimal('0')
+        t_sal = Decimal('0')
+        t_ot = Decimal('0')
+        t_gross = Decimal('0')
+        t_doc = Decimal('0')
+        t_eobi = Decimal('0')
+        t_admin = Decimal('0')
+        t_fine = Decimal('0')
+        t_ins = Decimal('0')
+        t_adv = Decimal('0')
+        t_other = Decimal('0')
+        t_ded = Decimal('0')
+        t_net = Decimal('0')
+        t_paid = Decimal('0')
+        has_paid = False
+        has_unpaid_pos = False
+
+        for ln in lines:
+            t_basic += Decimal(str(ln.basic_salary or 0))
+            t_food += Decimal(str(ln.food_allowance or 0))
+            t_sal += Decimal(str(ln.total_salary or 0))
+            t_ot += Decimal(str(ln.overtime_payable or 0))
+            t_gross += Decimal(str(ln.gross_salary_payable or 0))
+            t_doc += Decimal(str(ln.doc_charges or 0))
+            t_eobi += Decimal(str(ln.eobi_amount or 0))
+            t_admin += Decimal(str(ln.admin_charges or 0))
+            t_fine += Decimal(str(ln.fine_amount or 0))
+            t_ins += Decimal(str(ln.insurance_amount or 0))
+            t_adv += Decimal(str(ln.advance_amount or 0))
+            t_other += Decimal(str(ln.other_deductions or 0))
+            t_ded += Decimal(str(ln.total_deduction or 0))
+            net_val = Decimal(str(ln.net_salary_payable or 0))
+            t_net += net_val
+            if ln.payment_status == 'PAID':
+                has_paid = True
+                t_paid += net_val
+            elif net_val > Decimal('0'):
+                has_unpaid_pos = True
+
+        sheet.total_employees = len(lines)
+        sheet.total_basic_salary = t_basic
+        sheet.total_food_allowance = t_food
+        sheet.total_four_hrs_ot = Decimal('0')
+        sheet.total_site_allowance = Decimal('0')
+        sheet.total_salary = t_sal
+        sheet.total_overtime_payable = t_ot
+        sheet.total_gross_payable = t_gross
+        sheet.total_doc_charges = t_doc
+        sheet.total_eobi = t_eobi
+        sheet.total_admin_charges = t_admin
+        sheet.total_fine = t_fine
+        sheet.total_insurance = t_ins
+        sheet.total_advance = t_adv
+        sheet.total_other_deductions = t_other
+        sheet.total_deductions = t_ded
+        sheet.total_net_payable = t_net
+        sheet.total_paid = t_paid
+        if has_paid:
+            sheet.status = 'PARTIALLY_PAID' if has_unpaid_pos else 'PAID'
+        else:
+            sheet.status = 'FINALIZED'
+        sheet.save()
+
+    @classmethod
     @transaction.atomic
     def make_salary_sheet(cls, company, user, month_param: str, overrides: Optional[List[Dict[str, Any]]] = None, notes: str = '') -> 'SalarySheet':
-        from finance.models import SalarySheet, SalarySheetLine, FinancePaymentMode
+        from finance.models import SalarySheet, SalarySheetLine
 
         preview = cls.build_live_salary_sheet_preview(company, month_param)
         selected_month = preview['month']
 
         if SalarySheet.objects.filter(company=company, month=selected_month, is_deleted=False).exists():
             raise ValidationError(
-                f"A Salary Sheet for {selected_month} already exists. Delete the existing sheet first if you want to recreate it."
+                f"A Salary Sheet for {selected_month} already exists. Use Update Sheet to sync changes into the existing sheet."
             )
 
         if not preview['rows']:
@@ -908,124 +1048,27 @@ class SalarySheetService:
         )
 
         ym_clean = selected_month.replace('-', '')
-        t_basic = Decimal('0')
-        t_food = Decimal('0')
-        t_sal = Decimal('0')
-        t_ot = Decimal('0')
-        t_gross = Decimal('0')
-        t_doc = Decimal('0')
-        t_eobi = Decimal('0')
-        t_admin = Decimal('0')
-        t_fine = Decimal('0')
-        t_ins = Decimal('0')
-        t_adv = Decimal('0')
-        t_other = Decimal('0')
-        t_ded = Decimal('0')
-        t_net = Decimal('0')
-
         from finance.services.salary_hold_service import SalaryHoldService
         held_map = SalaryHoldService.get_held_employee_map(company, billing_month=selected_month)
         lines_to_create = []
         for row in preview['rows']:
-            b = Decimal(str(row['basic_salary']))
-            food_amt = Decimal(str(row.get('food_allowance', 0) or 0))
-            tot_s = Decimal(str(row['total_salary']))
-            pror = Decimal(str(row['prorated_salary']))
-            ot_p = Decimal(str(row['overtime_payable']))
-            gross = Decimal(str(row['gross_salary_payable']))
-            doc = Decimal(str(row['doc_charges']))
-            eobi = Decimal(str(row['eobi_amount']))
-            adm = Decimal(str(row['admin_charges']))
-            fine = Decimal(str(row['fine_amount']))
-            ins = Decimal(str(row['insurance_amount']))
-            adv = Decimal(str(row['advance_amount']))
-            oth = Decimal(str(row['other_deductions']))
-            tot_d = Decimal(str(row['total_deduction']))
-            net = Decimal(str(row['net_salary_payable']))
-
-            t_basic += b
-            t_food += food_amt
-            t_sal += tot_s
-            t_ot += ot_p
-            t_gross += gross
-            t_doc += doc
-            t_eobi += eobi
-            t_admin += adm
-            t_fine += fine
-            t_ins += ins
-            t_adv += adv
-            t_other += oth
-            t_ded += tot_d
-            t_net += net
-
-            cnic_issue_dt = date.fromisoformat(row['cnic_issue_date']) if row.get('cnic_issue_date') else None
             ps_no = f"PS-{ym_clean}-{int(row['serial_no']):04d}"
             hold_info = held_map.get(str(row['employee_id']))
-
+            line_kwargs = cls._line_fields_from_preview_row(
+                row=row,
+                serial_no=int(row['serial_no']),
+                ps_no=ps_no,
+                hold_info=hold_info,
+            )
             lines_to_create.append(SalarySheetLine(
                 company=company,
                 salary_sheet=sheet,
                 employee_id=row['employee_id'],
-                serial_no=row['serial_no'],
-                oss_code=(row.get('oss_code') or '')[:60],
-                employee_name=(row.get('employee_name') or '')[:255],
-                father_name=(row.get('father_name') or '')[:255],
-                designation_name=(row.get('designation_name') or '')[:150],
-                department_name=(row.get('department_name') or '')[:150],
-                contact_number=(row.get('contact_number') or '')[:50],
-                cnic_number=(row.get('cnic_number') or '')[:50],
-                cnic_issue_date=cnic_issue_dt,
-                basic_salary=b,
-                food_allowance=food_amt,
-                four_hrs_ot_enabled=False,
-                four_hrs_ot_amount=Decimal('0'),
-                site_allowance_enabled=False,
-                site_allowance_amount=Decimal('0'),
-                total_salary=tot_s,
-                total_shifts=row['total_shifts'],
-                paid_shifts=Decimal(str(row['paid_shifts'])),
-                overtime_shifts=Decimal(str(row['overtime_shifts'])),
-                prorated_salary=pror,
-                overtime_payable=ot_p,
-                gross_salary_payable=gross,
-                doc_charges=doc,
-                eobi_amount=eobi,
-                admin_charges=adm,
-                fine_amount=fine,
-                insurance_amount=ins,
-                advance_amount=adv,
-                other_deductions=oth,
-                total_deduction=tot_d,
-                net_salary_payable=net,
-                mode_of_payment=(row.get('mode_of_payment') or '')[:100],
-                locations_summary=row.get('locations_summary') or [],
-                locations_text=row.get('locations_text') or '',
-                primary_site_id=row.get('primary_site_id') or None,
-                payslip_number=ps_no,
-                payment_status='UNPAID',
-                is_stop_payment=bool(hold_info),
-                stop_payment_reason=hold_info.get('reason', '') if hold_info else '',
+                **line_kwargs,
             ))
 
-        SalarySheetLine.objects.bulk_create(lines_to_create, batch_size=500)
-
-        sheet.total_basic_salary = t_basic
-        sheet.total_food_allowance = t_food
-        sheet.total_four_hrs_ot = Decimal('0')
-        sheet.total_site_allowance = Decimal('0')
-        sheet.total_salary = t_sal
-        sheet.total_overtime_payable = t_ot
-        sheet.total_gross_payable = t_gross
-        sheet.total_doc_charges = t_doc
-        sheet.total_eobi = t_eobi
-        sheet.total_admin_charges = t_admin
-        sheet.total_fine = t_fine
-        sheet.total_insurance = t_ins
-        sheet.total_advance = t_adv
-        sheet.total_other_deductions = t_other
-        sheet.total_deductions = t_ded
-        sheet.total_net_payable = t_net
-        sheet.save()
+        created_lines = SalarySheetLine.objects.bulk_create(lines_to_create, batch_size=500)
+        cls._recalculate_sheet_totals_and_status(sheet, created_lines)
 
         # Sync AdvanceSheetLines as CLEARED where this SalarySheet deducted advances
         from finance.models import AdvanceSheetLine
@@ -1035,6 +1078,167 @@ class SalarySheetService:
             AdvanceSheetLine.objects.filter(
                 company=company,
                 employee_id__in=deducted_emp_ids,
+                payment_status='PAID',
+                deduction_status='NOT_DEDUCTED',
+                advance_sheet__period_end__lte=sheet.period_end,
+                is_deleted=False,
+            ).update(
+                deduction_status='CLEARED',
+                cleared_in_salary_sheet=sheet,
+                cleared_at=now_clear_ts,
+            )
+
+        return sheet
+
+    @classmethod
+    @transaction.atomic
+    def update_salary_sheet(
+        cls,
+        company,
+        user,
+        sheet_id: Optional[str] = None,
+        month_param: Optional[str] = None,
+        overrides: Optional[List[Dict[str, Any]]] = None,
+        notes: Optional[str] = None,
+    ) -> 'SalarySheet':
+        """
+        Update an existing SalarySheet in-place from current Attendance, Food Allowance,
+        CRM Deductions, HR Doc Charges, Advances, and Builder Draft Inputs without deleting
+        or changing its sheet number. Already PAID employee lines remain locked.
+        """
+        from finance.models import SalarySheet, SalarySheetLine, AdvanceSheetLine
+        from finance.services.salary_hold_service import SalaryHoldService
+
+        sheet = None
+        if sheet_id:
+            sheet = SalarySheet.objects.filter(id=sheet_id, company=company, is_deleted=False).first()
+        elif month_param:
+            sheet = SalarySheet.objects.filter(company=company, month=month_param.strip(), is_deleted=False).first()
+        if not sheet:
+            raise ValidationError("Salary Sheet not found.")
+
+        existing_lines = list(
+            SalarySheetLine.objects.filter(salary_sheet=sheet, is_deleted=False)
+        )
+        paid_lines_by_emp = {str(ln.employee_id): ln for ln in existing_lines if ln.payment_status == 'PAID'}
+        unpaid_lines_by_emp = {str(ln.employee_id): ln for ln in existing_lines if ln.payment_status != 'PAID'}
+
+        if sheet.status == 'PAID' and not unpaid_lines_by_emp:
+            # Check if any newly added unpaid employees exist in live preview before blocking
+            preview_check = cls.build_live_salary_sheet_preview(company, sheet.month)
+            new_eids = [r['employee_id'] for r in preview_check['rows'] if str(r['employee_id']) not in paid_lines_by_emp]
+            if not new_eids:
+                raise ValidationError(
+                    f"Salary Sheet {sheet.sheet_number} is already completely PAID and locked."
+                )
+
+        # Persist unsaved inline overrides for non-PAID employees only
+        if overrides:
+            for ov in overrides:
+                eid = str(ov.get('employee_id') or '')
+                if eid and eid not in paid_lines_by_emp:
+                    ov_payload = dict(ov)
+                    ov_payload['month'] = sheet.month
+                    cls.update_draft_line(company, user, ov_payload)
+
+        preview = cls.build_live_salary_sheet_preview(company, sheet.month)
+        if not preview['rows'] and not paid_lines_by_emp:
+            raise ValidationError(f"No employee attendance or payroll records found for {sheet.month}.")
+
+        ym_clean = sheet.month.replace('-', '')
+        held_map = SalaryHoldService.get_held_employee_map(company, billing_month=sheet.month)
+
+        used_serials = {int(ln.serial_no) for ln in paid_lines_by_emp.values()}
+        next_free_serial = 1
+
+        def _alloc_serial(preferred: int) -> int:
+            nonlocal next_free_serial
+            if preferred not in used_serials:
+                used_serials.add(preferred)
+                return preferred
+            while next_free_serial in used_serials:
+                next_free_serial += 1
+            used_serials.add(next_free_serial)
+            return next_free_serial
+
+        preview_eids = set()
+        lines_to_update = []
+        lines_to_create = []
+        final_lines: List[SalarySheetLine] = list(paid_lines_by_emp.values())
+
+        for row in preview['rows']:
+            eid = str(row['employee_id'])
+            preview_eids.add(eid)
+            if eid in paid_lines_by_emp:
+                continue
+
+            existing_ln = unpaid_lines_by_emp.get(eid)
+            s_no = _alloc_serial(int(row['serial_no']))
+            ps_no = f"PS-{ym_clean}-{s_no:04d}"
+            hold_info = held_map.get(eid)
+            line_kwargs = cls._line_fields_from_preview_row(
+                row=row,
+                serial_no=s_no,
+                ps_no=ps_no,
+                hold_info=hold_info,
+                existing_stop_payment=bool(existing_ln and existing_ln.is_stop_payment),
+                existing_stop_reason=(existing_ln.stop_payment_reason if existing_ln else ''),
+            )
+            if existing_ln:
+                for field_name, field_val in line_kwargs.items():
+                    setattr(existing_ln, field_name, field_val)
+                lines_to_update.append(existing_ln)
+                final_lines.append(existing_ln)
+            else:
+                lines_to_create.append(SalarySheetLine(
+                    company=company,
+                    salary_sheet=sheet,
+                    employee_id=eid,
+                    **line_kwargs,
+                ))
+
+        # Remove unpaid lines whose employees no longer appear in this month's attendance/preview
+        removed_ids = [ln.id for eid, ln in unpaid_lines_by_emp.items() if eid not in preview_eids]
+        if removed_ids:
+            SalarySheetLine.objects.filter(id__in=removed_ids).delete()
+
+        if lines_to_update:
+            update_fields = list(cls._line_fields_from_preview_row(
+                row=preview['rows'][0], serial_no=1, ps_no='', hold_info=None
+            ).keys())
+            SalarySheetLine.objects.bulk_update(lines_to_update, update_fields, batch_size=500)
+
+        if lines_to_create:
+            created_new = SalarySheetLine.objects.bulk_create(lines_to_create, batch_size=500)
+            final_lines.extend(created_new)
+
+        sheet.crm_rules_snapshot = preview['crm_rules']
+        sheet.days_in_month = preview['days_in_month']
+        if notes is not None:
+            sheet.notes = notes
+        cls._recalculate_sheet_totals_and_status(sheet, final_lines)
+
+        # Re-sync AdvanceSheetLine clearances for non-PAID lines
+        paid_emp_uuid_set = list(paid_lines_by_emp.keys())
+        revert_qs = AdvanceSheetLine.objects.filter(cleared_in_salary_sheet=sheet)
+        if paid_emp_uuid_set:
+            revert_qs = revert_qs.exclude(employee_id__in=paid_emp_uuid_set)
+        revert_qs.update(
+            deduction_status='NOT_DEDUCTED',
+            cleared_in_salary_sheet=None,
+            cleared_at=None,
+        )
+
+        now_clear_ts = timezone.now()
+        deducted_unpaid_eids = [
+            str(ln.employee_id)
+            for ln in final_lines
+            if ln.payment_status != 'PAID' and Decimal(str(ln.advance_amount or 0)) > 0
+        ]
+        if deducted_unpaid_eids:
+            AdvanceSheetLine.objects.filter(
+                company=company,
+                employee_id__in=deducted_unpaid_eids,
                 payment_status='PAID',
                 deduction_status='NOT_DEDUCTED',
                 advance_sheet__period_end__lte=sheet.period_end,

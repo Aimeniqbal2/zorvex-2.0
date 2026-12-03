@@ -20,6 +20,7 @@ import {
   paySalarySheetLines,
   toggleSalaryLineHold,
   updateSalaryDraftLine,
+  updateSalarySheet,
 } from '../api';
 import { PaymentModesModal } from './PaymentModesModal';
 import { SalarySheetPrintModal } from './SalarySheetPrintModal';
@@ -32,10 +33,12 @@ const fmtPkr = (val: number | string | undefined | null) =>
 
 interface SalarySheetWorkspaceProps {
   onOpenGlMappings?: () => void;
+  onSheetChanged?: () => void;
 }
 
 export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
   onOpenGlMappings,
+  onSheetChanged,
 }) => {
   const [viewMode, setViewMode] = useState<'BUILDER' | 'SHEETS'>('BUILDER');
   const [selectedMonth, setSelectedMonth] = useState<string>('AUTO');
@@ -44,6 +47,7 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
   const [rows, setRows] = useState<LiveSalarySheetRow[]>([]);
   const [loadingLive, setLoadingLive] = useState(false);
   const [creatingSheet, setCreatingSheet] = useState(false);
+  const [updatingSheet, setUpdatingSheet] = useState(false);
 
   const [paymentModes, setPaymentModes] = useState<FinancePaymentMode[]>([]);
   const [showPaymentModesModal, setShowPaymentModesModal] = useState(false);
@@ -251,12 +255,74 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
       const created = await makeSalarySheet({ month: liveData.month, overrides });
       useToastStore.getState().success(`Salary Sheet ${created.sheet_number} created for ${created.month}!`);
       await Promise.all([loadLivePreview(liveData.month), loadSheetsList()]);
+      onSheetChanged?.();
       setActiveSheet(created);
       setViewMode('SHEETS');
     } catch (err: any) {
       useToastStore.getState().error(err?.response?.data?.detail || 'Failed to generate salary sheet.');
     } finally {
       setCreatingSheet(false);
+    }
+  };
+
+  const handleUpdateSalarySheetFromBuilder = async () => {
+    if (!liveData?.existing_sheet_id) return;
+    if (liveData.existing_sheet_status === 'PAID') {
+      useToastStore.getState().info(`Salary Sheet ${liveData.existing_sheet_number} is already fully PAID and locked.`);
+      return;
+    }
+    if (rows.length === 0) {
+      useToastStore.getState().error('No employee rows to update the salary sheet.');
+      return;
+    }
+    setUpdatingSheet(true);
+    try {
+      const overrides = rows
+        .filter((r) => !r.is_paid_in_sheet)
+        .map((r) => ({
+          employee_id: r.employee_id,
+          food_allowance: r.food_allowance,
+          fine_amount: r.manual_fine_amount,
+          payment_mode_id: r.payment_mode_id,
+          mode_of_payment: r.mode_of_payment,
+        }));
+      const updated = await updateSalarySheet(liveData.existing_sheet_id, { overrides });
+      useToastStore.getState().success(`Salary Sheet ${updated.sheet_number} updated for ${updated.month}!`);
+      await Promise.all([loadLivePreview(liveData.month), loadSheetsList()]);
+      onSheetChanged?.();
+      setActiveSheet(updated);
+      setViewMode('SHEETS');
+    } catch (err: any) {
+      useToastStore.getState().error(err?.response?.data?.detail || 'Failed to update salary sheet.');
+    } finally {
+      setUpdatingSheet(false);
+    }
+  };
+
+  const handleOpenInBuilderForUpdate = (sheet: SalarySheetItem) => {
+    setSelectedMonth(sheet.month);
+    setViewMode('BUILDER');
+    loadLivePreview(sheet.month);
+  };
+
+  const handleSyncSheetFromLive = async (sheet: SalarySheetItem) => {
+    if (sheet.status === 'PAID') {
+      useToastStore.getState().info(`Salary Sheet ${sheet.sheet_number} is already fully PAID and locked.`);
+      return;
+    }
+    setUpdatingSheet(true);
+    try {
+      const updated = await updateSalarySheet(sheet.id);
+      useToastStore.getState().success(`Salary Sheet ${updated.sheet_number} synced & updated from latest data!`);
+      await Promise.all([loadSheetsList(), loadLivePreview(sheet.month)]);
+      onSheetChanged?.();
+      if (activeSheet?.id === sheet.id) {
+        setActiveSheet(updated);
+      }
+    } catch (err: any) {
+      useToastStore.getState().error(err?.response?.data?.detail || 'Failed to update salary sheet.');
+    } finally {
+      setUpdatingSheet(false);
     }
   };
 
@@ -286,6 +352,7 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
       useToastStore.getState().success(`Deleted ${sheet.sheet_number}.`);
       if (activeSheet?.id === sheet.id) setActiveSheet(null);
       await Promise.all([loadSheetsList(), loadLivePreview(sheet.month)]);
+      onSheetChanged?.();
     } catch (err: any) {
       useToastStore.getState().error(err?.response?.data?.detail || 'Cannot delete salary sheet.');
     }
@@ -314,6 +381,7 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
           : null
       );
       useToastStore.getState().success(res.is_stop_payment ? 'Employee marked ON HOLD.' : 'Hold released.');
+      onSheetChanged?.();
     } catch (err: any) {
       useToastStore.getState().error(err?.response?.data?.detail || 'Failed to update hold status.');
     }
@@ -335,7 +403,8 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
       setShowPayModal(false);
       setPaymentReference('');
       setPayNotes('');
-      await Promise.all([openSheetDetail(activeSheet.id), loadSheetsList()]);
+      await Promise.all([openSheetDetail(activeSheet.id), loadSheetsList(), loadLivePreview(activeSheet.month)]);
+      onSheetChanged?.();
     } catch (err: any) {
       useToastStore.getState().error(err?.response?.data?.detail || 'Salary payment failed.');
     } finally {
@@ -566,16 +635,29 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
               )}
 
               {liveData?.has_generated_sheet ? (
-                <Button
-                  variant="primary"
-                  onClick={() => {
-                    setViewMode('SHEETS');
-                    if (liveData.existing_sheet_id) openSheetDetail(liveData.existing_sheet_id);
-                  }}
-                >
-                  <i className="bx bx-check-shield" style={{ marginRight: '6px' }}></i>
-                  Open Sheet ({liveData.existing_sheet_number})
-                </Button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  {liveData.existing_sheet_status !== 'PAID' && (
+                    <Button
+                      variant="primary"
+                      onClick={handleUpdateSalarySheetFromBuilder}
+                      loading={updatingSheet}
+                      disabled={loadingLive || rows.length === 0}
+                    >
+                      <i className="bx bx-save" style={{ marginRight: '6px' }}></i>
+                      Update Sheet ({liveData.existing_sheet_number})
+                    </Button>
+                  )}
+                  <Button
+                    variant={liveData.existing_sheet_status === 'PAID' ? 'primary' : 'secondary'}
+                    onClick={() => {
+                      setViewMode('SHEETS');
+                      if (liveData.existing_sheet_id) openSheetDetail(liveData.existing_sheet_id);
+                    }}
+                  >
+                    <i className="bx bx-check-shield" style={{ marginRight: '6px' }}></i>
+                    Open Sheet ({liveData.existing_sheet_number})
+                  </Button>
+                </div>
               ) : (
                   <Button
                   variant="primary"
@@ -591,10 +673,22 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
           </div>
 
           {liveData?.has_generated_sheet && (
-            <div style={{ padding: '10px 14px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#047857', fontSize: '12.5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+            <div style={{ padding: '10px 14px', borderRadius: '8px', background: liveData.existing_sheet_status === 'PAID' ? 'rgba(16, 185, 129, 0.1)' : 'rgba(2, 132, 199, 0.08)', border: liveData.existing_sheet_status === 'PAID' ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(2, 132, 199, 0.3)', color: liveData.existing_sheet_status === 'PAID' ? '#047857' : '#0369a1', fontSize: '12.5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
               <span>
-                <i className="bx bx-lock-alt" style={{ marginRight: '6px' }}></i>
-                <strong>Salary Sheet {liveData.existing_sheet_number}</strong> is already generated and locked for <strong>{liveData.month}</strong>. To rebuild it, delete it from Generated Salary Sheets (only possible before payments are disbursed).
+                <i className={liveData.existing_sheet_status === 'PAID' ? 'bx bx-lock-alt' : 'bx bx-edit'} style={{ marginRight: '6px' }}></i>
+                {liveData.existing_sheet_status === 'PAID' ? (
+                  <>
+                    <strong>Salary Sheet {liveData.existing_sheet_number}</strong> is completely PAID and locked for <strong>{liveData.month}</strong>.
+                  </>
+                ) : liveData.existing_sheet_status === 'PARTIALLY_PAID' ? (
+                  <>
+                    <strong>Salary Sheet {liveData.existing_sheet_number}</strong> is partially paid for <strong>{liveData.month}</strong>. Adjust unpaid entries below or in Attendance/CRM/HR and click <strong>Update Sheet ({liveData.existing_sheet_number})</strong> (already PAID rows remain locked).
+                  </>
+                ) : (
+                  <>
+                    <strong>Salary Sheet {liveData.existing_sheet_number}</strong> already exists for <strong>{liveData.month}</strong>. Edit Fine / Payment Mode below or update Attendance / Food Allowance / Deductions / Advances, then click <strong>Update Sheet ({liveData.existing_sheet_number})</strong> to update it without deleting.
+                  </>
+                )}
               </span>
             </div>
           )}
@@ -669,7 +763,14 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                     <tr key={row.employee_id}>
                       <td style={tdBase}>{row.serial_no}</td>
                       <td style={{ ...tdBase, fontFamily: 'monospace', fontWeight: 700 }}>{row.oss_code}</td>
-                      <td style={{ ...tdBase, textAlign: 'left', fontWeight: 600 }}>{row.employee_name}</td>
+                      <td style={{ ...tdBase, textAlign: 'left', fontWeight: 600 }}>
+                        {row.employee_name}
+                        {row.is_paid_in_sheet && (
+                          <span style={{ marginLeft: '6px', padding: '1px 5px', borderRadius: '4px', fontSize: '9.5px', fontWeight: 700, background: '#dcfce7', color: '#15803d' }}>
+                            PAID
+                          </span>
+                        )}
+                      </td>
                       <td style={tdBase}>{fmtInt(row.basic_salary)}</td>
 
                       {/* Food Allowance */}
@@ -717,6 +818,7 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                           type="number"
                           min="0"
                           step="1"
+                          disabled={!!row.is_paid_in_sheet}
                           value={row.manual_fine_amount || ''}
                           placeholder="0"
                           onChange={(e) => handleFineChange(row, e.target.value)}
@@ -728,8 +830,9 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                             textAlign: 'right',
                             border: '1px solid var(--color-border)',
                             borderRadius: '4px',
-                            background: 'var(--color-surface)',
+                            background: row.is_paid_in_sheet ? 'var(--color-surface-secondary)' : 'var(--color-surface)',
                             color: 'var(--color-text)',
+                            opacity: row.is_paid_in_sheet ? 0.65 : 1,
                           }}
                         />
                       </td>
@@ -748,7 +851,8 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                       <td style={{ ...tdBase, padding: '3px' }}>
                         <select
                           className="input-base"
-                          style={{ height: '27px', fontSize: '11px', padding: '0 6px', minWidth: '95px' }}
+                          disabled={!!row.is_paid_in_sheet}
+                          style={{ height: '27px', fontSize: '11px', padding: '0 6px', minWidth: '95px', opacity: row.is_paid_in_sheet ? 0.65 : 1 }}
                           value={row.payment_mode_id || row.mode_of_payment || ''}
                           onChange={(e) => handleModeChange(row, e.target.value)}
                         >
@@ -877,6 +981,11 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                             <Button size="sm" variant="primary" onClick={() => openSheetDetail(s.id)} loading={loadingDetail}>
                               Open Sheet
                             </Button>
+                            {s.status !== 'PAID' && (
+                              <Button size="sm" variant="secondary" onClick={() => handleOpenInBuilderForUpdate(s)}>
+                                Edit / Update
+                              </Button>
+                            )}
                             {Number(s.total_paid || 0) <= 0 && (
                               <Button size="sm" variant="secondary" onClick={() => handleDeleteSheet(s)}>
                                 Delete
@@ -933,6 +1042,18 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                     <i className="bx bx-printer" style={{ marginRight: '5px' }}></i>
                     Print Landscape Sheet
                   </Button>
+                  {activeSheet.status !== 'PAID' && (
+                    <>
+                      <Button size="sm" variant="secondary" onClick={() => handleOpenInBuilderForUpdate(activeSheet)}>
+                        <i className="bx bx-edit" style={{ marginRight: '5px' }}></i>
+                        Edit in Builder
+                      </Button>
+                      <Button size="sm" variant="primary" onClick={() => handleSyncSheetFromLive(activeSheet)} loading={updatingSheet}>
+                        <i className="bx bx-refresh" style={{ marginRight: '5px' }}></i>
+                        Sync & Update Sheet
+                      </Button>
+                    </>
+                  )}
                   {selectedUnpaidCount > 0 && (
                     <Button size="sm" variant="primary" onClick={() => setShowPayModal(true)}>
                       <i className="bx bx-money" style={{ marginRight: '5px' }}></i>

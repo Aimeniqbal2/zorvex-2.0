@@ -2188,11 +2188,15 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
 
         month_set = {current_month, previous_month}
         try:
+            from finance.models import SalarySheet
             for d in DailyDutyPay.objects.filter(company=company, is_deleted=False).dates('duty_date', 'month', order='DESC')[:12]:
                 month_set.add(f"{d.year}-{d.month:02d}")
             for pr in PayrollRun.objects.filter(company=company, is_deleted=False).values_list('payroll_month', flat=True)[:12]:
                 if pr and len(str(pr)) == 7:
                     month_set.add(str(pr))
+            for sm in SalarySheet.objects.filter(company=company, is_deleted=False).values_list('month', flat=True)[:24]:
+                if sm and len(str(sm)) == 7:
+                    month_set.add(str(sm))
         except Exception:
             pass
         available_months = sorted(month_set, reverse=True)
@@ -2296,7 +2300,339 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
             logging.getLogger(__name__).exception("Error resolving payroll month: %s", exc)
             return Response({'detail': str(exc), 'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
-        # 1. Fetch lightweight values from DailyDutyPay (no heavy model hydration)
+        # 0. Primary Authoritative Source: Generated Finance SalarySheet for this month
+        from finance.models import SalarySheet, SalarySheetLine
+        from .services.salary_hold_service import SalaryHoldService
+        from .services.salary_sheet_service import SalarySheetService
+
+        existing_sheet = SalarySheet.objects.filter(
+            company=company, month=selected_month, is_deleted=False
+        ).first()
+
+        if existing_sheet:
+            sheet_lines = list(
+                SalarySheetLine.objects.filter(salary_sheet=existing_sheet, is_deleted=False)
+                .select_related('employee', 'employee__designation', 'employee__department')
+                .order_by('serial_no', 'employee_name')
+            )
+            sheet_emp_ids = [str(ln.employee_id) for ln in sheet_lines]
+
+            dest_by_emp = {}
+            for d in EmployeePaymentDestination.objects.filter(
+                company=company, employee_id__in=sheet_emp_ids, is_active=True, is_deleted=False
+            ).order_by('-is_preferred'):
+                eid = str(d.employee_id)
+                if eid not in dest_by_emp:
+                    dest_by_emp[eid] = d
+
+            adv_by_emp = defaultdict(Decimal)
+            for adv_emp_id, adv_bal in EmployeeAdvance.objects.filter(
+                company=company, employee_id__in=sheet_emp_ids,
+                status=AdvanceStatus.PAID, is_deleted=False
+            ).values_list('employee_id', 'outstanding_balance'):
+                adv_by_emp[str(adv_emp_id)] += Decimal(str(adv_bal or 0))
+
+            held_map = SalaryHoldService.get_held_employee_map(company, billing_month=selected_month)
+
+            rows = []
+            total_gross = Decimal('0.00')
+            total_deductions = Decimal('0.00')
+            total_net = Decimal('0.00')
+            total_paid = Decimal('0.00')
+            total_held = Decimal('0.00')
+            paid_count = 0
+            unpaid_count = 0
+            hold_count = 0
+
+            for ln in sheet_lines:
+                eid = str(ln.employee_id)
+                emp = ln.employee
+                gross = _q2(ln.gross_salary_payable)
+                duty_earnings = _q2(ln.prorated_salary)
+                ot_amt = _q2(ln.overtime_payable)
+                allowances = _q2(ln.food_allowance)
+                deductions = _q2(ln.total_deduction)
+                adv_rec = _q2(ln.advance_amount)
+                net_salary = _q2(ln.net_salary_payable)
+
+                hold_info = held_map.get(eid)
+                is_on_hold = (ln.payment_status != 'PAID') and (bool(ln.is_stop_payment) or bool(hold_info))
+                effective_status = 'HOLD' if is_on_hold else (ln.payment_status or 'UNPAID')
+                hold_reason = (
+                    (hold_info.get('reason', '') if hold_info else '')
+                    or ln.stop_payment_reason
+                    or ''
+                )
+
+                total_gross += gross
+                total_deductions += deductions
+                total_net += net_salary
+                if effective_status == 'PAID':
+                    total_paid += net_salary
+                    paid_count += 1
+                elif effective_status == 'HOLD':
+                    total_held += net_salary
+                    hold_count += 1
+                    unpaid_count += 1
+                else:
+                    unpaid_count += 1
+
+                loc_summary = ln.locations_summary or []
+                sites_list = [
+                    s.get('label') or s.get('site_name')
+                    for s in loc_summary
+                    if isinstance(s, dict) and (s.get('label') or s.get('site_name'))
+                ]
+                if not sites_list and ln.locations_text:
+                    sites_list = [ln.locations_text]
+
+                paid_sh = Decimal(str(ln.paid_shifts or 0))
+                ot_sh = Decimal(str(ln.overtime_shifts or 0))
+                blockers = [f"Net payable salary is negative (Rs {net_salary})."] if net_salary < Decimal('0.00') else []
+                dest = dest_by_emp.get(eid)
+
+                rows.append({
+                    'employee_id': eid,
+                    'employee_code': ln.oss_code or (getattr(emp, 'display_code', None) or emp.employee_code if emp else eid[:8]),
+                    'employee_name': ln.employee_name or (f"{emp.first_name} {emp.last_name}".strip() if emp else ''),
+                    'designation_name': ln.designation_name or (emp.designation.name if emp and emp.designation else 'Security Guard'),
+                    'department_name': ln.department_name or (emp.department.name if emp and emp.department else 'Security Operations'),
+                    'sites': sites_list,
+                    'present_days': int(paid_sh) if paid_sh == int(paid_sh) else float(paid_sh),
+                    'ot_shifts': int(ot_sh) if ot_sh == int(ot_sh) else float(ot_sh),
+                    'total_shifts': int(ln.total_shifts or _days_in_month),
+                    'basic_salary': float(_q2(ln.basic_salary)),
+                    'food_allowance': float(_q2(ln.food_allowance)),
+                    'total_salary': float(_q2(ln.total_salary)),
+                    'duty_earnings': float(duty_earnings),
+                    'overtime_pay': float(ot_amt),
+                    'allowances': float(allowances),
+                    'gross_earnings': float(gross),
+                    'doc_charges': float(_q2(ln.doc_charges)),
+                    'eobi_amount': float(_q2(ln.eobi_amount)),
+                    'admin_charges': float(_q2(ln.admin_charges)),
+                    'fine_amount': float(_q2(ln.fine_amount)),
+                    'insurance_amount': float(_q2(ln.insurance_amount)),
+                    'other_deductions': float(_q2(ln.other_deductions)),
+                    'deductions': float(deductions),
+                    'advance_recovery': float(adv_rec),
+                    'outstanding_advance': float(adv_by_emp.get(eid, Decimal('0.00'))),
+                    'net_salary': float(net_salary),
+                    'mode_of_payment': ln.mode_of_payment or '',
+                    'is_finalized': True,
+                    'payment_status': effective_status,
+                    'is_on_hold': is_on_hold,
+                    'hold_reason': hold_reason if is_on_hold else '',
+                    'hold_id': hold_info.get('id') if (is_on_hold and hold_info) else None,
+                    'held_at': hold_info.get('held_at') if (is_on_hold and hold_info) else None,
+                    'salary_sheet_id': str(existing_sheet.id),
+                    'salary_sheet_number': existing_sheet.sheet_number,
+                    'salary_sheet_line_id': str(ln.id),
+                    'snapshot_id': None,
+                    'integration_id': None,
+                    'calculation_id': None,
+                    'batch_number': existing_sheet.sheet_number,
+                    'payment_reference': ln.payment_reference or '',
+                    'paid_at': ln.paid_at.isoformat() if ln.paid_at else None,
+                    'has_blockers': bool(blockers),
+                    'blocking_reasons': blockers,
+                    'payment_destination': {
+                        'method': dest.payment_method,
+                        'bank_name': dest.bank_name,
+                        'account_number': dest.account_number or dest.iban or dest.wallet_number,
+                        'wallet_provider': dest.wallet_provider,
+                    } if dest else None,
+                })
+
+            return Response({
+                'month': selected_month,
+                'current_month': current_month,
+                'previous_month': previous_month,
+                'available_months': available_months,
+                'period_start': period_start.isoformat(),
+                'period_end': period_end.isoformat(),
+                'is_finalized': True,
+                'salary_sheet_id': str(existing_sheet.id),
+                'salary_sheet_number': existing_sheet.sheet_number,
+                'salary_sheet_status': existing_sheet.status,
+                'integration_id': None,
+                'integration_status': f'SALARY_SHEET_{existing_sheet.status}',
+                'summary': {
+                    'employee_count': len(rows),
+                    'total_gross': float(total_gross),
+                    'total_deductions': float(total_deductions),
+                    'total_net_payable': float(total_net),
+                    'total_paid': float(total_paid),
+                    'total_held': float(total_held),
+                    'remaining_payable': float(max(Decimal('0.00'), total_net - total_paid)),
+                    'paid_count': paid_count,
+                    'unpaid_count': unpaid_count,
+                    'hold_count': hold_count,
+                },
+                'employees': rows,
+            })
+
+        # 1. Check existing finalized PayrollAccountingIntegration snapshots covering this month
+        matching_integrations = list(PayrollAccountingIntegration.objects.filter(
+            company=company,
+            is_deleted=False,
+            payroll_run__period_start__lte=period_end,
+            payroll_run__period_end__gte=period_start,
+        ).select_related('payroll_run').order_by('-created_at'))
+
+        if not matching_integrations:
+            # No SalarySheet and no legacy PayrollRun integration: match SalarySheetService live calculation 1:1
+            preview = SalarySheetService.build_live_salary_sheet_preview(company, selected_month)
+            preview_rows = preview.get('rows', [])
+            p_emp_ids = [r['employee_id'] for r in preview_rows]
+
+            dest_by_emp = {}
+            for d in EmployeePaymentDestination.objects.filter(
+                company=company, employee_id__in=p_emp_ids, is_active=True, is_deleted=False
+            ).order_by('-is_preferred'):
+                eid = str(d.employee_id)
+                if eid not in dest_by_emp:
+                    dest_by_emp[eid] = d
+
+            unresolved_blockers = defaultdict(list)
+            absent_statuses = {AttendanceStatus.ABSENT, 'ABSENT', 'A', AttendanceStatus.UNPAID_LEAVE, 'UNPAID_LEAVE'}
+            for dp in DailyDutyPay.objects.filter(
+                company=company, duty_date__gte=period_start, duty_date__lte=period_end, is_deleted=False
+            ).values('employee_id', 'daily_payable_rate', 'attendance_status', 'calculation_status', 'unresolved_reason', 'duty_date'):
+                att_st = str(dp['attendance_status'] or '').upper()
+                rate = _q2(dp['daily_payable_rate'])
+                if dp['calculation_status'] == DailyPayCalculationStatus.UNRESOLVED or (rate <= Decimal('0.00') and att_st not in absent_statuses):
+                    eid = str(dp['employee_id'])
+                    if len(unresolved_blockers[eid]) < 3:
+                        reason = dp['unresolved_reason'] or 'Missing rate setup'
+                        unresolved_blockers[eid].append(f"Unresolved daily duty pay on {dp['duty_date']}: {reason}")
+
+            held_map = SalaryHoldService.get_held_employee_map(company, billing_month=selected_month)
+
+            rows = []
+            total_gross = Decimal('0.00')
+            total_deductions = Decimal('0.00')
+            total_net = Decimal('0.00')
+            total_held = Decimal('0.00')
+            unpaid_count = 0
+            hold_count = 0
+
+            for r in preview_rows:
+                eid = str(r['employee_id'])
+                gross = _q2(r['gross_salary_payable'])
+                deductions = _q2(r['total_deduction'])
+                net_salary = _q2(r['net_salary_payable'])
+                hold_info = held_map.get(eid)
+                is_on_hold = bool(hold_info)
+                effective_status = 'HOLD' if is_on_hold else 'UNPAID'
+
+                total_gross += gross
+                total_deductions += deductions
+                total_net += net_salary
+                if is_on_hold:
+                    total_held += net_salary
+                    hold_count += 1
+                unpaid_count += 1
+
+                blockers = list(unresolved_blockers.get(eid, []))
+                if net_salary < Decimal('0.00'):
+                    blockers.append(f"Net payable salary is negative (Rs {net_salary}).")
+
+                loc_summary = r.get('locations_summary') or []
+                sites_list = [
+                    s.get('label') or s.get('site_name')
+                    for s in loc_summary
+                    if isinstance(s, dict) and (s.get('label') or s.get('site_name'))
+                ]
+                if not sites_list and r.get('locations_text'):
+                    sites_list = [r['locations_text']]
+
+                paid_sh = Decimal(str(r.get('paid_shifts') or 0))
+                ot_sh = Decimal(str(r.get('overtime_shifts') or 0))
+                dest = dest_by_emp.get(eid)
+
+                rows.append({
+                    'employee_id': eid,
+                    'employee_code': r.get('oss_code') or eid[:8],
+                    'employee_name': r.get('employee_name') or '',
+                    'designation_name': r.get('designation_name') or 'Security Guard',
+                    'department_name': r.get('department_name') or 'Security Operations',
+                    'sites': sites_list,
+                    'present_days': int(paid_sh) if paid_sh == int(paid_sh) else float(paid_sh),
+                    'ot_shifts': int(ot_sh) if ot_sh == int(ot_sh) else float(ot_sh),
+                    'total_shifts': int(r.get('total_shifts') or _days_in_month),
+                    'basic_salary': float(r.get('basic_salary') or 0),
+                    'food_allowance': float(r.get('food_allowance') or 0),
+                    'total_salary': float(r.get('total_salary') or 0),
+                    'duty_earnings': float(r.get('prorated_salary') or 0),
+                    'overtime_pay': float(r.get('overtime_payable') or 0),
+                    'allowances': float(r.get('food_allowance') or 0),
+                    'gross_earnings': float(gross),
+                    'doc_charges': float(r.get('doc_charges') or 0),
+                    'eobi_amount': float(r.get('eobi_amount') or 0),
+                    'admin_charges': float(r.get('admin_charges') or 0),
+                    'fine_amount': float(r.get('fine_amount') or 0),
+                    'insurance_amount': float(r.get('insurance_amount') or 0),
+                    'other_deductions': float(r.get('other_deductions') or 0),
+                    'deductions': float(deductions),
+                    'advance_recovery': float(r.get('advance_amount') or 0),
+                    'outstanding_advance': float(r.get('outstanding_advance') or 0),
+                    'net_salary': float(net_salary),
+                    'mode_of_payment': r.get('mode_of_payment') or '',
+                    'is_finalized': False,
+                    'payment_status': effective_status,
+                    'is_on_hold': is_on_hold,
+                    'hold_reason': hold_info.get('reason', '') if is_on_hold else '',
+                    'hold_id': hold_info.get('id') if is_on_hold else None,
+                    'held_at': hold_info.get('held_at') if is_on_hold else None,
+                    'salary_sheet_id': None,
+                    'salary_sheet_number': None,
+                    'salary_sheet_line_id': None,
+                    'snapshot_id': None,
+                    'integration_id': None,
+                    'calculation_id': None,
+                    'batch_number': '',
+                    'payment_reference': '',
+                    'paid_at': None,
+                    'has_blockers': bool(blockers),
+                    'blocking_reasons': blockers,
+                    'payment_destination': {
+                        'method': dest.payment_method,
+                        'bank_name': dest.bank_name,
+                        'account_number': dest.account_number or dest.iban or dest.wallet_number,
+                        'wallet_provider': dest.wallet_provider,
+                    } if dest else None,
+                })
+
+            return Response({
+                'month': selected_month,
+                'current_month': current_month,
+                'previous_month': previous_month,
+                'available_months': available_months,
+                'period_start': period_start.isoformat(),
+                'period_end': period_end.isoformat(),
+                'is_finalized': False,
+                'salary_sheet_id': None,
+                'salary_sheet_number': None,
+                'salary_sheet_status': None,
+                'integration_id': None,
+                'integration_status': 'LIVE_ATTENDANCE_READY' if rows else 'NO_ATTENDANCE',
+                'summary': {
+                    'employee_count': len(rows),
+                    'total_gross': float(total_gross),
+                    'total_deductions': float(total_deductions),
+                    'total_net_payable': float(total_net),
+                    'total_paid': 0.0,
+                    'total_held': float(total_held),
+                    'remaining_payable': float(total_net),
+                    'paid_count': 0,
+                    'unpaid_count': unpaid_count,
+                    'hold_count': hold_count,
+                },
+                'employees': rows,
+            })
+
+        # 1B. Legacy flow: existing finalized PayrollAccountingIntegration without a SalarySheet
         ot_statuses = {'OVERTIME', 'O', 'OVERTIME_DOZING', 'OD'}
         absent_statuses = {AttendanceStatus.ABSENT, 'ABSENT', 'A', AttendanceStatus.UNPAID_LEAVE, 'UNPAID_LEAVE'}
 
@@ -2342,14 +2678,6 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                 if att_st not in absent_statuses:
                     st_stats['present_days'] += 1
                 st_stats['raw_duty_earnings'] += amt
-
-        # 2. Existing finalized PayrollAccountingIntegration snapshots covering this month
-        matching_integrations = list(PayrollAccountingIntegration.objects.filter(
-            company=company,
-            is_deleted=False,
-            payroll_run__period_start__lte=period_end,
-            payroll_run__period_end__gte=period_start,
-        ).select_related('payroll_run').order_by('-created_at'))
 
         snaps_by_emp = {}
         snap_ids = []
@@ -2988,7 +3316,38 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
 
         try:
             with transaction.atomic():
-                # 1. Ensure all requested / active employees for this month are finalized into PayrollAccountingIntegration
+                # 0. If a SalarySheet already exists for this month, disburse directly through SalarySheetService
+                #    so SalarySheet lines, Payment Voucher, Treasury, Advances, and Employee Attendance Salaries stay synced.
+                from finance.models import SalarySheet, SalarySheetLine
+                from finance.services.salary_sheet_service import SalarySheetService
+                existing_sheet = SalarySheet.objects.filter(
+                    company=company, month=selected_month, is_deleted=False
+                ).first()
+                if existing_sheet:
+                    lines_qs = SalarySheetLine.objects.filter(
+                        salary_sheet=existing_sheet, company=company, is_deleted=False, payment_status='UNPAID'
+                    )
+                    if employee_ids:
+                        lines_qs = lines_qs.filter(employee_id__in=[str(x) for x in employee_ids])
+                    target_line_ids = [str(lid) for lid in lines_qs.values_list('id', flat=True)]
+                    if not target_line_ids:
+                        return Response(
+                            {'detail': 'All selected employees are already PAID on this Salary Sheet.'},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+                    res = SalarySheetService.pay_salary_sheet_lines(
+                        company=company,
+                        user=request.user,
+                        sheet_id=str(existing_sheet.id),
+                        line_ids=target_line_ids,
+                        treasury_account_id=str(treasury_acc.id),
+                        payment_date_str=pay_date.isoformat(),
+                        payment_reference=payment_reference,
+                        notes=notes,
+                    )
+                    return Response(res, status=status.HTTP_200_OK)
+
+                # 1. Legacy PayrollRun flow: Ensure all requested / active employees for this month are finalized into PayrollAccountingIntegration
                 target_set = set(str(x) for x in employee_ids) if employee_ids else set(
                     str(eid) for eid in DailyDutyPay.objects.filter(
                         company=company, duty_date__gte=period_start, duty_date__lte=period_end, is_deleted=False
@@ -4176,7 +4535,7 @@ class SalarySheetViewSet(BaseFinanceViewSet):
         return qs.order_by('-month', '-created_at')
 
     def get_serializer_class(self):
-        if getattr(self, 'action', None) in ('retrieve', 'make_sheet'):
+        if getattr(self, 'action', None) in ('retrieve', 'make_sheet', 'update_sheet'):
             return SalarySheetDetailSerializer
         return SalarySheetListSerializer
 
@@ -4223,6 +4582,22 @@ class SalarySheetViewSet(BaseFinanceViewSet):
             sheet = SalarySheetService.make_salary_sheet(company, request.user, month, overrides=overrides, notes=notes)
             serializer = SalarySheetDetailSerializer(sheet, context={'request': request})
             return Response(serializer.data, status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=True, methods=['post'], url_path='update-sheet')
+    def update_sheet(self, request, pk=None):
+        company = self.get_company()
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        overrides = request.data.get('overrides') or []
+        notes = request.data.get('notes', None)
+        try:
+            sheet = SalarySheetService.update_salary_sheet(
+                company, request.user, sheet_id=pk, overrides=overrides, notes=notes
+            )
+            serializer = SalarySheetDetailSerializer(sheet, context={'request': request})
+            return Response(serializer.data, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
