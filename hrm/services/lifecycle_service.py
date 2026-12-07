@@ -226,6 +226,13 @@ class LifecycleService:
         daily_rate=None,
         single_ot_rate=None,
         double_ot_rate=None,
+        house_rent_allowance=0,
+        conveyance_allowance=0,
+        maintenance_allowance=0,
+        disturbance_allowance=0,
+        income_tax=0,
+        eobi_amount=0,
+        preferred_payment_mode: str = '',
         currency=None,
         salary_structure=None,
         reason: str = '',
@@ -289,6 +296,13 @@ class LifecycleService:
                 salary_structure=struct,
                 currency=currency,
                 base_salary=base_salary,
+                house_rent_allowance=house_rent_allowance or 0,
+                conveyance_allowance=conveyance_allowance or 0,
+                maintenance_allowance=maintenance_allowance or 0,
+                disturbance_allowance=disturbance_allowance or 0,
+                income_tax=income_tax or 0,
+                eobi_amount=eobi_amount or 0,
+                preferred_payment_mode=preferred_payment_mode or '',
                 daily_rate=daily_rate,
                 single_ot_rate=single_ot_rate if single_ot_rate is not None else 0,
                 double_ot_rate=double_ot_rate if double_ot_rate is not None else 0,
@@ -302,6 +316,13 @@ class LifecycleService:
 
             new_comp = {
                 'base_salary': str(base_salary),
+                'house_rent_allowance': str(new_assign.house_rent_allowance),
+                'conveyance_allowance': str(new_assign.conveyance_allowance),
+                'maintenance_allowance': str(new_assign.maintenance_allowance),
+                'disturbance_allowance': str(new_assign.disturbance_allowance),
+                'income_tax': str(new_assign.income_tax),
+                'eobi_amount': str(new_assign.eobi_amount),
+                'preferred_payment_mode': new_assign.preferred_payment_mode,
                 'daily_rate': str(daily_rate) if daily_rate is not None else None,
                 'single_ot_rate': str(new_assign.single_ot_rate),
                 'double_ot_rate': str(new_assign.double_ot_rate),
@@ -1643,7 +1664,8 @@ class LifecycleService:
         existing_fnf = fnf_qs.first()
         already_discharged = bool(existing_fnf) or employee.employment_status == 'DISCHARGED'
 
-        # Paid months vs Unpaid SalarySheetLines
+        # Paid months vs Unpaid SalarySheetLines (strictly up to discharge month YYYY-MM)
+        discharge_ym = d.strftime('%Y-%m')
         paid_sheet_months = set(
             SalarySheetLine.objects.filter(
                 company=employee.company, employee=employee, is_deleted=False, payment_status='PAID'
@@ -1651,13 +1673,65 @@ class LifecycleService:
         )
         unpaid_lines = list(
             SalarySheetLine.objects.filter(
-                company=employee.company, employee=employee, is_deleted=False, payment_status='UNPAID'
+                company=employee.company, employee=employee, is_deleted=False, payment_status='UNPAID',
+                salary_sheet__month__lte=discharge_ym,
             ).select_related('salary_sheet', 'primary_site')
         )
-        unpaid_lines_by_month = {
-            (ln.salary_sheet.month if ln.salary_sheet else ''): ln
-            for ln in unpaid_lines if (ln.salary_sheet and ln.salary_sheet.month)
+        # Check worked DailyDutyPay entries AFTER date_of_discharge for notification + exclusion
+        OT_STATUSES = {'OVERTIME', 'O', 'OVERTIME_DOZING', 'OD'}
+        PRESENT_PLUS_OT = {'PO', 'POD', 'WP', 'WORKED_WEEKLY_OFF', 'WORKED_OFF'}
+        HALF_STATUSES = {'HALF_DAY', 'HD'}
+        ABSENT_STATUSES = {'ABSENT', 'A', 'UNPAID_LEAVE', 'L', 'LEAVE'}
+
+        post_dp_rows = list(
+            DailyDutyPay.objects.filter(
+                company=employee.company, employee=employee, is_deleted=False, duty_date__gt=d
+            ).exclude(attendance_status__in=list(ABSENT_STATUSES)).order_by('duty_date')
+        )
+        post_months_map = {}
+        post_days_count = Decimal('0.00')
+        post_total_amt = Decimal('0.00')
+        post_latest_dt = None
+        for pdp in post_dp_rows:
+            pm = pdp.duty_date.strftime('%Y-%m')
+            att_p = str(pdp.attendance_status or '').upper().strip()
+            d_inc = Decimal('0.50') if att_p in HALF_STATUSES else (Decimal('0.00') if (str(pdp.duty_type or '').upper() == 'OVERTIME' or att_p in OT_STATUSES) else Decimal('1.00'))
+            p_amt = _q2(pdp.payable_amount)
+            post_days_count += d_inc
+            post_total_amt += p_amt
+            post_latest_dt = pdp.duty_date
+            ent = post_months_map.setdefault(pm, {'month': pm, 'days': Decimal('0.00'), 'amount': Decimal('0.00'), 'max_date': pdp.duty_date.isoformat()})
+            ent['days'] += d_inc
+            ent['amount'] += p_amt
+            ent['max_date'] = pdp.duty_date.isoformat()
+
+        has_post_discharge = bool(post_dp_rows and (post_days_count > 0 or post_total_amt > 0))
+        post_discharge_warning = {
+            'has_post_discharge_days': has_post_discharge,
+            'days_count': float(post_days_count),
+            'total_amount': float(post_total_amt),
+            'latest_date': post_latest_dt.isoformat() if post_latest_dt else None,
+            'months': [
+                {'month': v['month'], 'days': float(v['days']), 'amount': float(v['amount']), 'max_date': v['max_date']}
+                for v in post_months_map.values()
+            ],
+            'message': (
+                f"Employee has {float(post_days_count):g} worked day(s) (PKR {float(post_total_amt):,.2f}) after Discharge Date {d.isoformat()} "
+                f"(through {post_latest_dt.isoformat()}). Post-discharge days are excluded from this Full & Final settlement and remain unpaid."
+                if has_post_discharge else ''
+            ),
         }
+
+        unpaid_lines_by_month = {}
+        for ln in unpaid_lines:
+            bm_ln = ln.salary_sheet.month if ln.salary_sheet else ''
+            if not bm_ln:
+                continue
+            # If discharge-month SalarySheet includes post-discharge attendance, exclude full-month sheet line
+            # and fall back to DailyDutyPay(duty_date <= d) so post-discharge days are not paid.
+            if bm_ln == discharge_ym and bm_ln in post_months_map:
+                continue
+            unpaid_lines_by_month[bm_ln] = ln
 
         if rate_salary <= 0 and unpaid_lines:
             rate_salary = _q2(unpaid_lines[0].basic_salary or unpaid_lines[0].total_salary)
@@ -1699,8 +1773,10 @@ class LifecycleService:
         for bm in sorted(dp_months):
             ln = unpaid_lines_by_month.get(bm)
             if ln:
-                p_days = _q2(ln.paid_shifts)
-                calc_sal = _q2(ln.prorated_salary)
+                part_paid_d = _q2(getattr(ln, 'partial_paid_days', 0) or 0)
+                part_paid_a = _q2(getattr(ln, 'partial_paid_amount', 0) or 0)
+                p_days = max(Decimal('0.00'), _q2(ln.paid_shifts) - part_paid_d)
+                calc_sal = max(Decimal('0.00'), _q2(ln.prorated_salary) - part_paid_a)
                 ot_sh = _q2(ln.overtime_shifts)
                 ot_hrs = _q2(ot_sh * Decimal('8'))
                 ot_amt = _q2(ln.overtime_payable)
@@ -1729,6 +1805,7 @@ class LifecycleService:
                 doc_charges_total += doc_m
                 other_ded_total += oth_m
                 sheet_adv_total += adv_m
+                rem_net_ln = max(Decimal('0.00'), _q2(ln.net_salary_payable) - part_paid_a)
                 unpaid_months_breakdown.append({
                     'month': bm,
                     'source': 'SALARY_SHEET',
@@ -1737,7 +1814,8 @@ class LifecycleService:
                     'ot_amount': float(ot_amt),
                     'additions': float(food_alw),
                     'deductions': float(ln.total_deduction or 0),
-                    'net_salary': float(ln.net_salary_payable or 0),
+                    'net_salary': float(rem_net_ln),
+                    'partial_paid_amount': float(part_paid_a),
                     'is_on_hold': bool(ln.is_stop_payment),
                     'hold_reason': ln.stop_payment_reason or '',
                 })
@@ -2053,6 +2131,7 @@ class LifecycleService:
                 for ln in unpaid_lines
             ],
             'unpaid_months_breakdown': unpaid_months_breakdown,
+            'post_discharge_warning': post_discharge_warning,
             'outstanding_advance_balance': float(advance_deduction),
             'calculation': {
                 'rate_salary': float(rate_salary),
@@ -2209,8 +2288,11 @@ class LifecycleService:
                     ).values_list('id', flat=True)
                 ],
                 'settled_salary_line_ids': [],
+                'settled_salary_lines': [],
+                'settled_snapshot_ids': [],
                 'settled_advances': [],
                 'cleared_advance_sheet_line_ids': [],
+                'fnf_voucher_id': None,
             }
 
             # 1. Auto-undeploy any active deployments
@@ -2229,6 +2311,14 @@ class LifecycleService:
             ).count() + 1
             settlement_number = f"{prefix}{seq:04d}"
 
+            discharge_ym = d.strftime('%Y-%m')
+            settled_months = sorted({
+                m['month'] for m in preview.get('unpaid_months_breakdown', [])
+                if isinstance(m, dict) and m.get('month') and m['month'] <= discharge_ym
+            })
+            if not settled_months:
+                settled_months = [discharge_ym]
+
             loc_id = data.get('location_id') or preview.get('location_id')
             settlement = FullAndFinalSettlement.objects.create(
                 company=employee.company,
@@ -2244,7 +2334,7 @@ class LifecycleService:
                 location_name=data.get('location_name') or preview.get('location_name') or '',
                 enrollment_date=employee.hire_date,
                 date_of_discharge=d,
-                settlement_month=d.strftime('%Y-%m'),
+                settlement_month=discharge_ym,
                 rate_salary=rate_salary,
                 present_days=present_days,
                 calculated_salary=calculated_salary,
@@ -2264,35 +2354,125 @@ class LifecycleService:
                 net_salary=net_salary,
                 reason_for_discharge=reason_final,
                 notes=notes or reason_final,
-                breakdown_json={'unpaid_months': preview.get('unpaid_months_breakdown', [])},
+                breakdown_json={
+                    'unpaid_months': preview.get('unpaid_months_breakdown', []),
+                    'settled_months': settled_months,
+                    'actual_fnf_paid': float(net_salary),
+                    'post_discharge_warning': preview.get('post_discharge_warning') or {},
+                },
                 status='COMPLETED',
                 processed_by=user,
                 processed_at=timezone.now(),
             )
 
-            # 3. Settle unpaid SalarySheetLines settled in this Full & Final so they don't stay double-payable
+            # 3. Settle unpaid SalarySheetLines (strictly within settled_months <= discharge_date)
+            #    and unpaid PayrollEmployeeFinanceSnapshots so Finance stays 100% synced.
             now_ts = timezone.now()
+            from finance.models import PayrollEmployeeFinanceSnapshot
             unpaid_lines_qs = SalarySheetLine.objects.filter(
-                company=employee.company, employee=employee, is_deleted=False, payment_status='UNPAID', is_stop_payment=False
+                company=employee.company, employee=employee, is_deleted=False,
+                payment_status='UNPAID', is_stop_payment=False,
+                salary_sheet__month__in=settled_months,
             ).select_related('salary_sheet')
             touched_sheets = set()
             for ln in unpaid_lines_qs:
                 pre_undo_snapshot['settled_salary_line_ids'].append(str(ln.id))
+                pre_undo_snapshot['settled_salary_lines'].append({
+                    'id': str(ln.id),
+                    'prev_partial_days': str(getattr(ln, 'partial_paid_days', 0) or 0),
+                    'prev_partial_amount': str(getattr(ln, 'partial_paid_amount', 0) or 0),
+                })
                 ln.payment_status = 'PAID'
+                ln.partial_paid_days = ln.paid_shifts
+                ln.partial_paid_amount = ln.net_salary_payable
                 ln.paid_at = now_ts
                 ln.payment_reference = settlement_number
-                ln.save(update_fields=['payment_status', 'paid_at', 'payment_reference'])
+                ln.is_fnf_settled = True
+                ln.fnf_settlement_number = settlement_number
+                ln.fnf_paid_amount = net_salary
+                ln.save(update_fields=[
+                    'payment_status', 'partial_paid_days', 'partial_paid_amount',
+                    'paid_at', 'payment_reference', 'is_fnf_settled',
+                    'fnf_settlement_number', 'fnf_paid_amount',
+                ])
                 if ln.salary_sheet_id:
                     touched_sheets.add(ln.salary_sheet_id)
             for sid in touched_sheets:
                 sh = SalarySheet.objects.filter(id=sid).first()
                 if sh:
-                    from django.db.models import Sum as _Sum
-                    paid_sum = sh.lines.filter(payment_status='PAID', is_deleted=False).aggregate(t=_Sum('net_salary_payable'))['t'] or Decimal('0.00')
-                    unpaid_exists = sh.lines.filter(payment_status='UNPAID', is_deleted=False, net_salary_payable__gt=0).exists()
-                    sh.total_paid = paid_sum
-                    sh.status = 'PARTIALLY_PAID' if unpaid_exists else 'PAID'
-                    sh.save(update_fields=['total_paid', 'status'])
+                    from finance.services.salary_sheet_service import SalarySheetService
+                    SalarySheetService._recalculate_sheet_totals_and_status(
+                        sh, list(sh.lines.filter(is_deleted=False))
+                    )
+
+            for snap in PayrollEmployeeFinanceSnapshot.objects.filter(
+                company=employee.company, employee=employee, is_deleted=False,
+                integration__payroll_run__period_start__lte=d,
+            ).exclude(payment_status='PAID').select_related('integration__payroll_run'):
+                pr = getattr(getattr(snap, 'integration', None), 'payroll_run', None)
+                pr_m = pr.period_start.strftime('%Y-%m') if (pr and getattr(pr, 'period_start', None)) else ''
+                if not pr_m or pr_m in settled_months:
+                    pre_undo_snapshot['settled_snapshot_ids'].append(str(snap.id))
+                    snap.payment_status = 'PAID'
+                    snap.save(update_fields=['payment_status'])
+
+            # 3B. Record actual Finance Payment Voucher + Treasury deduction for F&F Net Payable
+            fnf_voucher_number = ''
+            treasury_title = ''
+            if net_salary > Decimal('0.00'):
+                from finance.models import (
+                    BankAccount, FinancialVoucher, VoucherType, VoucherStatus,
+                    PaymentMethod, TreasuryTransactionType
+                )
+                from finance.services.period_service import ensure_open_period_and_foundation
+                from finance.services.treasury_service import TreasuryService
+
+                t_acc_id = data.get('treasury_account_id')
+                treasury_acc = None
+                if t_acc_id:
+                    treasury_acc = BankAccount.objects.filter(
+                        id=t_acc_id, company=employee.company, is_deleted=False
+                    ).first()
+                if not treasury_acc:
+                    treasury_acc = BankAccount.objects.filter(
+                        company=employee.company, is_active=True, is_deleted=False
+                    ).first()
+                if treasury_acc:
+                    ensure_open_period_and_foundation(employee.company, d)
+                    fnf_voucher = FinancialVoucher.objects.create(
+                        company=employee.company,
+                        voucher_type=VoucherType.PAYMENT_VOUCHER,
+                        date=d,
+                        amount=net_salary,
+                        total_amount=net_salary,
+                        currency=treasury_acc.currency,
+                        payment_method=PaymentMethod.BANK_TRANSFER if treasury_acc.account_type == 'BANK' else PaymentMethod.CASH,
+                        bank_account=treasury_acc,
+                        payee_name=settlement.employee_name,
+                        description=f"Full & Final Settlement {settlement_number} ({', '.join(settled_months)})",
+                        source_module='PAYROLL',
+                        source_document_type='FULL_AND_FINAL',
+                        source_document_id=settlement.id,
+                        status=VoucherStatus.POSTED,
+                        approved_by=user,
+                        approved_at=now_ts,
+                        posted_by=user,
+                        posted_at=now_ts,
+                    )
+                    TreasuryService.record_treasury_movement(
+                        bank_account=treasury_acc,
+                        voucher=fnf_voucher,
+                        transaction_type=TreasuryTransactionType.MONEY_OUT,
+                        money_in=Decimal('0.0000'),
+                        money_out=net_salary,
+                        transaction_date=d,
+                        reference=settlement_number,
+                        description=f"Full & Final Payment {settlement_number} for {settlement.employee_name} ({', '.join(settled_months)})",
+                        user=user,
+                    )
+                    pre_undo_snapshot['fnf_voucher_id'] = str(fnf_voucher.id)
+                    fnf_voucher_number = fnf_voucher.voucher_number
+                    treasury_title = treasury_acc.account_title
 
             # 4. Settle FIFO open advances & AdvanceSheetLines up to advance_deduction
             if adv_ded > Decimal('0.00'):
@@ -2325,9 +2505,12 @@ class LifecycleService:
                 ]
                 asl_qs.update(deduction_status='CLEARED', cleared_at=now_ts)
 
-            # Persist undo snapshot on settlement breakdown_json
+            # Persist undo snapshot & Finance voucher details on settlement breakdown_json
             bj = dict(settlement.breakdown_json or {})
             bj['_undo_snapshot'] = pre_undo_snapshot
+            if fnf_voucher_number:
+                bj['fnf_voucher_number'] = fnf_voucher_number
+                bj['treasury_account_title'] = treasury_title
             settlement.breakdown_json = bj
             settlement.save(update_fields=['breakdown_json'])
 
@@ -2413,6 +2596,9 @@ class LifecycleService:
 
             # 1. Revert SalarySheetLines settled by this F&F back to UNPAID & recalculate sheets
             line_ids = undo_snap.get('settled_salary_line_ids')
+            prev_line_meta = {
+                str(x.get('id')): x for x in (undo_snap.get('settled_salary_lines') or []) if isinstance(x, dict)
+            }
             lines_qs = SalarySheetLine.objects.filter(
                 company=locked_settlement.company,
                 employee=employee,
@@ -2424,26 +2610,48 @@ class LifecycleService:
                 lines_qs = lines_qs.filter(id__in=line_ids)
             touched_sheets = set()
             for ln in lines_qs:
+                p_meta = prev_line_meta.get(str(ln.id)) or {}
                 ln.payment_status = 'UNPAID'
+                ln.partial_paid_days = Decimal(str(p_meta.get('prev_partial_days') or '0'))
+                ln.partial_paid_amount = Decimal(str(p_meta.get('prev_partial_amount') or '0'))
                 ln.paid_at = None
                 ln.payment_reference = ''
-                ln.save(update_fields=['payment_status', 'paid_at', 'payment_reference'])
+                ln.is_fnf_settled = False
+                ln.fnf_settlement_number = ''
+                ln.fnf_paid_amount = Decimal('0')
+                ln.save(update_fields=[
+                    'payment_status', 'partial_paid_days', 'partial_paid_amount',
+                    'paid_at', 'payment_reference', 'is_fnf_settled',
+                    'fnf_settlement_number', 'fnf_paid_amount',
+                ])
                 if ln.salary_sheet_id:
                     touched_sheets.add(ln.salary_sheet_id)
             for sid in touched_sheets:
                 sh = SalarySheet.objects.filter(id=sid).first()
                 if sh:
-                    paid_sum = sh.lines.filter(payment_status='PAID', is_deleted=False).aggregate(t=_Sum('net_salary_payable'))['t'] or Decimal('0.00')
-                    paid_count = sh.lines.filter(payment_status='PAID', is_deleted=False).count()
-                    unpaid_exists = sh.lines.filter(payment_status='UNPAID', is_deleted=False, net_salary_payable__gt=0).exists()
-                    sh.total_paid = paid_sum
-                    if paid_count == 0:
-                        sh.status = 'FINALIZED'
-                    elif unpaid_exists:
-                        sh.status = 'PARTIALLY_PAID'
-                    else:
-                        sh.status = 'PAID'
-                    sh.save(update_fields=['total_paid', 'status'])
+                    from finance.services.salary_sheet_service import SalarySheetService
+                    SalarySheetService._recalculate_sheet_totals_and_status(
+                        sh, list(sh.lines.filter(is_deleted=False))
+                    )
+
+            # 1B. Revert settled PayrollEmployeeFinanceSnapshots & Finance Treasury Voucher
+            from finance.models import PayrollEmployeeFinanceSnapshot, FinancialVoucher, VoucherStatus
+            from finance.services.treasury_service import TreasuryService
+            snap_ids = undo_snap.get('settled_snapshot_ids') or []
+            if snap_ids:
+                PayrollEmployeeFinanceSnapshot.objects.filter(
+                    id__in=snap_ids, company=locked_settlement.company, employee=employee
+                ).update(payment_status='UNPAID')
+            fnf_v_id = undo_snap.get('fnf_voucher_id')
+            if fnf_v_id:
+                v_obj = FinancialVoucher.objects.filter(id=fnf_v_id, company=locked_settlement.company, is_deleted=False).first()
+                if v_obj and v_obj.status != VoucherStatus.CANCELLED:
+                    TreasuryService.reverse_treasury_entries_for_voucher(v_obj, reversal_reason=undo_reason, user=user)
+                    v_obj.status = VoucherStatus.CANCELLED
+                    v_obj.reversed_by = user
+                    v_obj.reversed_at = timezone.now()
+                    v_obj.reversal_reason = undo_reason
+                    v_obj.save(update_fields=['status', 'reversed_by', 'reversed_at', 'reversal_reason'])
 
             # 2. Restore EmployeeAdvance balances & statuses settled in this F&F
             for adv_info in undo_snap.get('settled_advances', []):

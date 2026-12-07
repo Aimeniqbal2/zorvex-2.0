@@ -1062,6 +1062,9 @@ class LeaveRequest(BaseModel):
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_leaves')
     approved_at = models.DateTimeField(null=True, blank=True)
     rejection_reason = models.TextField(blank=True, default='')
+    send_to_ceo = models.BooleanField(default=False)
+    applied_to_attendance = models.BooleanField(default=False)
+    applied_at = models.DateTimeField(null=True, blank=True)
     
     def clean(self):
         super().clean()
@@ -1258,6 +1261,13 @@ class EmployeeSalaryAssignment(BaseModel):
     salary_structure = models.ForeignKey(SalaryStructure, null=True, blank=True, on_delete=models.RESTRICT)
     currency = models.ForeignKey('finance.Currency', on_delete=models.RESTRICT)
     base_salary = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    house_rent_allowance = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    conveyance_allowance = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    maintenance_allowance = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    disturbance_allowance = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    income_tax = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    eobi_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    preferred_payment_mode = models.CharField(max_length=50, blank=True, default='')
     daily_rate = models.DecimalField(
         max_digits=10, decimal_places=2, null=True, blank=True, default=None,
         help_text="Explicit daily payable duty rate if applicable. Overrides monthly base salary calculation."
@@ -2129,5 +2139,71 @@ class FullAndFinalSettlement(BaseModel):
 
     def __str__(self):
         return f"{self.settlement_number or 'FNF'} - {self.employee_name} (Net {self.net_salary})"
+
+
+class IndirectStaffLeaveQuota(BaseModel):
+    """
+    Annual leave allotment for Indirect (Office/Management) employees.
+    Resets every calendar year on January 1 with zero carry-forward of prior remaining leaves.
+    """
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='indirect_leave_quotas')
+    year = models.PositiveIntegerField(db_index=True)
+    annual_allotment = models.DecimalField(max_digits=6, decimal_places=2, default=30)
+    used_leaves = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+    notes = models.TextField(blank=True, default='')
+
+    class Meta(BaseModel.Meta):
+        ordering = ['-year', 'employee__first_name']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['company', 'employee', 'year'],
+                condition=models.Q(is_deleted=False),
+                name='unique_indirect_staff_leave_quota_per_year',
+            )
+        ]
+
+    @property
+    def remaining_leaves(self):
+        from decimal import Decimal
+        return max(Decimal('0.00'), Decimal(str(self.annual_allotment or 0)) - Decimal(str(self.used_leaves or 0)))
+
+    def __str__(self):
+        return f"{self.employee} ({self.year}): {self.used_leaves}/{self.annual_allotment}"
+
+
+class IndirectStaffAttendanceStatus(models.TextChoices):
+    PRESENT = 'P', 'Present (Full Day Salary)'
+    ABSENT = 'A', 'Absent (No Salary)'
+    PAID_LEAVE = 'L', 'Paid Leave (Full Day Salary & Deducts Quota)'
+
+
+class IndirectStaffAttendance(BaseModel):
+    """
+    Daily HR-marked attendance for Indirect (Office/Management) employees.
+    Separate from Direct guard muster & DailyDutyPay.
+    """
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='indirect_attendances')
+    attendance_date = models.DateField(db_index=True)
+    status = models.CharField(
+        max_length=4,
+        choices=IndirectStaffAttendanceStatus.choices,
+        default=IndirectStaffAttendanceStatus.PRESENT,
+    )
+    leave_request = models.ForeignKey(LeaveRequest, on_delete=models.SET_NULL, null=True, blank=True, related_name='applied_attendance_rows')
+    marked_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='marked_indirect_attendances')
+    notes = models.TextField(blank=True, default='')
+
+    class Meta(BaseModel.Meta):
+        ordering = ['-attendance_date', 'employee__first_name']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['company', 'employee', 'attendance_date'],
+                condition=models.Q(is_deleted=False),
+                name='unique_indirect_staff_attendance_per_day',
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.employee} - {self.attendance_date} [{self.status}]"
 
 

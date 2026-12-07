@@ -25,7 +25,8 @@ from .views import (
     GeneralLedgerViewSet, AllocationProfileViewSet, FinancialStatementsViewSet, ProfitabilityViewSet,
     CashCountViewSet, SubledgerReconciliationViewSet, ControlExceptionViewSet, YearEndClosingViewSet,
     ExecutiveFinanceDashboardViewSet,
-    FinancePaymentModeViewSet, SalarySheetViewSet, AdvanceSheetViewSet, SalaryHoldViewSet
+    FinancePaymentModeViewSet, SalarySheetViewSet, AdvanceSheetViewSet, SalaryHoldViewSet,
+    StaffSalarySheetViewSet
 )
 
 router = DefaultRouter()
@@ -92,6 +93,7 @@ router.register(r'bank-statements', BankStatementViewSet, basename='bankstatemen
 router.register(r'security-finance-config', SecurityFinanceConfigurationViewSet, basename='securityfinanceconfig')
 router.register(r'payment-modes', FinancePaymentModeViewSet, basename='financepaymentmode')
 router.register(r'salary-sheets', SalarySheetViewSet, basename='salarysheet')
+router.register(r'staff-salary-sheets', StaffSalarySheetViewSet, basename='staffsalarysheet')
 router.register(r'salary-holds', SalaryHoldViewSet, basename='salaryhold')
 router.register(r'advance-sheets', AdvanceSheetViewSet, basename='advancesheet')
 

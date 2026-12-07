@@ -28,6 +28,7 @@ import { NewSalaryBatchModal } from './NewSalaryBatchModal';
 import { PayrollMappingsModal } from './PayrollMappingsModal';
 import { SalarySheetWorkspace } from './SalarySheetWorkspace';
 import { SalaryHoldsTab } from './SalaryHoldsTab';
+import { StaffSalaryFinanceTab } from './StaffSalaryFinanceTab';
 
 interface PayrollFinanceTabProps {
   bankAccounts?: BankAccount[];
@@ -53,19 +54,33 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [activeSubTab, setActiveSubTab] = useState<'SALARY_SHEETS' | 'LIVE_SALARIES' | 'HOLD_SALARIES' | 'INTEGRATIONS' | 'BATCHES'>('SALARY_SHEETS');
+  const [activeSubTab, setActiveSubTab] = useState<'SALARY_SHEETS' | 'STAFF_SALARIES' | 'LIVE_SALARIES' | 'HOLD_SALARIES' | 'INTEGRATIONS' | 'BATCHES'>('SALARY_SHEETS');
   const skipNextMonthEffectRef = useRef(false);
   const initialLoadedRef = useRef(false);
 
   // Pay Guard Salary Modal
   const [payModalOpen, setPayModalOpen] = useState(false);
   const [payTargetEmpIds, setPayTargetEmpIds] = useState<string[]>([]);
+  const [payTargetEmpRow, setPayTargetEmpRow] = useState<LiveAttendanceEmployeeSalaryRow | null>(null);
   const [payTargetLabel, setPayTargetLabel] = useState<string>('');
   const [payTreasuryId, setPayTreasuryId] = useState<string>('');
   const [payProvider, setPayProvider] = useState<string>('MANUAL');
   const [payDate, setPayDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [payRef, setPayRef] = useState<string>('');
   const [payNotes, setPayNotes] = useState<string>('');
+  const [paySplitMode, setPaySplitMode] = useState<'FULL' | 'PARTIAL'>('FULL');
+  const [payDaysInput, setPayDaysInput] = useState<string>('');
+  const [holdDaysInput, setHoldDaysInput] = useState<string>('0');
+  const [holdReasonInput, setHoldReasonInput] = useState<string>('Partial Days Hold');
+  const [dedSwitches, setDedSwitches] = useState<{
+    eobi_deduction_enabled: boolean;
+    admin_charges_deduction_enabled: boolean;
+    insurance_deduction_enabled: boolean;
+  }>({
+    eobi_deduction_enabled: true,
+    admin_charges_deduction_enabled: true,
+    insurance_deduction_enabled: true,
+  });
   const [payingSaving, setPayingSaving] = useState(false);
 
   // Modals state
@@ -183,14 +198,36 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
 
   const openPayModalForEmployees = (empList: LiveAttendanceEmployeeSalaryRow[]) => {
     const unpaid = empList.filter(
-      (e) => e.payment_status !== 'PAID' && !e.is_on_hold && e.payment_status !== 'HOLD' && e.net_salary > 0
+      (e) =>
+        e.payment_status !== 'PAID' &&
+        !e.is_on_hold &&
+        e.payment_status !== 'HOLD' &&
+        !e.is_fnf_settled &&
+        Number(e.remaining_net_salary ?? e.net_salary) > 0
     );
     if (unpaid.length === 0) {
       alert('No eligible unpaid (non-hold) employees with positive net salary selected.');
       return;
     }
-    const totalAmt = unpaid.reduce((acc, e) => acc + e.net_salary, 0);
+    const totalAmt = unpaid.reduce((acc, e) => acc + Number(e.remaining_net_salary ?? e.net_salary), 0);
     setPayTargetEmpIds(unpaid.map((e) => e.employee_id));
+    if (unpaid.length === 1) {
+      const target = unpaid[0];
+      const availDays = Number(target.remaining_days ?? target.present_days ?? 0);
+      setPayTargetEmpRow(target);
+      setPaySplitMode('FULL');
+      setPayDaysInput(String(availDays));
+      setHoldDaysInput('0');
+      setHoldReasonInput('Partial Days Hold');
+      setDedSwitches({
+        eobi_deduction_enabled: target.eobi_deduction_enabled ?? Number(target.eobi_amount || 0) > 0,
+        admin_charges_deduction_enabled: target.admin_charges_deduction_enabled ?? Number(target.admin_charges || 0) > 0,
+        insurance_deduction_enabled: target.insurance_deduction_enabled ?? Number(target.insurance_amount || 0) > 0,
+      });
+    } else {
+      setPayTargetEmpRow(null);
+      setPaySplitMode('FULL');
+    }
     setPayTargetLabel(
       unpaid.length === 1
         ? `${unpaid[0].employee_name} (${unpaid[0].employee_code}) — PKR ${totalAmt.toLocaleString()}`
@@ -241,8 +278,7 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
     const monthToPay = liveData?.month || (selectedMonth !== 'AUTO' ? selectedMonth : '');
     if (!monthToPay) return;
     try {
-      setPayingSaving(true);
-      const res = await payGuardSalaries({
+      const payload: Parameters<typeof payGuardSalaries>[0] = {
         month: monthToPay,
         employee_ids: payTargetEmpIds,
         treasury_account_id: payTreasuryId || undefined,
@@ -250,7 +286,24 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
         payment_reference: payRef || undefined,
         payment_provider: payProvider,
         notes: payNotes || undefined,
-      });
+      };
+      if (payTargetEmpRow && payTargetEmpIds.length === 1) {
+        payload.deduction_overrides = { ...dedSwitches };
+        if (paySplitMode === 'PARTIAL') {
+          const availDays = Number(payTargetEmpRow.remaining_days ?? payTargetEmpRow.present_days ?? 0);
+          const pDays = Math.max(0, Number(payDaysInput || 0));
+          const hDays = Math.max(0, Number(holdDaysInput || 0));
+          if (pDays <= 0 || pDays > availDays) {
+            alert(`Pay Days must be between 1 and ${availDays}.`);
+            return;
+          }
+          payload.pay_days = pDays;
+          payload.hold_days = hDays;
+          payload.hold_reason = holdReasonInput || 'Partial Days Hold';
+        }
+      }
+      setPayingSaving(true);
+      const res = await payGuardSalaries(payload);
       setPayModalOpen(false);
       setSelectedEmpIds([]);
       await loadData(monthToPay);
@@ -591,6 +644,22 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
         </button>
 
         <button
+          onClick={() => setActiveSubTab('STAFF_SALARIES')}
+          style={{
+            padding: '8px 16px',
+            background: 'transparent',
+            border: 'none',
+            borderBottom: activeSubTab === 'STAFF_SALARIES' ? '2px solid #7c3aed' : '2px solid transparent',
+            color: activeSubTab === 'STAFF_SALARIES' ? '#7c3aed' : 'var(--color-text-muted, #64748b)',
+            fontWeight: 700,
+            fontSize: '0.9rem',
+            cursor: 'pointer',
+          }}
+        >
+          Staff Salary (Indirect)
+        </button>
+
+        <button
           onClick={() => {
             setActiveSubTab('LIVE_SALARIES');
             loadData(selectedMonth, true);
@@ -664,6 +733,11 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
           onOpenGlMappings={() => setMappingsModalOpen(true)}
           onSheetChanged={() => loadData(selectedMonth, true)}
         />
+      )}
+
+      {/* Sub-tab 0B: Indirect Staff Salary Sheets (Sent from HR) */}
+      {activeSubTab === 'STAFF_SALARIES' && (
+        <StaffSalaryFinanceTab />
       )}
 
       {/* Sub-tab 1B: Dedicated Hold Salaries Register (Finance Full Control) */}
@@ -781,7 +855,10 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                 <tbody>
                   {filteredEmployees.map((emp) => {
                     const isPaid = emp.payment_status === 'PAID';
+                    const isFnfPaid = Boolean(emp.is_fnf_settled);
                     const isHold = Boolean(emp.is_on_hold || emp.payment_status === 'HOLD');
+                    const isPartial = Number(emp.partial_paid_days || 0) > 0 && !isPaid;
+                    const displayPayable = isPartial && emp.remaining_net_salary != null ? Number(emp.remaining_net_salary) : Number(emp.net_salary || 0);
                     const isChecked = selectedEmpIds.includes(emp.employee_id);
                     return (
                       <tr
@@ -792,7 +869,7 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                         }}
                       >
                         <td style={{ padding: '12px', textAlign: 'center' }}>
-                          {!isPaid && !isHold && emp.net_salary > 0 && (
+                          {!isPaid && !isHold && !isFnfPaid && displayPayable > 0 && (
                             <input
                               type="checkbox"
                               checked={isChecked}
@@ -805,6 +882,11 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                           <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted, #64748b)' }}>
                             {emp.employee_code} • {emp.designation_name}
                           </div>
+                          {Number(emp.post_discharge_days || 0) > 0 && (
+                            <div style={{ marginTop: '3px', fontSize: '0.7rem', fontWeight: 600, color: '#b45309', background: 'rgba(245, 158, 11, 0.12)', padding: '2px 6px', borderRadius: '4px', display: 'inline-block' }}>
+                              ⚠ {emp.post_discharge_warning || `${emp.post_discharge_days} post-discharge day(s) excluded from F&F`}
+                            </div>
+                          )}
                         </td>
                         <td style={{ padding: '12px 14px', color: 'var(--color-text-muted, #64748b)', fontSize: '0.8rem' }}>
                           {emp.sites.length > 0 ? emp.sites.join(', ') : emp.department_name}
@@ -821,6 +903,11 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                               of {emp.total_shifts} shifts
                             </div>
                           ) : null}
+                          {Number(emp.partial_paid_days || 0) > 0 && (
+                            <div style={{ fontSize: '0.69rem', color: '#047857', fontWeight: 600 }}>
+                              Paid: {emp.partial_paid_days}D {emp.remaining_days != null ? `• Rem: ${emp.remaining_days}D` : ''}
+                            </div>
+                          )}
                         </td>
                         <td style={{ padding: '12px 14px', textAlign: 'right', color: 'var(--color-text, #0f172a)' }}>
                           <div style={{ fontWeight: 600 }}>PKR {emp.gross_earnings.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
@@ -857,7 +944,17 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                           )}
                         </td>
                         <td style={{ padding: '12px 14px', textAlign: 'right', fontWeight: 700, color: isPaid ? '#16a34a' : 'var(--color-text, #0f172a)' }}>
-                          <div>PKR {emp.net_salary.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
+                          <div>PKR {displayPayable.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
+                          {isPartial && (
+                            <div style={{ fontSize: '0.7rem', fontWeight: 600, color: '#047857' }}>
+                              Paid: PKR {Number(emp.partial_paid_amount || 0).toLocaleString()}
+                            </div>
+                          )}
+                          {isFnfPaid && emp.fnf_net_paid != null && (
+                            <div style={{ fontSize: '0.7rem', fontWeight: 600, color: '#15803d' }}>
+                              F&amp;F Net Paid: PKR {Number(emp.fnf_net_paid).toLocaleString()}
+                            </div>
+                          )}
                           {emp.mode_of_payment && (
                             <div style={{ fontSize: '0.7rem', fontWeight: 500, color: 'var(--color-text-muted, #64748b)' }}>
                               {emp.mode_of_payment}
@@ -871,41 +968,52 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                               fontWeight: 700,
                               padding: '3px 8px',
                               borderRadius: '12px',
-                              background: isPaid
+                              background: isPaid || isFnfPaid
                                 ? 'rgba(34, 197, 94, 0.14)'
                                 : isHold
                                 ? 'rgba(220, 38, 38, 0.14)'
+                                : isPartial
+                                ? 'rgba(245, 158, 11, 0.15)'
                                 : emp.salary_sheet_number
                                 ? 'rgba(16, 185, 129, 0.12)'
                                 : emp.is_finalized
                                 ? 'rgba(234, 179, 8, 0.15)'
                                 : 'rgba(59, 130, 246, 0.12)',
-                              color: isPaid ? '#16a34a' : isHold ? '#dc2626' : emp.salary_sheet_number ? '#047857' : emp.is_finalized ? '#d97706' : '#0284c7',
+                              color: isPaid || isFnfPaid ? '#16a34a' : isHold ? '#dc2626' : isPartial ? '#d97706' : emp.salary_sheet_number ? '#047857' : emp.is_finalized ? '#d97706' : '#0284c7',
                             }}
                           >
-                            {isPaid
+                            {isFnfPaid
+                              ? `PAID • F&F (${emp.fnf_settlement_number || 'SETTLED'})`
+                              : isPaid
                               ? 'PAID'
                               : isHold
-                              ? 'ON HOLD (PENDING)'
+                              ? `ON HOLD${emp.held_days ? ` (${emp.held_days}D)` : ' (PENDING)'}`
+                              : isPartial
+                              ? `PARTIAL (${emp.partial_paid_days}D PAID)`
                               : emp.salary_sheet_number
                               ? `${emp.salary_sheet_number} • UNPAID`
                               : emp.is_finalized
                               ? 'FINALIZED • UNPAID'
                               : 'ATTENDANCE LIVE'}
                           </span>
+                          {isHold && emp.held_amount != null && Number(emp.held_amount) > 0 && (
+                            <div style={{ fontSize: '0.7rem', color: '#dc2626', fontWeight: 600, marginTop: '2px' }}>
+                              Held: PKR {Number(emp.held_amount).toLocaleString()}
+                            </div>
+                          )}
                           {isHold && emp.hold_reason && (
                             <div style={{ fontSize: '0.7rem', color: '#dc2626', marginTop: '2px' }}>
                               Reason: {emp.hold_reason}
                             </div>
                           )}
-                          {isPaid && emp.payment_reference && (
+                          {(isPaid || isFnfPaid) && emp.payment_reference && (
                             <div style={{ fontSize: '0.7rem', color: 'var(--color-text-muted, #64748b)', marginTop: '2px' }}>
                               Ref: {emp.payment_reference}
                             </div>
                           )}
                         </td>
                         <td style={{ padding: '12px 14px', textAlign: 'right' }}>
-                          {!isPaid ? (
+                          {!isPaid && !isFnfPaid ? (
                             <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', justifyContent: 'flex-end' }}>
                               <button
                                 type="button"
@@ -925,7 +1033,7 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                               >
                                 {holdingEmpId === emp.employee_id ? '...' : isHold ? 'Unhold' : 'Hold'}
                               </button>
-                              {!isHold && emp.net_salary > 0 && (
+                              {!isHold && displayPayable > 0 && (
                                 <button
                                   onClick={() => openPayModalForEmployees([emp])}
                                   style={{
@@ -939,12 +1047,14 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                                     cursor: 'pointer',
                                   }}
                                 >
-                                  Pay Salary
+                                  {isPartial ? 'Pay Rem' : 'Pay Salary'}
                                 </button>
                               )}
                             </div>
                           ) : (
-                            <span style={{ fontSize: '0.78rem', color: '#16a34a', fontWeight: 600 }}>Disbursed</span>
+                            <span style={{ fontSize: '0.78rem', color: '#16a34a', fontWeight: 600 }}>
+                              {isFnfPaid ? 'Settled via F&F' : 'Disbursed'}
+                            </span>
                           )}
                         </td>
                       </tr>
@@ -1229,10 +1339,185 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
                 ✕
               </button>
             </div>
-            <form onSubmit={handleConfirmGuardPayment} style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <div style={{ padding: '10px 14px', borderRadius: '8px', background: 'rgba(2, 132, 199, 0.08)', color: '#0284c7', fontWeight: 600, fontSize: '13px' }}>
-                {payTargetLabel}
-              </div>
+            <form onSubmit={handleConfirmGuardPayment} style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px', maxHeight: '82vh', overflowY: 'auto' }}>
+              {(() => {
+                if (!payTargetEmpRow) {
+                  return (
+                    <div style={{ padding: '10px 14px', borderRadius: '8px', background: 'rgba(2, 132, 199, 0.08)', color: '#0284c7', fontWeight: 600, fontSize: '13px' }}>
+                      {payTargetLabel}
+                    </div>
+                  );
+                }
+                const r = payTargetEmpRow;
+                const potEobi = Number(r.eobi_potential_amount ?? r.eobi_amount ?? 0);
+                const potAdm = Number(r.admin_potential_amount ?? r.admin_charges ?? 0);
+                const potIns = Number(r.insurance_potential_amount ?? r.insurance_amount ?? 0);
+                const baseOtherDed = Math.max(0, Number(r.deductions || 0) - Number(r.eobi_amount || 0) - Number(r.admin_charges || 0) - Number(r.insurance_amount || 0));
+                const adjDed =
+                  baseOtherDed +
+                  (dedSwitches.eobi_deduction_enabled ? potEobi : 0) +
+                  (dedSwitches.admin_charges_deduction_enabled ? potAdm : 0) +
+                  (dedSwitches.insurance_deduction_enabled ? potIns : 0);
+                const adjFullNet = Math.max(0, Number(r.gross_earnings || 0) - adjDed);
+                const remNet = Math.max(0, adjFullNet - Number(r.partial_paid_amount || 0));
+                const availDays = Number(r.remaining_days ?? r.present_days ?? 0);
+                const pDays = paySplitMode === 'PARTIAL' ? Math.min(availDays, Math.max(0, Number(payDaysInput || 0))) : availDays;
+                const hDays = paySplitMode === 'PARTIAL' ? Math.max(0, Math.min(availDays, Number(holdDaysInput || 0))) : 0;
+                const payNow = availDays > 0 ? Math.round((remNet * (pDays / availDays)) * 100) / 100 : remNet;
+                const holdNow = Math.max(0, Math.round((remNet - payNow) * 100) / 100);
+                const hasToggleable = potEobi > 0 || potAdm > 0 || potIns > 0;
+                return (
+                  <>
+                    <div style={{ padding: '10px 14px', borderRadius: '8px', background: 'rgba(2, 132, 199, 0.08)', color: '#0284c7', fontWeight: 600, fontSize: '13px' }}>
+                      <div>{r.employee_name} ({r.employee_code})</div>
+                      <div style={{ fontSize: '12px', marginTop: '2px', color: '#0369a1' }}>
+                        Pay Now: PKR {payNow.toLocaleString(undefined, { minimumFractionDigits: 2 })} ({pDays}D)
+                        {hDays > 0 ? ` • Hold Remaining: PKR ${holdNow.toLocaleString(undefined, { minimumFractionDigits: 2 })} (${hDays}D)` : ''}
+                      </div>
+                    </div>
+
+                    {hasToggleable && (
+                      <div style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--color-border, #e2e8f0)', background: 'var(--color-surface-secondary, #f8fafc)' }}>
+                        <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted, #64748b)', marginBottom: '6px', textTransform: 'uppercase' }}>
+                          Deduction Switches (Remove / Include for this Employee)
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+                          {potEobi > 0 && (
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={dedSwitches.eobi_deduction_enabled}
+                                onChange={(ev) => setDedSwitches((prev) => ({ ...prev, eobi_deduction_enabled: ev.target.checked }))}
+                              />
+                              EOBI (PKR {potEobi.toLocaleString()})
+                            </label>
+                          )}
+                          {potAdm > 0 && (
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={dedSwitches.admin_charges_deduction_enabled}
+                                onChange={(ev) => setDedSwitches((prev) => ({ ...prev, admin_charges_deduction_enabled: ev.target.checked }))}
+                              />
+                              Admin (PKR {potAdm.toLocaleString()})
+                            </label>
+                          )}
+                          {potIns > 0 && (
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={dedSwitches.insurance_deduction_enabled}
+                                onChange={(ev) => setDedSwitches((prev) => ({ ...prev, insurance_deduction_enabled: ev.target.checked }))}
+                              />
+                              Insurance (PKR {potIns.toLocaleString()})
+                            </label>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    <div style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--color-border, #e2e8f0)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 700 }}>Days Settlement Mode ({availDays}D Available)</span>
+                        <div style={{ display: 'inline-flex', borderRadius: '6px', overflow: 'hidden', border: '1px solid var(--color-border, #cbd5e1)' }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPaySplitMode('FULL');
+                              setPayDaysInput(String(availDays));
+                              setHoldDaysInput('0');
+                            }}
+                            style={{
+                              padding: '4px 10px',
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              border: 'none',
+                              cursor: 'pointer',
+                              background: paySplitMode === 'FULL' ? '#0284c7' : 'transparent',
+                              color: paySplitMode === 'FULL' ? '#fff' : 'var(--color-text, #0f172a)',
+                            }}
+                          >
+                            Full ({availDays}D)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPaySplitMode('PARTIAL');
+                              const defaultPay = availDays > 1 ? availDays - 1 : availDays;
+                              setPayDaysInput(String(defaultPay));
+                              setHoldDaysInput(String(Math.max(0, availDays - defaultPay)));
+                            }}
+                            style={{
+                              padding: '4px 10px',
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              border: 'none',
+                              cursor: 'pointer',
+                              background: paySplitMode === 'PARTIAL' ? '#d97706' : 'transparent',
+                              color: paySplitMode === 'PARTIAL' ? '#fff' : 'var(--color-text, #0f172a)',
+                            }}
+                          >
+                            Pay Days + Hold Days
+                          </button>
+                        </div>
+                      </div>
+
+                      {paySplitMode === 'PARTIAL' && (
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, marginBottom: '3px' }}>
+                              Pay Days (1 - {availDays})
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={availDays}
+                              step="1"
+                              value={payDaysInput}
+                              onChange={(ev) => {
+                                const v = Math.min(availDays, Math.max(0, Number(ev.target.value || 0)));
+                                setPayDaysInput(ev.target.value);
+                                setHoldDaysInput(String(Math.max(0, availDays - v)));
+                              }}
+                              style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--color-border, #cbd5e1)', fontSize: '12px' }}
+                            />
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, marginBottom: '3px' }}>
+                              Hold Days (Remaining)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={Math.max(0, availDays - 1)}
+                              step="1"
+                              value={holdDaysInput}
+                              onChange={(ev) => {
+                                const h = Math.min(availDays, Math.max(0, Number(ev.target.value || 0)));
+                                setHoldDaysInput(ev.target.value);
+                                setPayDaysInput(String(Math.max(0, availDays - h)));
+                              }}
+                              style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--color-border, #cbd5e1)', fontSize: '12px' }}
+                            />
+                          </div>
+                          <div style={{ gridColumn: '1 / -1' }}>
+                            <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, marginBottom: '3px' }}>
+                              Hold Reason for {hDays}D
+                            </label>
+                            <input
+                              type="text"
+                              value={holdReasonInput}
+                              onChange={(ev) => setHoldReasonInput(ev.target.value)}
+                              placeholder="Reason for holding remaining days..."
+                              style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--color-border, #cbd5e1)', fontSize: '12px' }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
 
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>

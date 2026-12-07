@@ -2203,6 +2203,8 @@ class PayrollEmployeeFinanceSnapshot(BaseModel):
         choices=PayrollEmployeePaymentStatus.choices,
         default=PayrollEmployeePaymentStatus.UNPAID
     )
+    partial_paid_days = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+    partial_paid_amount = models.DecimalField(max_digits=15, decimal_places=4, default=0)
     is_unresolved = models.BooleanField(default=False)
     unresolved_reason = models.TextField(blank=True, default='')
 
@@ -3097,7 +3099,14 @@ class MonthlyPayrollDraftInput(BaseModel):
     food_allowance_override = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     four_hrs_ot_enabled = models.BooleanField(null=True, blank=True)
     site_allowance_enabled = models.BooleanField(null=True, blank=True)
+    eobi_deduction_enabled = models.BooleanField(null=True, blank=True)
+    admin_charges_deduction_enabled = models.BooleanField(null=True, blank=True)
+    insurance_deduction_enabled = models.BooleanField(null=True, blank=True)
     fine_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    live_paid_days = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+    live_paid_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    live_paid_at = models.DateTimeField(null=True, blank=True)
+    live_payment_reference = models.CharField(max_length=100, blank=True, default='')
     payment_mode = models.ForeignKey(FinancePaymentMode, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     payment_mode_name = models.CharField(max_length=100, blank=True, default='')
     notes = models.TextField(blank=True, default='')
@@ -3215,9 +3224,12 @@ class SalarySheetLine(BaseModel):
 
     doc_charges = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     eobi_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    eobi_deduction_enabled = models.BooleanField(default=True)
     admin_charges = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    admin_charges_deduction_enabled = models.BooleanField(default=True)
     fine_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     insurance_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    insurance_deduction_enabled = models.BooleanField(default=True)
     advance_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     other_deductions = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     total_deduction = models.DecimalField(max_digits=12, decimal_places=2, default=0)
@@ -3231,8 +3243,13 @@ class SalarySheetLine(BaseModel):
     payslip_number = models.CharField(max_length=60, blank=True, default='', db_index=True)
     payslip = models.ForeignKey('hrm.Payslip', null=True, blank=True, on_delete=models.SET_NULL, related_name='salary_sheet_lines')
     payment_status = models.CharField(max_length=20, default='UNPAID', db_index=True)
+    partial_paid_days = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+    partial_paid_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     paid_at = models.DateTimeField(null=True, blank=True)
     payment_reference = models.CharField(max_length=100, blank=True, default='')
+    is_fnf_settled = models.BooleanField(default=False)
+    fnf_settlement_number = models.CharField(max_length=60, blank=True, default='')
+    fnf_paid_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     is_stop_payment = models.BooleanField(default=False, db_index=True)
     stop_payment_reason = models.TextField(blank=True, default='')
 
@@ -3273,6 +3290,7 @@ class SalaryHold(BaseModel):
         default=SalaryHoldStatus.HELD,
         db_index=True
     )
+    held_days = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
     held_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     reason = models.TextField(blank=True, default='')
     held_by = models.ForeignKey(
@@ -3438,6 +3456,125 @@ class AdvanceSheetLine(BaseModel):
 
     def __str__(self):
         return f"{self.oss_code} {self.employee_name} - PKR {self.amount} [{self.payment_status} / {self.deduction_status}]"
+
+
+class StaffSalarySheet(BaseModel):
+    """
+    Monthly Indirect Staff Salary Sheet prepared by HR and disbursed by Finance.
+    """
+    STATUS_CHOICES = [
+        ('DRAFT', 'HR Draft'),
+        ('FINALIZED', 'Finalized & Sent to Finance'),
+        ('PARTIALLY_PAID', 'Partially Paid'),
+        ('PAID', 'Fully Paid'),
+    ]
+
+    sheet_number = models.CharField(max_length=60, blank=True, default='', db_index=True)
+    month = models.CharField(max_length=7, db_index=True)  # YYYY-MM
+    title = models.CharField(max_length=255, blank=True, default='')
+    period_start = models.DateField()
+    period_end = models.DateField()
+    days_in_month = models.PositiveIntegerField(default=30)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT', db_index=True)
+
+    prepared_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='prepared_staff_sheets')
+    prepared_by_name = models.CharField(max_length=255, blank=True, default='')
+    finalized_at = models.DateTimeField(null=True, blank=True)
+    sent_to_finance = models.BooleanField(default=False, db_index=True)
+
+    total_employees = models.PositiveIntegerField(default=0)
+    total_gross_payable = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    total_deductions = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    total_net_payable = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    total_paid = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    notes = models.TextField(blank=True, default='')
+
+    class Meta(BaseModel.Meta):
+        ordering = ['-month', '-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['company', 'month'],
+                condition=models.Q(is_deleted=False),
+                name='unique_active_staff_salary_sheet_per_month',
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.sheet_number or self.month} ({self.status})"
+
+
+class StaffSalarySheetLine(BaseModel):
+    """
+    Individual Indirect Staff row inside a monthly StaffSalarySheet.
+    """
+    PAYMENT_STATUS_CHOICES = [
+        ('UNPAID', 'Unpaid'),
+        ('PARTIAL', 'Partially Paid'),
+        ('PAID', 'Paid'),
+    ]
+
+    staff_salary_sheet = models.ForeignKey(StaffSalarySheet, on_delete=models.CASCADE, related_name='lines')
+    employee = models.ForeignKey('hrm.Employee', on_delete=models.RESTRICT, related_name='staff_salary_lines')
+    serial_no = models.PositiveIntegerField(default=1)
+    employee_code = models.CharField(max_length=60, blank=True, default='')
+    employee_name = models.CharField(max_length=255, blank=True, default='')
+    designation_name = models.CharField(max_length=150, blank=True, default='')
+
+    # Compensation earned breakdown (prorated by effective-date & paid days)
+    monthly_package_total = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    basic_salary = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    house_rent_allowance = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    conveyance_allowance = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    maintenance_allowance = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    disturbance_allowance = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
+    total_days = models.PositiveIntegerField(default=30)
+    paid_days = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+    present_days = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+    leave_days = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+    absent_days = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+
+    arrears_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    overtime_payable = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    finance_additions = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    gross_salary_payable = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
+    advance_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    income_tax = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    eobi_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    mess_deduction = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    finance_deductions = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    total_deduction = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    net_salary_payable = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
+    mode_of_payment = models.CharField(max_length=80, blank=True, default='')
+    bank_account_number = models.CharField(max_length=120, blank=True, default='')
+    secondary_account_number = models.CharField(max_length=120, blank=True, default='')
+
+    payment_status = models.CharField(max_length=20, choices=PAYMENT_STATUS_CHOICES, default='UNPAID', db_index=True)
+    paid_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    held_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    is_on_hold = models.BooleanField(default=False, db_index=True)
+    hold_reason = models.TextField(blank=True, default='')
+    was_unheld_for_arrears = models.BooleanField(default=False)
+    arrears_settled_in_sheet_id = models.UUIDField(null=True, blank=True)
+
+    paid_at = models.DateTimeField(null=True, blank=True)
+    payment_reference = models.CharField(max_length=120, blank=True, default='')
+    notes = models.TextField(blank=True, default='')
+
+    class Meta(BaseModel.Meta):
+        ordering = ['serial_no', 'employee_name']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['staff_salary_sheet', 'employee'],
+                condition=models.Q(is_deleted=False),
+                name='unique_employee_per_staff_salary_sheet',
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.employee_name} ({self.staff_salary_sheet.month}) - PKR {self.net_salary_payable}"
 
 
 

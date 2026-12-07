@@ -68,6 +68,19 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
   const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [paymentReference, setPaymentReference] = useState('');
   const [payNotes, setPayNotes] = useState('');
+  const [sheetPaySplitMode, setSheetPaySplitMode] = useState<'FULL' | 'PARTIAL'>('FULL');
+  const [sheetPayDays, setSheetPayDays] = useState('');
+  const [sheetHoldDays, setSheetHoldDays] = useState('0');
+  const [sheetHoldReason, setSheetHoldReason] = useState('Partial Days Hold');
+  const [sheetDedSwitches, setSheetDedSwitches] = useState<{
+    eobi_deduction_enabled: boolean;
+    admin_charges_deduction_enabled: boolean;
+    insurance_deduction_enabled: boolean;
+  }>({
+    eobi_deduction_enabled: true,
+    admin_charges_deduction_enabled: true,
+    insurance_deduction_enabled: true,
+  });
   const [paying, setPaying] = useState(false);
 
   const loadLivePreview = async (monthParam?: string) => {
@@ -143,23 +156,33 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
     }
     const gross = Math.round(prorated + updated.overtime_payable);
 
-    // Recompute % deductions if location enabled Admin / Insurance
+    // Recompute toggleable deductions (EOBI / Admin / Insurance)
+    const eobiAmt =
+      updated.eobi_enabled && updated.paid_shifts > 0
+        ? (updated.eobi_potential_amount && updated.eobi_potential_amount > 0
+            ? Math.round(updated.eobi_potential_amount)
+            : (r.eobi_amount > 0 ? Math.round(r.eobi_amount) : 0))
+        : 0;
     const adminAmt =
       updated.admin_charges_enabled && updated.paid_shifts > 0 && totalSalary > 0
-        ? (r.total_salary > 0
+        ? (updated.admin_potential_amount && updated.admin_potential_amount > 0 && updated.food_allowance === r.food_allowance
+            ? Math.round(updated.admin_potential_amount)
+            : r.total_salary > 0 && r.admin_charges > 0
             ? Math.round((r.admin_charges / r.total_salary) * totalSalary)
             : Math.round(totalSalary * ((crm?.admin_charges_percentage ?? 5) / 100)))
         : 0;
     const insAmt =
       updated.insurance_enabled && updated.paid_shifts > 0 && totalSalary > 0
-        ? (r.total_salary > 0
+        ? (updated.insurance_potential_amount && updated.insurance_potential_amount > 0 && updated.food_allowance === r.food_allowance
+            ? Math.round(updated.insurance_potential_amount)
+            : r.total_salary > 0 && r.insurance_amount > 0
             ? Math.round((r.insurance_amount / r.total_salary) * totalSalary)
             : Math.round(totalSalary * ((crm?.insurance_percentage ?? 2) / 100)))
         : 0;
 
     const totalDed = Math.round(
       updated.doc_charges +
-        updated.eobi_amount +
+        eobiAmt +
         adminAmt +
         updated.fine_amount +
         insAmt +
@@ -174,11 +197,45 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
       total_salary: totalSalary,
       prorated_salary: prorated,
       gross_salary_payable: gross,
+      eobi_amount: eobiAmt,
+      eobi_removed: !updated.eobi_enabled && (updated.eobi_potential_amount || 0) > 0,
       admin_charges: adminAmt,
+      admin_removed: !updated.admin_charges_enabled && (updated.admin_potential_amount || 0) > 0,
       insurance_amount: insAmt,
+      insurance_removed: !updated.insurance_enabled && (updated.insurance_potential_amount || 0) > 0,
       total_deduction: totalDed,
       net_salary_payable: net,
     };
+  };
+
+  const handleToggleDeductionSwitch = async (row: LiveSalarySheetRow, kind: 'eobi' | 'admin' | 'insurance') => {
+    if (!liveData || row.is_paid_in_sheet) return;
+    const nextEnabled =
+      kind === 'eobi'
+        ? !row.eobi_enabled
+        : kind === 'admin'
+        ? !row.admin_charges_enabled
+        : !row.insurance_enabled;
+    const patch: Partial<LiveSalarySheetRow> =
+      kind === 'eobi'
+        ? { eobi_enabled: nextEnabled }
+        : kind === 'admin'
+        ? { admin_charges_enabled: nextEnabled }
+        : { insurance_enabled: nextEnabled };
+    setRows((prev) =>
+      prev.map((r) => (r.employee_id === row.employee_id ? recomputeRow(r, patch) : r))
+    );
+    try {
+      await updateSalaryDraftLine({
+        month: liveData.month,
+        employee_id: row.employee_id,
+        ...(kind === 'eobi' ? { eobi_deduction_enabled: nextEnabled } : {}),
+        ...(kind === 'admin' ? { admin_charges_deduction_enabled: nextEnabled } : {}),
+        ...(kind === 'insurance' ? { insurance_deduction_enabled: nextEnabled } : {}),
+      });
+    } catch {
+      useToastStore.getState().error('Failed to update deduction preference.');
+    }
   };
 
   const handleFineChange = (row: LiveSalarySheetRow, rawVal: string) => {
@@ -251,6 +308,9 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
         fine_amount: r.manual_fine_amount,
         payment_mode_id: r.payment_mode_id,
         mode_of_payment: r.mode_of_payment,
+        eobi_deduction_enabled: r.eobi_enabled,
+        admin_charges_deduction_enabled: r.admin_charges_enabled,
+        insurance_deduction_enabled: r.insurance_enabled,
       }));
       const created = await makeSalarySheet({ month: liveData.month, overrides });
       useToastStore.getState().success(`Salary Sheet ${created.sheet_number} created for ${created.month}!`);
@@ -285,6 +345,9 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
           fine_amount: r.manual_fine_amount,
           payment_mode_id: r.payment_mode_id,
           mode_of_payment: r.mode_of_payment,
+          eobi_deduction_enabled: r.eobi_enabled,
+          admin_charges_deduction_enabled: r.admin_charges_enabled,
+          insurance_deduction_enabled: r.insurance_enabled,
         }));
       const updated = await updateSalarySheet(liveData.existing_sheet_id, { overrides });
       useToastStore.getState().success(`Salary Sheet ${updated.sheet_number} updated for ${updated.month}!`);
@@ -387,18 +450,60 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
     }
   };
 
+  const openSheetPayModal = () => {
+    const selectedLines = (activeSheet?.lines || []).filter(
+      (l) => selectedLineIds[l.id] && l.payment_status === 'UNPAID' && !l.is_stop_payment
+    );
+    if (selectedLines.length === 1) {
+      const ln = selectedLines[0];
+      const availDays = Math.max(0, Number(ln.paid_shifts || 0) - Number(ln.partial_paid_days || 0));
+      setSheetPaySplitMode('FULL');
+      setSheetPayDays(String(availDays));
+      setSheetHoldDays('0');
+      setSheetHoldReason('Partial Days Hold');
+      setSheetDedSwitches({
+        eobi_deduction_enabled: ln.eobi_deduction_enabled ?? Number(ln.eobi_amount || 0) > 0,
+        admin_charges_deduction_enabled: ln.admin_charges_deduction_enabled ?? Number(ln.admin_charges || 0) > 0,
+        insurance_deduction_enabled: ln.insurance_deduction_enabled ?? Number(ln.insurance_amount || 0) > 0,
+      });
+    } else {
+      setSheetPaySplitMode('FULL');
+    }
+    setShowPayModal(true);
+  };
+
   const handleConfirmPayLines = async () => {
     if (!activeSheet) return;
     const checkedIds = Object.keys(selectedLineIds).filter((id) => selectedLineIds[id]);
+    const selectedLines = (activeSheet.lines || []).filter(
+      (l) => selectedLineIds[l.id] && l.payment_status === 'UNPAID' && !l.is_stop_payment
+    );
+    const payload: Parameters<typeof paySalarySheetLines>[1] = {
+      line_ids: checkedIds.length > 0 ? checkedIds : undefined,
+      treasury_account_id: treasuryAccountId || undefined,
+      payment_date: paymentDate,
+      payment_reference: paymentReference,
+      notes: payNotes,
+    };
+    if (selectedLines.length === 1) {
+      const ln = selectedLines[0];
+      const availDays = Math.max(0, Number(ln.paid_shifts || 0) - Number(ln.partial_paid_days || 0));
+      payload.deduction_overrides = { ...sheetDedSwitches };
+      if (sheetPaySplitMode === 'PARTIAL') {
+        const pDays = Math.max(0, Number(sheetPayDays || 0));
+        const hDays = Math.max(0, Number(sheetHoldDays || 0));
+        if (pDays <= 0 || pDays > availDays) {
+          useToastStore.getState().error(`Pay Days must be between 1 and ${availDays}.`);
+          return;
+        }
+        payload.pay_days = pDays;
+        payload.hold_days = hDays;
+        payload.hold_reason = sheetHoldReason || 'Partial Days Hold';
+      }
+    }
     setPaying(true);
     try {
-      const res = await paySalarySheetLines(activeSheet.id, {
-        line_ids: checkedIds.length > 0 ? checkedIds : undefined,
-        treasury_account_id: treasuryAccountId || undefined,
-        payment_date: paymentDate,
-        payment_reference: paymentReference,
-        notes: payNotes,
-      });
+      const res = await paySalarySheetLines(activeSheet.id, payload);
       useToastStore.getState().success(res.message);
       setShowPayModal(false);
       setPaymentReference('');
@@ -765,10 +870,23 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                       <td style={{ ...tdBase, fontFamily: 'monospace', fontWeight: 700 }}>{row.oss_code}</td>
                       <td style={{ ...tdBase, textAlign: 'left', fontWeight: 600 }}>
                         {row.employee_name}
-                        {row.is_paid_in_sheet && (
+                        {row.is_fnf_settled ? (
+                          <span style={{ marginLeft: '6px', padding: '1px 5px', borderRadius: '4px', fontSize: '9.5px', fontWeight: 700, background: '#dcfce7', color: '#15803d' }}>
+                            PAID • F&amp;F {row.fnf_settlement_number ? `(${row.fnf_settlement_number})` : ''}
+                          </span>
+                        ) : row.is_paid_in_sheet ? (
                           <span style={{ marginLeft: '6px', padding: '1px 5px', borderRadius: '4px', fontSize: '9.5px', fontWeight: 700, background: '#dcfce7', color: '#15803d' }}>
                             PAID
                           </span>
+                        ) : Number(row.partial_paid_days || 0) > 0 ? (
+                          <span style={{ marginLeft: '6px', padding: '1px 5px', borderRadius: '4px', fontSize: '9.5px', fontWeight: 700, background: '#fef3c7', color: '#b45309' }}>
+                            PARTIAL {row.partial_paid_days}D
+                          </span>
+                        ) : null}
+                        {Number(row.post_discharge_days || 0) > 0 && (
+                          <div style={{ fontSize: '9.5px', color: '#b45309', fontWeight: 600 }}>
+                            ⚠ {row.post_discharge_days}D post-discharge excluded
+                          </div>
                         )}
                       </td>
                       <td style={tdBase}>{fmtInt(row.basic_salary)}</td>
@@ -806,10 +924,68 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                         {row.doc_charges > 0 ? fmtInt(row.doc_charges) : ''}
                       </td>
                       <td style={{ ...tdBase, background: 'rgba(143, 209, 223, 0.25)' }}>
-                        {row.eobi_amount > 0 ? fmtInt(row.eobi_amount) : ''}
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                          <span style={{ opacity: row.eobi_enabled ? 1 : 0.45, textDecoration: row.eobi_enabled ? 'none' : 'line-through' }}>
+                            {row.eobi_enabled
+                              ? row.eobi_amount > 0
+                                ? fmtInt(row.eobi_amount)
+                                : ''
+                              : (row.eobi_potential_amount || 0) > 0
+                              ? fmtInt(row.eobi_potential_amount || 0)
+                              : ''}
+                          </span>
+                          {((row.eobi_potential_amount || 0) > 0 || row.eobi_amount > 0 || row.eobi_removed) && !row.is_paid_in_sheet && (
+                            <button
+                              type="button"
+                              title={row.eobi_enabled ? 'Remove EOBI deduction for this employee' : 'Restore EOBI deduction'}
+                              onClick={() => handleToggleDeductionSwitch(row, 'eobi')}
+                              style={{
+                                border: 'none',
+                                borderRadius: '3px',
+                                padding: '0 4px',
+                                fontSize: '10px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                background: row.eobi_enabled ? 'rgba(220,38,38,0.14)' : 'rgba(22,163,74,0.16)',
+                                color: row.eobi_enabled ? '#b91c1c' : '#15803d',
+                              }}
+                            >
+                              {row.eobi_enabled ? '×' : '+'}
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td style={{ ...tdBase, background: 'rgba(182, 209, 154, 0.25)' }}>
-                        {row.admin_charges > 0 ? fmtInt(row.admin_charges) : ''}
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                          <span style={{ opacity: row.admin_charges_enabled ? 1 : 0.45, textDecoration: row.admin_charges_enabled ? 'none' : 'line-through' }}>
+                            {row.admin_charges_enabled
+                              ? row.admin_charges > 0
+                                ? fmtInt(row.admin_charges)
+                                : ''
+                              : (row.admin_potential_amount || 0) > 0
+                              ? fmtInt(row.admin_potential_amount || 0)
+                              : ''}
+                          </span>
+                          {((row.admin_potential_amount || 0) > 0 || row.admin_charges > 0 || row.admin_removed) && !row.is_paid_in_sheet && (
+                            <button
+                              type="button"
+                              title={row.admin_charges_enabled ? 'Remove Admin Charges for this employee' : 'Restore Admin Charges'}
+                              onClick={() => handleToggleDeductionSwitch(row, 'admin')}
+                              style={{
+                                border: 'none',
+                                borderRadius: '3px',
+                                padding: '0 4px',
+                                fontSize: '10px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                background: row.admin_charges_enabled ? 'rgba(220,38,38,0.14)' : 'rgba(22,163,74,0.16)',
+                                color: row.admin_charges_enabled ? '#b91c1c' : '#15803d',
+                              }}
+                            >
+                              {row.admin_charges_enabled ? '×' : '+'}
+                            </button>
+                          )}
+                        </div>
                       </td>
 
                       {/* Manual Fine Input */}
@@ -838,7 +1014,36 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                       </td>
 
                       <td style={{ ...tdBase, background: 'rgba(249, 222, 196, 0.25)' }}>
-                        {row.insurance_amount > 0 ? fmtInt(row.insurance_amount) : ''}
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                          <span style={{ opacity: row.insurance_enabled ? 1 : 0.45, textDecoration: row.insurance_enabled ? 'none' : 'line-through' }}>
+                            {row.insurance_enabled
+                              ? row.insurance_amount > 0
+                                ? fmtInt(row.insurance_amount)
+                                : ''
+                              : (row.insurance_potential_amount || 0) > 0
+                              ? fmtInt(row.insurance_potential_amount || 0)
+                              : ''}
+                          </span>
+                          {((row.insurance_potential_amount || 0) > 0 || row.insurance_amount > 0 || row.insurance_removed) && !row.is_paid_in_sheet && (
+                            <button
+                              type="button"
+                              title={row.insurance_enabled ? 'Remove Insurance deduction for this employee' : 'Restore Insurance deduction'}
+                              onClick={() => handleToggleDeductionSwitch(row, 'insurance')}
+                              style={{
+                                border: 'none',
+                                borderRadius: '3px',
+                                padding: '0 4px',
+                                fontSize: '10px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                background: row.insurance_enabled ? 'rgba(220,38,38,0.14)' : 'rgba(22,163,74,0.16)',
+                                color: row.insurance_enabled ? '#b91c1c' : '#15803d',
+                              }}
+                            >
+                              {row.insurance_enabled ? '×' : '+'}
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td style={{ ...tdBase, background: 'rgba(255, 255, 0, 0.18)' }}>
                         {row.advance_amount > 0 ? fmtInt(row.advance_amount) : ''}
@@ -1055,7 +1260,7 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                     </>
                   )}
                   {selectedUnpaidCount > 0 && (
-                    <Button size="sm" variant="primary" onClick={() => setShowPayModal(true)}>
+                    <Button size="sm" variant="primary" onClick={openSheetPayModal}>
                       <i className="bx bx-money" style={{ marginRight: '5px' }}></i>
                       Pay Salaries ({selectedUnpaidCount})
                     </Button>
@@ -1104,7 +1309,8 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                   </thead>
                   <tbody>
                     {filteredSheetLines.map((ln) => {
-                      const canSelect = ln.payment_status === 'UNPAID' && !ln.is_stop_payment && Number(ln.net_salary_payable) > 0;
+                      const canSelect = ln.payment_status === 'UNPAID' && !ln.is_stop_payment && !ln.is_fnf_settled && Number(ln.net_salary_payable) > 0;
+                      const isPartialLine = Number(ln.partial_paid_days || 0) > 0 && ln.payment_status === 'UNPAID';
                       const rowBg = ln.is_stop_payment ? 'rgba(214, 147, 143, 0.35)' : undefined;
                       return (
                         <tr key={ln.id} style={{ background: rowBg }}>
@@ -1137,7 +1343,19 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                           <td style={{ ...tdBase, background: 'rgba(249, 222, 196, 0.25)' }}>{Number(ln.insurance_amount) > 0 ? fmtInt(ln.insurance_amount) : ''}</td>
                           <td style={{ ...tdBase, background: 'rgba(255, 255, 0, 0.18)' }}>{Number(ln.advance_amount) > 0 ? fmtInt(ln.advance_amount) : ''}</td>
                           <td style={{ ...tdBase, fontWeight: 700, color: '#dc2626' }}>{fmtInt(ln.total_deduction)}</td>
-                          <td style={{ ...tdBase, fontWeight: 800, color: '#059669' }}>{fmtInt(ln.net_salary_payable)}</td>
+                          <td style={{ ...tdBase, fontWeight: 800, color: '#059669' }}>
+                            <div>{fmtInt(ln.net_salary_payable)}</div>
+                            {isPartialLine && (
+                              <div style={{ fontSize: '9.5px', color: '#b45309', fontWeight: 600 }}>
+                                Paid: {ln.partial_paid_days}D ({fmtInt(ln.partial_paid_amount || 0)})
+                              </div>
+                            )}
+                            {ln.is_fnf_settled && ln.fnf_paid_amount != null && (
+                              <div style={{ fontSize: '9.5px', color: '#15803d', fontWeight: 600 }}>
+                                F&amp;F Net: {fmtInt(ln.fnf_paid_amount)}
+                              </div>
+                            )}
+                          </td>
                           <td style={tdBase}>{ln.mode_of_payment || '-'}</td>
                           <td style={{ ...tdBase, textAlign: 'left', whiteSpace: 'normal' }}>{ln.locations_text || '-'}</td>
                           <td style={{ ...tdBase, fontSize: '10.5px' }}>
@@ -1152,13 +1370,21 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                                   borderRadius: '99px',
                                   fontSize: '10px',
                                   fontWeight: 700,
-                                  background: ln.payment_status === 'PAID' ? '#dcfce7' : ln.is_stop_payment ? '#fee2e2' : '#e0f2fe',
-                                  color: ln.payment_status === 'PAID' ? '#15803d' : ln.is_stop_payment ? '#b91c1c' : '#0369a1',
+                                  background: ln.payment_status === 'PAID' || ln.is_fnf_settled ? '#dcfce7' : ln.is_stop_payment ? '#fee2e2' : isPartialLine ? '#fef3c7' : '#e0f2fe',
+                                  color: ln.payment_status === 'PAID' || ln.is_fnf_settled ? '#15803d' : ln.is_stop_payment ? '#b91c1c' : isPartialLine ? '#b45309' : '#0369a1',
                                 }}
                               >
-                                {ln.payment_status === 'PAID' ? 'PAID' : ln.is_stop_payment ? 'HOLD' : 'UNPAID'}
+                                {ln.is_fnf_settled
+                                  ? `PAID • F&F`
+                                  : ln.payment_status === 'PAID'
+                                  ? 'PAID'
+                                  : ln.is_stop_payment
+                                  ? 'HOLD'
+                                  : isPartialLine
+                                  ? `PARTIAL (${ln.partial_paid_days}D)`
+                                  : 'UNPAID'}
                               </span>
-                              {ln.payment_status !== 'PAID' && (
+                              {ln.payment_status !== 'PAID' && !ln.is_fnf_settled && (
                                 <button
                                   type="button"
                                   onClick={() => handleToggleHold(ln)}
@@ -1221,6 +1447,169 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
             <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--color-text-muted)' }}>
               Paying <strong>{selectedUnpaidCount}</strong> employee(s). Creates a posted Payment Voucher, records Treasury outflow, settles due advances, and marks HR Doc Charges as Paid.
             </p>
+
+            {(() => {
+              const selectedLines = (activeSheet.lines || []).filter(
+                (l) => selectedLineIds[l.id] && l.payment_status === 'UNPAID' && !l.is_stop_payment
+              );
+              if (selectedLines.length !== 1) return null;
+              const ln = selectedLines[0];
+              const availDays = Math.max(0, Number(ln.paid_shifts || 0) - Number(ln.partial_paid_days || 0));
+              const eobiVal = Number(ln.eobi_amount || 0);
+              const admVal = Number(ln.admin_charges || 0);
+              const insVal = Number(ln.insurance_amount || 0);
+              const hasSwitchable = eobiVal > 0 || admVal > 0 || insVal > 0;
+              const removedAmt =
+                (!sheetDedSwitches.eobi_deduction_enabled && ln.eobi_deduction_enabled !== false ? eobiVal : 0) +
+                (!sheetDedSwitches.admin_charges_deduction_enabled && ln.admin_charges_deduction_enabled !== false ? admVal : 0) +
+                (!sheetDedSwitches.insurance_deduction_enabled && ln.insurance_deduction_enabled !== false ? insVal : 0);
+              const remNet = Math.max(0, Number(ln.net_salary_payable || 0) - Number(ln.partial_paid_amount || 0) + removedAmt);
+              const pDays = sheetPaySplitMode === 'PARTIAL' ? Math.min(availDays, Math.max(0, Number(sheetPayDays || 0))) : availDays;
+              const hDays = sheetPaySplitMode === 'PARTIAL' ? Math.max(0, Math.min(availDays, Number(sheetHoldDays || 0))) : 0;
+              const payNow = availDays > 0 ? Math.round((remNet * (pDays / availDays)) * 100) / 100 : remNet;
+              const holdNow = Math.max(0, Math.round((remNet - payNow) * 100) / 100);
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ padding: '8px 12px', borderRadius: '8px', background: 'rgba(2, 132, 199, 0.08)', color: '#0369a1', fontSize: '12px', fontWeight: 600 }}>
+                    <div>{ln.employee_name} ({ln.oss_code})</div>
+                    <div>
+                      Pay Now: PKR {payNow.toLocaleString()} ({pDays}D)
+                      {hDays > 0 ? ` • Hold Remaining: PKR ${holdNow.toLocaleString()} (${hDays}D)` : ''}
+                    </div>
+                  </div>
+
+                  {hasSwitchable && (
+                    <div style={{ padding: '8px 10px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface-secondary)' }}>
+                      <div style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: '5px', textTransform: 'uppercase' }}>
+                        Deduction Switches
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+                        {eobiVal > 0 && (
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={sheetDedSwitches.eobi_deduction_enabled}
+                              onChange={(ev) => setSheetDedSwitches((prev) => ({ ...prev, eobi_deduction_enabled: ev.target.checked }))}
+                            />
+                            EOBI ({fmtInt(eobiVal)})
+                          </label>
+                        )}
+                        {admVal > 0 && (
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={sheetDedSwitches.admin_charges_deduction_enabled}
+                              onChange={(ev) => setSheetDedSwitches((prev) => ({ ...prev, admin_charges_deduction_enabled: ev.target.checked }))}
+                            />
+                            Admin ({fmtInt(admVal)})
+                          </label>
+                        )}
+                        {insVal > 0 && (
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={sheetDedSwitches.insurance_deduction_enabled}
+                              onChange={(ev) => setSheetDedSwitches((prev) => ({ ...prev, insurance_deduction_enabled: ev.target.checked }))}
+                            />
+                            Insurance ({fmtInt(insVal)})
+                          </label>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div style={{ padding: '8px 10px', borderRadius: '6px', border: '1px solid var(--color-border)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: '11.5px', fontWeight: 700 }}>Days Settlement ({availDays}D Available)</span>
+                      <div style={{ display: 'inline-flex', borderRadius: '5px', overflow: 'hidden', border: '1px solid var(--color-border)' }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSheetPaySplitMode('FULL');
+                            setSheetPayDays(String(availDays));
+                            setSheetHoldDays('0');
+                          }}
+                          style={{
+                            padding: '3px 8px',
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            border: 'none',
+                            cursor: 'pointer',
+                            background: sheetPaySplitMode === 'FULL' ? '#0284c7' : 'transparent',
+                            color: sheetPaySplitMode === 'FULL' ? '#fff' : 'var(--color-text)',
+                          }}
+                        >
+                          Full ({availDays}D)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSheetPaySplitMode('PARTIAL');
+                            const defPay = availDays > 1 ? availDays - 1 : availDays;
+                            setSheetPayDays(String(defPay));
+                            setSheetHoldDays(String(Math.max(0, availDays - defPay)));
+                          }}
+                          style={{
+                            padding: '3px 8px',
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            border: 'none',
+                            cursor: 'pointer',
+                            background: sheetPaySplitMode === 'PARTIAL' ? '#d97706' : 'transparent',
+                            color: sheetPaySplitMode === 'PARTIAL' ? '#fff' : 'var(--color-text)',
+                          }}
+                        >
+                          Pay Days + Hold Days
+                        </button>
+                      </div>
+                    </div>
+                    {sheetPaySplitMode === 'PARTIAL' && (
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                        <div>
+                          <label style={{ fontSize: '11px', fontWeight: 600, display: 'block', marginBottom: '2px' }}>Pay Days</label>
+                          <input
+                            type="number"
+                            className="input-base"
+                            min={1}
+                            max={availDays}
+                            value={sheetPayDays}
+                            onChange={(ev) => {
+                              const v = Math.min(availDays, Math.max(0, Number(ev.target.value || 0)));
+                              setSheetPayDays(ev.target.value);
+                              setSheetHoldDays(String(Math.max(0, availDays - v)));
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ fontSize: '11px', fontWeight: 600, display: 'block', marginBottom: '2px' }}>Hold Days</label>
+                          <input
+                            type="number"
+                            className="input-base"
+                            min={0}
+                            max={Math.max(0, availDays - 1)}
+                            value={sheetHoldDays}
+                            onChange={(ev) => {
+                              const h = Math.min(availDays, Math.max(0, Number(ev.target.value || 0)));
+                              setSheetHoldDays(ev.target.value);
+                              setSheetPayDays(String(Math.max(0, availDays - h)));
+                            }}
+                          />
+                        </div>
+                        <div style={{ gridColumn: '1 / -1' }}>
+                          <label style={{ fontSize: '11px', fontWeight: 600, display: 'block', marginBottom: '2px' }}>Hold Reason</label>
+                          <input
+                            type="text"
+                            className="input-base"
+                            value={sheetHoldReason}
+                            onChange={(ev) => setSheetHoldReason(ev.target.value)}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div>
               <label style={{ fontSize: '12px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>

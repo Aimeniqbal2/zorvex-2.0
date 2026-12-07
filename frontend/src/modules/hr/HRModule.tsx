@@ -23,9 +23,13 @@ import { AttendanceRegisterView } from './components/AttendanceRegisterView';
 import { PayslipReportView } from './components/PayslipReportView';
 import { FullAndFinalWorkspace } from './components/FullAndFinalWorkspace';
 import { SalaryHoldsTab } from '../../industries/security/finance/components/SalaryHoldsTab';
+import { StaffAttendanceTab } from './components/StaffAttendanceTab';
+import { StaffSalarySheetHRTab } from './components/StaffSalarySheetHRTab';
 
 type TabId = 
     | 'EMPLOYEES'
+    | 'STAFF_ATTENDANCE'
+    | 'STAFF_SALARY_SHEET'
     | 'FULL_AND_FINAL'
     | 'HOLD_SALARIES'
     | 'RECRUITMENT'
@@ -64,6 +68,10 @@ export const HRModule: React.FC<HRModuleProps> = ({ isSecurity: propIsSecurity }
         switch (activeTab) {
             case 'EMPLOYEES':
                 return <EmployeeList key={`${company?.id || 'emp'}-${isSecurity ? 'sec' : 'univ'}`} isSecurity={isSecurity} />;
+            case 'STAFF_ATTENDANCE':
+                return <StaffAttendanceTab />;
+            case 'STAFF_SALARY_SHEET':
+                return <StaffSalarySheetHRTab />;
             case 'FULL_AND_FINAL':
                 return <FullAndFinalWorkspace />;
             case 'HOLD_SALARIES':
@@ -127,6 +135,8 @@ export const HRModule: React.FC<HRModuleProps> = ({ isSecurity: propIsSecurity }
     const tabs: Array<{ id: TabId; label: string; icon: string }> = isSecurity
         ? [
             { id: 'EMPLOYEES', label: 'Guards & Staff', icon: 'bx-group' },
+            { id: 'STAFF_ATTENDANCE', label: 'Staff Attendance (Indirect)', icon: 'bx-calendar-check' },
+            { id: 'STAFF_SALARY_SHEET', label: 'Staff Salary Sheet (Indirect)', icon: 'bx-spreadsheet' },
             { id: 'FULL_AND_FINAL', label: 'Full & Final Settlement', icon: 'bx-check-double' },
             { id: 'HOLD_SALARIES', label: 'Hold Salaries (View Only)', icon: 'bx-lock-alt' },
             { id: 'ATTENDANCE_REGISTER', label: 'Attendance Register', icon: 'bx-calendar-event' },

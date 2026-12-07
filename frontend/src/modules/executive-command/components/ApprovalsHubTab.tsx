@@ -13,7 +13,10 @@ export const ApprovalsHubTab: React.FC<ApprovalsHubTabProps> = ({ approvals, onR
     const [executingId, setExecutingId] = useState<string | null>(null);
 
     const handleAction = async (item: ApprovalsQueueItem, action: 'APPROVE' | 'REJECT') => {
-        const confirmMsg = `${action === 'APPROVE' ? 'Approve' : 'Reject'} request "${item.title}" (${item.reference_number}) for ₨ ${item.amount.toLocaleString()}?`;
+        const unitLabel = item.category === 'LEAVE_REQUEST'
+            ? `${item.amount} Day(s)`
+            : `₨ ${item.amount.toLocaleString()}`;
+        const confirmMsg = `${action === 'APPROVE' ? 'Approve' : 'Reject'} request "${item.title}" (${item.reference_number}) — ${unitLabel}?`;
         if (!window.confirm(confirmMsg)) return;
 
         setExecutingId(item.id);
@@ -112,7 +115,9 @@ export const ApprovalsHubTab: React.FC<ApprovalsHubTabProps> = ({ approvals, onR
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
                                         <div style={{ textAlign: 'right' }}>
                                             <div style={{ fontSize: '1.15rem', fontWeight: 900, color: '#0f172a' }}>
-                                                ₨ {item.amount.toLocaleString()}
+                                                {item.category === 'LEAVE_REQUEST'
+                                                    ? `${item.amount} Day${item.amount === 1 ? '' : 's'}`
+                                                    : `₨ ${item.amount.toLocaleString()}`}
                                             </div>
                                             <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>
                                                 {item.category_label}

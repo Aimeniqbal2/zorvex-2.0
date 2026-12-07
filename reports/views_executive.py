@@ -264,6 +264,31 @@ class ExecutiveCommandAPIView(APIView):
                 'description': f"Client: {ts.crm_entity.name if ts.crm_entity else 'Direct Client'} • Event: {ts.start_datetime.strftime('%d %b')}"
             })
 
+        # C. HR Leave Requests sent to CEO for Approval
+        from hrm.models import LeaveRequest, LeaveRequestStatus
+        from hrm.services.indirect_staff_service import IndirectStaffService
+        pending_leaves = LeaveRequest.objects.filter(
+            company=company, send_to_ceo=True, status=LeaveRequestStatus.PENDING, is_deleted=False
+        ).select_related('employee', 'leave_type').order_by('-created_at')[:20]
+        for lr in pending_leaves:
+            emp_name = f"{lr.employee.first_name} {lr.employee.last_name}".strip() if lr.employee else 'Staff'
+            quota = IndirectStaffService.sync_used_leaves_for_year(company, lr.employee, lr.start_date.year) if lr.employee else None
+            rem_txt = f" • Remaining Balance: {int(quota.remaining_leaves)}/{int(quota.annual_allotment)} days" if quota else ''
+            approvals_queue.append({
+                'id': str(lr.id),
+                'category': 'LEAVE_REQUEST',
+                'category_label': 'Staff Leave Request',
+                'icon': 'bx-calendar-check',
+                'reference_number': f"{lr.start_date} → {lr.end_date}",
+                'title': f"Leave Request: {emp_name} ({int(lr.requested_days)} Day{'s' if lr.requested_days != 1 else ''})",
+                'amount': float(lr.requested_days or 0),
+                'requested_by': 'HR Department',
+                'date': lr.start_date.strftime('%Y-%m-%d'),
+                'status': lr.status,
+                'urgency': 'NORMAL',
+                'description': f"{lr.leave_type.name if lr.leave_type else 'Leave'}: {lr.reason or 'No reason specified'}{rem_txt}"
+            })
+
         # -------------------------------------------------------------
         # 6. Strategic Business Diagnostics & AI Growth Engine
         # -------------------------------------------------------------
@@ -476,6 +501,27 @@ class ExecutiveApprovalActionAPIView(APIView):
                 return Response({
                     "status": "success",
                     "message": f"Temporary Service {ts.reference_number} successfully {ts.status.lower()}."
+                })
+
+            elif category == 'LEAVE_REQUEST':
+                from hrm.models import LeaveRequest, LeaveRequestStatus
+                lr = LeaveRequest.objects.select_related('employee').filter(
+                    id=item_id, company=company, is_deleted=False
+                ).first()
+                if not lr:
+                    return Response({"error": "Leave request not found."}, status=status.HTTP_404_NOT_FOUND)
+                emp_name = f"{lr.employee.first_name} {lr.employee.last_name}".strip() if lr.employee else 'Employee'
+                if action == 'APPROVE':
+                    lr.status = LeaveRequestStatus.APPROVED
+                    lr.approved_by = request.user
+                    lr.approved_at = timezone.now()
+                else:
+                    lr.status = LeaveRequestStatus.REJECTED
+                    lr.rejection_reason = notes or 'Rejected by CEO via Executive Command'
+                lr.save(update_fields=['status', 'approved_by', 'approved_at', 'rejection_reason', 'updated_at'])
+                return Response({
+                    "status": "success",
+                    "message": f"Leave Request for {emp_name} ({lr.start_date} to {lr.end_date}) {lr.status.lower()} by CEO."
                 })
 
             elif category == 'BLACKLIST_DELIST':

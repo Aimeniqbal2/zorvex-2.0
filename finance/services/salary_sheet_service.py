@@ -5,6 +5,7 @@ Multi-tenant Monthly Salary Sheet builder, immutable persistence engine,
 payment/hold processor, and sticky payroll preference manager.
 """
 import calendar
+import uuid
 from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
@@ -87,11 +88,29 @@ def ensure_payroll_schema_synced():
             "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS net_salary_payable numeric(12, 2) DEFAULT 0;",
             "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS is_stop_payment boolean DEFAULT false;",
             "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS stop_payment_reason text DEFAULT '';",
+            "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS eobi_deduction_enabled boolean DEFAULT true;",
+            "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS admin_charges_deduction_enabled boolean DEFAULT true;",
+            "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS insurance_deduction_enabled boolean DEFAULT true;",
+            "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS partial_paid_days numeric(6, 2) DEFAULT 0;",
+            "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS partial_paid_amount numeric(12, 2) DEFAULT 0;",
+            "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS is_fnf_settled boolean DEFAULT false;",
+            "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS fnf_settlement_number varchar(60) DEFAULT '';",
+            "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS fnf_paid_amount numeric(12, 2) DEFAULT 0;",
             "ALTER TABLE IF EXISTS finance_salarysheetline ALTER COLUMN locations_text TYPE text;",
             "ALTER TABLE IF EXISTS finance_advancesheetline ALTER COLUMN location_deployed TYPE text;",
 
-            # 3. MonthlyPayrollDraftInput columns
+            # 3. MonthlyPayrollDraftInput & SalaryHold & Snapshot columns
             "ALTER TABLE IF EXISTS finance_monthlypayrolldraftinput ADD COLUMN IF NOT EXISTS food_allowance_override numeric(12, 2);",
+            "ALTER TABLE IF EXISTS finance_monthlypayrolldraftinput ADD COLUMN IF NOT EXISTS eobi_deduction_enabled boolean;",
+            "ALTER TABLE IF EXISTS finance_monthlypayrolldraftinput ADD COLUMN IF NOT EXISTS admin_charges_deduction_enabled boolean;",
+            "ALTER TABLE IF EXISTS finance_monthlypayrolldraftinput ADD COLUMN IF NOT EXISTS insurance_deduction_enabled boolean;",
+            "ALTER TABLE IF EXISTS finance_monthlypayrolldraftinput ADD COLUMN IF NOT EXISTS live_paid_days numeric(6, 2) DEFAULT 0;",
+            "ALTER TABLE IF EXISTS finance_monthlypayrolldraftinput ADD COLUMN IF NOT EXISTS live_paid_amount numeric(12, 2) DEFAULT 0;",
+            "ALTER TABLE IF EXISTS finance_monthlypayrolldraftinput ADD COLUMN IF NOT EXISTS live_paid_at timestamp with time zone;",
+            "ALTER TABLE IF EXISTS finance_monthlypayrolldraftinput ADD COLUMN IF NOT EXISTS live_payment_reference varchar(100) DEFAULT '';",
+            "ALTER TABLE IF EXISTS finance_salaryhold ADD COLUMN IF NOT EXISTS held_days numeric(6, 2);",
+            "ALTER TABLE IF EXISTS finance_payrollemployeefinancesnapshot ADD COLUMN IF NOT EXISTS partial_paid_days numeric(6, 2) DEFAULT 0;",
+            "ALTER TABLE IF EXISTS finance_payrollemployeefinancesnapshot ADD COLUMN IF NOT EXISTS partial_paid_amount numeric(15, 4) DEFAULT 0;",
 
             # 4. Security CRM ClientLocation columns
             "ALTER TABLE IF EXISTS security_crm_clientlocation ADD COLUMN IF NOT EXISTS food_allowance numeric(12, 2) DEFAULT 0;",
@@ -306,8 +325,35 @@ class SalarySheetService:
         if existing_sheet:
             for sln in SalarySheetLine.objects.filter(
                 salary_sheet=existing_sheet, is_deleted=False
-            ).values('employee_id', 'payment_status', 'is_stop_payment'):
+            ).values('employee_id', 'payment_status', 'is_stop_payment', 'partial_paid_days', 'partial_paid_amount', 'is_fnf_settled', 'fnf_settlement_number', 'fnf_paid_amount'):
                 existing_sheet_lines_by_emp[str(sln['employee_id'])] = sln
+
+        # Check completed Full & Final Settlements covering selected_month
+        from hrm.models import FullAndFinalSettlement
+        fnf_by_emp = {}
+        for fnf in FullAndFinalSettlement.objects.filter(
+            company=company, status='COMPLETED', is_deleted=False
+        ).order_by('-processed_at', '-created_at'):
+            feid = str(fnf.employee_id)
+            if feid in fnf_by_emp:
+                continue
+            bj = fnf.breakdown_json or {}
+            settled_months = set(bj.get('settled_months') or [])
+            if not settled_months:
+                settled_months = {
+                    m.get('month') for m in (bj.get('unpaid_months') or [])
+                    if isinstance(m, dict) and m.get('month')
+                }
+            if fnf.date_of_discharge and fnf.date_of_discharge.strftime('%Y-%m') == selected_month:
+                if selected_month in settled_months or (
+                    Decimal(str(fnf.net_salary or 0)) != Decimal('0') or Decimal(str(fnf.present_days or 0)) > 0
+                ):
+                    settled_months.add(selected_month)
+            if selected_month in settled_months:
+                fnf_by_emp[feid] = {
+                    'fnf': fnf,
+                    'settled_months': sorted(settled_months),
+                }
 
         # 1. Gather all DailyDutyPay rows for this month
         dp_rows = list(
@@ -685,6 +731,22 @@ class SalarySheetService:
             else:
                 doc_charges = Decimal('0')
 
+            loc_eobi_default = eobi_enabled
+            loc_admin_default = admin_enabled
+            loc_insurance_default = insurance_enabled
+
+            # Per-employee switchable deduction overrides (Finance can remove EOBI / Admin / Insurance)
+            if draft and draft.eobi_deduction_enabled is not None:
+                eobi_enabled = bool(draft.eobi_deduction_enabled)
+            if draft and draft.admin_charges_deduction_enabled is not None:
+                admin_enabled = bool(draft.admin_charges_deduction_enabled)
+            if draft and draft.insurance_deduction_enabled is not None:
+                insurance_enabled = bool(draft.insurance_deduction_enabled)
+
+            potential_eobi = _round_pkr(eobi_rate_val) if (loc_eobi_default and paid_shifts > 0) else Decimal('0')
+            potential_admin = _round_pkr(total_salary * admin_pct_val / Decimal('100')) if (loc_admin_default and paid_shifts > 0 and total_salary > 0) else Decimal('0')
+            potential_insurance = _round_pkr(total_salary * insurance_pct_val / Decimal('100')) if (loc_insurance_default and paid_shifts > 0 and total_salary > 0) else Decimal('0')
+
             eobi_amount = _round_pkr(eobi_rate_val) if (eobi_enabled and paid_shifts > 0) else Decimal('0')
             admin_charges = _round_pkr(total_salary * admin_pct_val / Decimal('100')) if (admin_enabled and paid_shifts > 0 and total_salary > 0) else Decimal('0')
             insurance_amount = _round_pkr(total_salary * insurance_pct_val / Decimal('100')) if (insurance_enabled and paid_shifts > 0 and total_salary > 0) else Decimal('0')
@@ -723,6 +785,15 @@ class SalarySheetService:
             existing_ln_meta = existing_sheet_lines_by_emp.get(eid)
             sheet_line_payment_status = existing_ln_meta['payment_status'] if existing_ln_meta else None
             is_paid_in_sheet = bool(existing_ln_meta and existing_ln_meta['payment_status'] == 'PAID')
+            fnf_info = fnf_by_emp.get(eid)
+            fnf_obj = fnf_info['fnf'] if fnf_info else None
+            post_disch_days = 0
+            if fnf_obj and fnf_obj.date_of_discharge:
+                post_disch_days = DailyDutyPay.objects.filter(
+                    company=company, employee_id=eid, is_deleted=False,
+                    duty_date__gte=period_start, duty_date__lte=period_end,
+                    duty_date__gt=fnf_obj.date_of_discharge,
+                ).exclude(attendance_status__in=list(cls.ABSENT_STATUSES)).count()
 
             row = {
                 'serial_no': idx,
@@ -746,12 +817,21 @@ class SalarySheetService:
                 'doc_charges_paid': bool(emp.doc_charges_paid),
                 'eobi_amount': float(eobi_amount),
                 'eobi_enabled': eobi_enabled,
+                'eobi_default_enabled': loc_eobi_default,
+                'eobi_removed': bool(loc_eobi_default and not eobi_enabled),
+                'eobi_potential_amount': float(potential_eobi),
                 'admin_charges': float(admin_charges),
                 'admin_charges_enabled': admin_enabled,
+                'admin_default_enabled': loc_admin_default,
+                'admin_removed': bool(loc_admin_default and not admin_enabled),
+                'admin_potential_amount': float(potential_admin),
                 'fine_amount': float(fine_amount),
                 'manual_fine_amount': float(manual_fine),
                 'insurance_amount': float(insurance_amount),
                 'insurance_enabled': insurance_enabled,
+                'insurance_default_enabled': loc_insurance_default,
+                'insurance_removed': bool(loc_insurance_default and not insurance_enabled),
+                'insurance_potential_amount': float(potential_insurance),
                 'advance_amount': float(advance_amount),
                 'outstanding_advance': float(outstanding_adv_by_emp.get(eid, Decimal('0'))),
                 'other_deductions': float(other_deductions),
@@ -767,6 +847,14 @@ class SalarySheetService:
                 'cnic_issue_date': emp.cnic_issue_date.isoformat() if emp.cnic_issue_date else None,
                 'sheet_line_payment_status': sheet_line_payment_status,
                 'is_paid_in_sheet': is_paid_in_sheet,
+                'partial_paid_days': float(existing_ln_meta.get('partial_paid_days') or 0) if existing_ln_meta else float(getattr(draft, 'live_paid_days', 0) or 0),
+                'partial_paid_amount': float(existing_ln_meta.get('partial_paid_amount') or 0) if existing_ln_meta else float(getattr(draft, 'live_paid_amount', 0) or 0),
+                'live_paid_at': draft.live_paid_at.isoformat() if (draft and getattr(draft, 'live_paid_at', None)) else None,
+                'live_payment_reference': (getattr(draft, 'live_payment_reference', '') or '') if draft else '',
+                'is_fnf_settled': bool(fnf_obj) or bool(existing_ln_meta and existing_ln_meta.get('is_fnf_settled')),
+                'fnf_settlement_number': (fnf_obj.settlement_number if fnf_obj else (existing_ln_meta.get('fnf_settlement_number') if existing_ln_meta else '')) or '',
+                'fnf_paid_amount': float(fnf_obj.net_salary) if fnf_obj else float(existing_ln_meta.get('fnf_paid_amount') or 0 if existing_ln_meta else 0),
+                'post_discharge_days': post_disch_days,
             }
             rows.append(row)
 
@@ -849,6 +937,18 @@ class SalarySheetService:
             draft.site_allowance_enabled = val
             pref.site_allowance_enabled = val
 
+        if 'eobi_deduction_enabled' in data:
+            v = data['eobi_deduction_enabled']
+            draft.eobi_deduction_enabled = None if v is None else bool(v)
+
+        if 'admin_charges_deduction_enabled' in data:
+            v = data['admin_charges_deduction_enabled']
+            draft.admin_charges_deduction_enabled = None if v is None else bool(v)
+
+        if 'insurance_deduction_enabled' in data:
+            v = data['insurance_deduction_enabled']
+            draft.insurance_deduction_enabled = None if v is None else bool(v)
+
         if 'fine_amount' in data and data['fine_amount'] is not None:
             try:
                 fine_dec = max(Decimal('0.00'), _q2(data['fine_amount']))
@@ -891,6 +991,15 @@ class SalarySheetService:
             hold_info.get('reason', '') if hold_info
             else (existing_stop_reason if existing_stop_payment else '')
         )
+        is_fnf_done = bool(row.get('is_fnf_settled')) and not bool(row.get('post_discharge_days'))
+        fnf_num = str(row.get('fnf_settlement_number') or '')[:60]
+        fnf_paid = Decimal(str(row.get('fnf_paid_amount') or 0))
+        net_pay = Decimal(str(row['net_salary_payable']))
+        paid_sh = Decimal(str(row['paid_shifts']))
+        pre_paid_days = Decimal(str(row.get('partial_paid_days') or 0))
+        pre_paid_amt = Decimal(str(row.get('partial_paid_amount') or 0))
+        is_live_full = (not is_fnf_done) and (net_pay > Decimal('0')) and (pre_paid_amt >= net_pay)
+        is_line_paid = is_fnf_done or is_live_full
         return {
             'serial_no': serial_no,
             'oss_code': (row.get('oss_code') or '')[:60],
@@ -909,28 +1018,37 @@ class SalarySheetService:
             'site_allowance_amount': Decimal('0'),
             'total_salary': Decimal(str(row['total_salary'])),
             'total_shifts': row['total_shifts'],
-            'paid_shifts': Decimal(str(row['paid_shifts'])),
+            'paid_shifts': paid_sh,
             'overtime_shifts': Decimal(str(row['overtime_shifts'])),
             'prorated_salary': Decimal(str(row['prorated_salary'])),
             'overtime_payable': Decimal(str(row['overtime_payable'])),
             'gross_salary_payable': Decimal(str(row['gross_salary_payable'])),
             'doc_charges': Decimal(str(row['doc_charges'])),
             'eobi_amount': Decimal(str(row['eobi_amount'])),
+            'eobi_deduction_enabled': bool(row.get('eobi_enabled', True)),
             'admin_charges': Decimal(str(row['admin_charges'])),
+            'admin_charges_deduction_enabled': bool(row.get('admin_charges_enabled', True)),
             'fine_amount': Decimal(str(row['fine_amount'])),
             'insurance_amount': Decimal(str(row['insurance_amount'])),
+            'insurance_deduction_enabled': bool(row.get('insurance_enabled', True)),
             'advance_amount': Decimal(str(row['advance_amount'])),
             'other_deductions': Decimal(str(row['other_deductions'])),
             'total_deduction': Decimal(str(row['total_deduction'])),
-            'net_salary_payable': Decimal(str(row['net_salary_payable'])),
+            'net_salary_payable': net_pay,
             'mode_of_payment': (row.get('mode_of_payment') or '')[:100],
             'locations_summary': row.get('locations_summary') or [],
             'locations_text': row.get('locations_text') or '',
             'primary_site_id': row.get('primary_site_id') or None,
             'payslip_number': ps_no,
-            'payment_status': 'UNPAID',
-            'is_stop_payment': is_stop,
-            'stop_payment_reason': stop_reason,
+            'payment_status': 'PAID' if is_line_paid else 'UNPAID',
+            'partial_paid_days': paid_sh if is_fnf_done else pre_paid_days,
+            'partial_paid_amount': net_pay if is_fnf_done else pre_paid_amt,
+            'payment_reference': fnf_num if is_fnf_done else (row.get('live_payment_reference') or ''),
+            'is_fnf_settled': is_fnf_done,
+            'fnf_settlement_number': fnf_num if is_fnf_done else '',
+            'fnf_paid_amount': fnf_paid if is_fnf_done else Decimal('0'),
+            'is_stop_payment': False if is_fnf_done else is_stop,
+            'stop_payment_reason': '' if is_fnf_done else stop_reason,
         }
 
     @classmethod
@@ -973,8 +1091,13 @@ class SalarySheetService:
             if ln.payment_status == 'PAID':
                 has_paid = True
                 t_paid += net_val
-            elif net_val > Decimal('0'):
-                has_unpaid_pos = True
+            else:
+                part_amt = Decimal(str(getattr(ln, 'partial_paid_amount', 0) or 0))
+                if part_amt > Decimal('0'):
+                    has_paid = True
+                    t_paid += min(net_val, part_amt)
+                if max(Decimal('0'), net_val - part_amt) > Decimal('0'):
+                    has_unpaid_pos = True
 
         sheet.total_employees = len(lines)
         sheet.total_basic_salary = t_basic
@@ -1325,7 +1448,11 @@ class SalarySheetService:
         treasury_account_id: Optional[str] = None,
         payment_date_str: Optional[str] = None,
         payment_reference: str = '',
-        notes: str = ''
+        notes: str = '',
+        pay_days: Optional[Decimal] = None,
+        hold_days: Optional[Decimal] = None,
+        hold_reason: str = '',
+        deduction_overrides: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         from finance.models import (
             SalarySheet, SalarySheetLine, BankAccount,
@@ -1334,6 +1461,7 @@ class SalarySheetService:
         )
         from finance.services.period_service import ensure_open_period_and_foundation
         from finance.services.treasury_service import TreasuryService
+        from finance.services.salary_hold_service import SalaryHoldService
 
         sheet = SalarySheet.objects.filter(id=sheet_id, company=company, is_deleted=False).first()
         if not sheet:
@@ -1350,10 +1478,8 @@ class SalarySheetService:
         if not treasury_acc:
             raise ValidationError("No active Bank or Cash Treasury account found. Please configure one in Vouchers & Treasury.")
 
-        from finance.services.salary_hold_service import SalaryHoldService
-
         if line_ids:
-            req_lines = list(SalarySheetLine.objects.filter(
+            req_lines = list(SalarySheetLine.objects.select_for_update().filter(
                 salary_sheet=sheet, company=company, is_deleted=False, id__in=line_ids
             ))
             held_lines = [ln for ln in req_lines if ln.is_stop_payment]
@@ -1366,7 +1492,7 @@ class SalarySheetService:
             )
 
         held_map = SalaryHoldService.get_held_employee_map(company, billing_month=sheet.month)
-        lines_qs = SalarySheetLine.objects.filter(
+        lines_qs = SalarySheetLine.objects.select_for_update().filter(
             salary_sheet=sheet, company=company, is_deleted=False,
             payment_status='UNPAID', is_stop_payment=False
         ).select_related('employee')
@@ -1374,11 +1500,140 @@ class SalarySheetService:
         if line_ids:
             lines_qs = lines_qs.filter(id__in=line_ids)
 
-        payable_lines = [ln for ln in lines_qs if (ln.net_salary_payable or 0) > 0 and str(ln.employee_id) not in held_map]
+        raw_unpaid_lines = [ln for ln in lines_qs if str(ln.employee_id) not in held_map]
+
+        # Apply switchable deduction overrides (remove/restore EOBI, Admin Charges, Insurance) before computing payable
+        ded_ov = deduction_overrides or {}
+        ded_flags_provided = any(
+            k in ded_ov for k in ('eobi_deduction_enabled', 'admin_charges_deduction_enabled', 'insurance_deduction_enabled')
+        )
+        if ded_flags_provided and raw_unpaid_lines:
+            for ln in raw_unpaid_lines:
+                draft_payload: Dict[str, Any] = {'month': sheet.month, 'employee_id': str(ln.employee_id)}
+                if 'eobi_deduction_enabled' in ded_ov:
+                    draft_payload['eobi_deduction_enabled'] = ded_ov['eobi_deduction_enabled']
+                if 'admin_charges_deduction_enabled' in ded_ov:
+                    draft_payload['admin_charges_deduction_enabled'] = ded_ov['admin_charges_deduction_enabled']
+                if 'insurance_deduction_enabled' in ded_ov:
+                    draft_payload['insurance_deduction_enabled'] = ded_ov['insurance_deduction_enabled']
+                cls.update_draft_line(company, user, draft_payload)
+
+            preview = cls.build_live_salary_sheet_preview(company, sheet.month)
+            preview_by_emp = {str(r['employee_id']): r for r in preview.get('rows', [])}
+            crm_rules = preview.get('crm_rules') or cls.get_crm_costing_rules(company)
+
+            for ln in raw_unpaid_lines:
+                p_row = preview_by_emp.get(str(ln.employee_id))
+                if 'eobi_deduction_enabled' in ded_ov:
+                    en = bool(ded_ov['eobi_deduction_enabled'])
+                    ln.eobi_deduction_enabled = en
+                    if not en:
+                        ln.eobi_amount = Decimal('0')
+                    elif p_row and Decimal(str(p_row.get('eobi_amount') or 0)) > 0:
+                        ln.eobi_amount = Decimal(str(p_row['eobi_amount']))
+                    elif Decimal(str(ln.eobi_amount or 0)) <= 0:
+                        ln.eobi_amount = _round_pkr(crm_rules.get('eobi_rate') or 0)
+                if 'admin_charges_deduction_enabled' in ded_ov:
+                    en = bool(ded_ov['admin_charges_deduction_enabled'])
+                    ln.admin_charges_deduction_enabled = en
+                    if not en:
+                        ln.admin_charges = Decimal('0')
+                    elif p_row and Decimal(str(p_row.get('admin_charges') or 0)) > 0:
+                        ln.admin_charges = Decimal(str(p_row['admin_charges']))
+                    elif Decimal(str(ln.admin_charges or 0)) <= 0:
+                        ln.admin_charges = _round_pkr(Decimal(str(ln.total_salary or 0)) * Decimal(str(crm_rules.get('admin_charges_percentage') or 0)) / Decimal('100'))
+                if 'insurance_deduction_enabled' in ded_ov:
+                    en = bool(ded_ov['insurance_deduction_enabled'])
+                    ln.insurance_deduction_enabled = en
+                    if not en:
+                        ln.insurance_amount = Decimal('0')
+                    elif p_row and Decimal(str(p_row.get('insurance_amount') or 0)) > 0:
+                        ln.insurance_amount = Decimal(str(p_row['insurance_amount']))
+                    elif Decimal(str(ln.insurance_amount or 0)) <= 0:
+                        ln.insurance_amount = _round_pkr(Decimal(str(ln.total_salary or 0)) * Decimal(str(crm_rules.get('insurance_percentage') or 0)) / Decimal('100'))
+
+                ln.total_deduction = (
+                    Decimal(str(ln.doc_charges or 0))
+                    + Decimal(str(ln.eobi_amount or 0))
+                    + Decimal(str(ln.admin_charges or 0))
+                    + Decimal(str(ln.fine_amount or 0))
+                    + Decimal(str(ln.insurance_amount or 0))
+                    + Decimal(str(ln.advance_amount or 0))
+                    + Decimal(str(ln.other_deductions or 0))
+                )
+                ln.net_salary_payable = Decimal(str(ln.gross_salary_payable or 0)) - ln.total_deduction
+                ln.save(update_fields=[
+                    'eobi_amount', 'eobi_deduction_enabled',
+                    'admin_charges', 'admin_charges_deduction_enabled',
+                    'insurance_amount', 'insurance_deduction_enabled',
+                    'total_deduction', 'net_salary_payable',
+                ])
+
+        payable_lines = []
+        for ln in raw_unpaid_lines:
+            rem_net = Decimal(str(ln.net_salary_payable or 0)) - Decimal(str(getattr(ln, 'partial_paid_amount', 0) or 0))
+            if rem_net > Decimal('0.00'):
+                payable_lines.append(ln)
+
         if not payable_lines:
             raise ValidationError("No eligible unpaid, non-hold salary lines with positive net payable were found.")
 
-        total_disbursed = sum((Decimal(str(ln.net_salary_payable)) for ln in payable_lines), Decimal('0.00'))
+        # Validate & calculate partial-day vs full-day disbursement
+        pay_days_dec = Decimal(str(pay_days)).quantize(Decimal('0.01')) if pay_days not in (None, '') else None
+        hold_days_dec = Decimal(str(hold_days)).quantize(Decimal('0.01')) if hold_days not in (None, '') else None
+
+        if (pay_days_dec is not None or hold_days_dec is not None) and len(payable_lines) != 1:
+            raise ValidationError("Partial days Pay / Hold split is supported when paying 1 employee at a time.")
+
+        disburse_plan: List[Tuple[Any, Decimal, Decimal, Decimal, Decimal, Decimal, bool]] = []
+        # tuple: (ln, pay_amt, pay_d, hold_amt, hold_d, prev_paid_amt, is_full_completion)
+        total_disbursed = Decimal('0.00')
+        for ln in payable_lines:
+            line_total_days = Decimal(str(ln.paid_shifts or 0))
+            prev_paid_days = Decimal(str(getattr(ln, 'partial_paid_days', 0) or 0))
+            prev_paid_amt = Decimal(str(getattr(ln, 'partial_paid_amount', 0) or 0))
+            rem_days = max(Decimal('0.00'), line_total_days - prev_paid_days)
+            rem_net = max(Decimal('0.00'), Decimal(str(ln.net_salary_payable or 0)) - prev_paid_amt)
+
+            if pay_days_dec is not None:
+                if rem_days <= Decimal('0.00'):
+                    pay_d = Decimal('0.00')
+                    pay_amt = rem_net
+                    hold_d = Decimal('0.00')
+                    hold_amt = Decimal('0.00')
+                    is_full = True
+                else:
+                    if pay_days_dec <= Decimal('0.00') or pay_days_dec > rem_days:
+                        raise ValidationError(
+                            f"Pay Days must be between 0.5 and {rem_days} remaining day(s) for {ln.employee_name}."
+                        )
+                    pay_d = pay_days_dec
+                    remaining_after_pay = max(Decimal('0.00'), rem_days - pay_d)
+                    hold_d = hold_days_dec if hold_days_dec is not None else remaining_after_pay
+                    if hold_d < Decimal('0.00') or hold_d > remaining_after_pay:
+                        raise ValidationError(
+                            f"Hold Days ({hold_d}) cannot exceed remaining unpaid days ({remaining_after_pay})."
+                        )
+                    if pay_d >= rem_days:
+                        pay_amt = rem_net
+                        hold_amt = Decimal('0.00')
+                        is_full = True
+                    else:
+                        pay_amt = _round_pkr((rem_net / rem_days) * pay_d)
+                        rem_after_amt = max(Decimal('0.00'), rem_net - pay_amt)
+                        hold_amt = rem_after_amt if hold_d >= remaining_after_pay else _round_pkr((rem_net / rem_days) * hold_d)
+                        is_full = (rem_after_amt <= Decimal('0.00'))
+            else:
+                pay_d = rem_days
+                pay_amt = rem_net
+                hold_d = Decimal('0.00')
+                hold_amt = Decimal('0.00')
+                is_full = True
+
+            if pay_amt <= Decimal('0.00'):
+                raise ValidationError(f"Payable amount for {ln.employee_name} must be greater than PKR 0.")
+            total_disbursed += pay_amt
+            disburse_plan.append((ln, pay_amt, pay_d, hold_amt, hold_d, prev_paid_amt, is_full))
 
         voucher = FinancialVoucher.objects.create(
             company=company,
@@ -1392,8 +1647,8 @@ class SalarySheetService:
             payee_name=f"Salary Sheet {sheet.sheet_number} ({sheet.month})",
             description=notes or f"Salary Sheet payment for {sheet.month} ({len(payable_lines)} employees)",
             source_module='PAYROLL',
-            source_document_type='SALARY_SHEET',
-            source_document_id=str(sheet.id),
+            source_document_type='SALARY_SHEET_DISBURSEMENT',
+            source_document_id=uuid.uuid4(),
             status=VoucherStatus.POSTED,
             approved_by=user,
             approved_at=timezone.now(),
@@ -1414,52 +1669,75 @@ class SalarySheetService:
         )
 
         now_ts = timezone.now()
-        for idx, ln in enumerate(payable_lines, start=1):
-            ln.payment_status = 'PAID'
+        held_result = None
+        for idx, (ln, pay_amt, pay_d, hold_amt, hold_d, prev_paid_amt, is_full) in enumerate(disburse_plan, start=1):
+            prev_paid_days = Decimal(str(getattr(ln, 'partial_paid_days', 0) or 0))
+            ln.partial_paid_days = prev_paid_days + pay_d
+            ln.partial_paid_amount = prev_paid_amt + pay_amt
             ln.paid_at = now_ts
-            ln.payment_reference = payment_reference or f"{voucher.voucher_number}-{idx}"
-            ln.save(update_fields=['payment_status', 'paid_at', 'payment_reference'])
+            if is_full:
+                ln.payment_status = 'PAID'
+                ln.payment_reference = payment_reference or f"{voucher.voucher_number}-{idx}"
+            else:
+                ln.payment_status = 'UNPAID'
+                ln.payment_reference = payment_reference or f"{voucher.voucher_number}-PART({pay_d}D)"
+            ln.save(update_fields=['payment_status', 'partial_paid_days', 'partial_paid_amount', 'paid_at', 'payment_reference'])
 
             emp = ln.employee
-            # Mark HR Employee Doc Charges PAID if deducted/scheduled for this month
-            if (
-                emp.doc_charges_enabled
-                and not emp.doc_charges_paid
-                and (ln.doc_charges > 0 or (emp.doc_charges_month or '').strip() == sheet.month)
-            ):
-                emp.doc_charges_paid = True
-                emp.doc_charges_paid_at = now_ts
-                emp.save(update_fields=['doc_charges_paid', 'doc_charges_paid_at'])
+            # Settle HR Doc Charges & FIFO advances only once (on first disbursement)
+            if prev_paid_amt <= Decimal('0.00'):
+                if (
+                    emp.doc_charges_enabled
+                    and not emp.doc_charges_paid
+                    and (ln.doc_charges > 0 or (emp.doc_charges_month or '').strip() == sheet.month)
+                ):
+                    emp.doc_charges_paid = True
+                    emp.doc_charges_paid_at = now_ts
+                    emp.save(update_fields=['doc_charges_paid', 'doc_charges_paid_at'])
 
-            # Settle FIFO active advances up to ln.advance_amount
-            if (ln.advance_amount or 0) > 0:
-                remaining_adv = Decimal(str(ln.advance_amount))
-                active_advs = EmployeeAdvance.objects.filter(
+                if (ln.advance_amount or 0) > 0:
+                    remaining_adv = Decimal(str(ln.advance_amount))
+                    active_advs = EmployeeAdvance.objects.filter(
+                        company=company,
+                        employee=emp,
+                        status=AdvanceStatus.PAID,
+                        outstanding_balance__gt=Decimal('0.00'),
+                        recovery_method__in=[AdvanceRecoveryMethod.PAYROLL_DEDUCTION, AdvanceRecoveryMethod.MIXED],
+                        is_deleted=False,
+                    ).order_by('advance_date', 'created_at')
+                    for adv in active_advs:
+                        if remaining_adv <= Decimal('0.00'):
+                            break
+                        can_settle = min(adv.outstanding_balance, remaining_adv)
+                        if can_settle > Decimal('0.00'):
+                            adv.settled_amount += can_settle
+                            adv.outstanding_balance = max(Decimal('0.00'), adv.amount - adv.settled_amount - adv.returned_amount)
+                            if adv.outstanding_balance <= Decimal('0.0001'):
+                                adv.status = AdvanceStatus.SETTLED
+                            adv.save(update_fields=['settled_amount', 'outstanding_balance', 'status'])
+                            remaining_adv -= can_settle
+
+            if (not is_full) and hold_d > Decimal('0.00') and hold_amt > Decimal('0.00'):
+                total_d_lbl = int(ln.paid_shifts) if ln.paid_shifts == int(ln.paid_shifts) else float(ln.paid_shifts)
+                hold_d_lbl = int(hold_d) if hold_d == int(hold_d) else float(hold_d)
+                reason_txt = (hold_reason or '').strip() or f"Partial Salary Hold ({hold_d_lbl} of {total_d_lbl} days)"
+                held_result = SalaryHoldService.place_hold(
                     company=company,
-                    employee=emp,
-                    status=AdvanceStatus.PAID,
-                    outstanding_balance__gt=Decimal('0.00'),
-                    recovery_method__in=[AdvanceRecoveryMethod.PAYROLL_DEDUCTION, AdvanceRecoveryMethod.MIXED],
-                    is_deleted=False,
-                ).order_by('advance_date', 'created_at')
-                for adv in active_advs:
-                    if remaining_adv <= Decimal('0.00'):
-                        break
-                    can_settle = min(adv.outstanding_balance, remaining_adv)
-                    if can_settle > Decimal('0.00'):
-                        adv.settled_amount += can_settle
-                        adv.outstanding_balance = max(Decimal('0.00'), adv.amount - adv.settled_amount - adv.returned_amount)
-                        if adv.outstanding_balance <= Decimal('0.0001'):
-                            adv.status = AdvanceStatus.SETTLED
-                        adv.save(update_fields=['settled_amount', 'outstanding_balance', 'status'])
-                        remaining_adv -= can_settle
+                    user=user,
+                    employee_id=str(ln.employee_id),
+                    billing_month=sheet.month,
+                    reason=reason_txt,
+                    held_amount=hold_amt,
+                    held_days=hold_d,
+                )
 
-        # Update sheet totals & status
-        paid_sum = sheet.lines.filter(payment_status='PAID', is_deleted=False).aggregate(tot=Sum('net_salary_payable'))['tot'] or Decimal('0.00')
-        unpaid_exists = sheet.lines.filter(payment_status='UNPAID', is_deleted=False, net_salary_payable__gt=0).exists()
-        sheet.total_paid = paid_sum
-        sheet.status = 'PARTIALLY_PAID' if unpaid_exists else 'PAID'
-        sheet.save(update_fields=['total_paid', 'status'])
+        # Update all sheet totals & payment status accurately
+        all_lines = list(SalarySheetLine.objects.filter(salary_sheet=sheet, is_deleted=False))
+        cls._recalculate_sheet_totals_and_status(sheet, all_lines)
+
+        msg = f"Disbursed PKR {total_disbursed:,.0f} across {len(payable_lines)} employee(s) ({voucher.voucher_number})."
+        if held_result:
+            msg += f" Remaining {held_result.get('held_days') or ''} day(s) (PKR {held_result.get('held_amount', 0):,.0f}) placed ON HOLD."
 
         return {
             'success': True,
@@ -1469,6 +1747,7 @@ class SalarySheetService:
             'total_disbursed': float(total_disbursed),
             'voucher_number': voucher.voucher_number,
             'sheet_status': sheet.status,
-            'message': f"Disbursed PKR {total_disbursed:,.0f} across {len(payable_lines)} employee(s) ({voucher.voucher_number}).",
+            'held_info': held_result,
+            'message': msg,
         }
 

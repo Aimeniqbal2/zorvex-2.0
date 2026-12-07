@@ -17,6 +17,7 @@ export const SalaryHoldsTab: React.FC<SalaryHoldsTabProps> = ({
   const [summary, setSummary] = useState<SalaryHoldSummary | null>(null);
   const [statusFilter, setStatusFilter] = useState<'HELD' | 'RELEASED' | 'ALL'>('HELD');
   const [monthFilter, setMonthFilter] = useState<string>('ALL');
+  const [siteFilter, setSiteFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [processingKey, setProcessingKey] = useState<string | null>(null);
@@ -28,6 +29,7 @@ export const SalaryHoldsTab: React.FC<SalaryHoldsTabProps> = ({
     employee_id: '',
     billing_month: new Date().toISOString().slice(0, 7),
     held_amount: '',
+    held_days: '',
     reason: '',
   });
   const [placing, setPlacing] = useState(false);
@@ -73,19 +75,35 @@ export const SalaryHoldsTab: React.FC<SalaryHoldsTabProps> = ({
     return Array.from(s).sort().reverse();
   }, [holds]);
 
+  const availableSites = useMemo(() => {
+    const s = new Set<string>();
+    holds.forEach((h) => {
+      (h.sites || []).forEach((site) => {
+        if (site) s.add(site);
+      });
+    });
+    return Array.from(s).sort((a, b) => a.localeCompare(b));
+  }, [holds]);
+
   const filteredHolds = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return holds.filter((h) => {
+      if (siteFilter !== 'ALL') {
+        const sitesList = h.sites || [];
+        if (!sitesList.includes(siteFilter)) return false;
+      }
       if (!q) return true;
       return (
         (h.employee_name || '').toLowerCase().includes(q) ||
         (h.employee_code || '').toLowerCase().includes(q) ||
         (h.cnic_number || '').toLowerCase().includes(q) ||
         (h.reason || '').toLowerCase().includes(q) ||
-        (h.employment_status || '').toLowerCase().includes(q)
+        (h.employment_status || '').toLowerCase().includes(q) ||
+        (h.locations_text || '').toLowerCase().includes(q) ||
+        (h.sites || []).some((s) => s.toLowerCase().includes(q))
       );
     });
-  }, [holds, searchQuery]);
+  }, [holds, searchQuery, siteFilter]);
 
   const handleReleaseHold = async (item: SalaryHoldItem) => {
     if (readOnly) return;
@@ -135,6 +153,7 @@ export const SalaryHoldsTab: React.FC<SalaryHoldsTabProps> = ({
         billing_month: holdForm.billing_month,
         reason: holdForm.reason || 'Held by Finance',
         held_amount: holdForm.held_amount ? Number(holdForm.held_amount) : 0,
+        held_days: holdForm.held_days ? Number(holdForm.held_days) : undefined,
       });
       useToastStore.getState().success('Salary placed ON HOLD successfully.');
       setPlaceModalOpen(false);
@@ -142,6 +161,7 @@ export const SalaryHoldsTab: React.FC<SalaryHoldsTabProps> = ({
         employee_id: '',
         billing_month: new Date().toISOString().slice(0, 7),
         held_amount: '',
+        held_days: '',
         reason: '',
       });
       await loadHolds();
@@ -291,7 +311,7 @@ export const SalaryHoldsTab: React.FC<SalaryHoldsTabProps> = ({
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search employee name, code, CNIC, HR status, or hold reason..."
+          placeholder="Search employee name, code, CNIC, site / location, HR status, or hold reason..."
           style={{
             flex: '1 1 260px',
             padding: '8px 12px',
@@ -303,6 +323,27 @@ export const SalaryHoldsTab: React.FC<SalaryHoldsTabProps> = ({
           }}
         />
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <select
+            value={siteFilter}
+            onChange={(e) => setSiteFilter(e.target.value)}
+            style={{
+              padding: '8px 12px',
+              borderRadius: '6px',
+              border: '1px solid var(--color-border)',
+              background: 'var(--color-surface)',
+              color: 'var(--color-text)',
+              fontSize: '0.84rem',
+              maxWidth: '220px',
+            }}
+          >
+            <option value="ALL">All Sites / Locations</option>
+            {availableSites.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+
           <select
             value={monthFilter}
             onChange={(e) => setMonthFilter(e.target.value)}
@@ -364,8 +405,9 @@ export const SalaryHoldsTab: React.FC<SalaryHoldsTabProps> = ({
             <thead>
               <tr style={{ background: 'var(--color-surface-secondary)', borderBottom: '1px solid var(--color-border)', textAlign: 'left' }}>
                 <th style={{ padding: '11px 14px', color: 'var(--color-text-muted)' }}>Employee</th>
+                <th style={{ padding: '11px 14px', color: 'var(--color-text-muted)' }}>Site / Location</th>
                 <th style={{ padding: '11px 14px', color: 'var(--color-text-muted)' }}>HR Status</th>
-                <th style={{ padding: '11px 14px', color: 'var(--color-text-muted)' }}>Month</th>
+                <th style={{ padding: '11px 14px', color: 'var(--color-text-muted)' }}>Month / Days</th>
                 <th style={{ padding: '11px 14px', color: 'var(--color-text-muted)', textAlign: 'right' }}>Held Amount</th>
                 <th style={{ padding: '11px 14px', color: 'var(--color-text-muted)' }}>Hold Reason</th>
                 <th style={{ padding: '11px 14px', color: 'var(--color-text-muted)' }}>Held On / By</th>
@@ -395,6 +437,9 @@ export const SalaryHoldsTab: React.FC<SalaryHoldsTabProps> = ({
                         {item.designation_name ? ` • ${item.designation_name}` : ''}
                       </div>
                     </td>
+                    <td style={{ padding: '11px 14px', fontSize: '0.8rem', color: 'var(--color-text)', maxWidth: '210px' }}>
+                      {item.locations_text || '—'}
+                    </td>
                     <td style={{ padding: '11px 14px' }}>
                       <span
                         style={{
@@ -411,7 +456,10 @@ export const SalaryHoldsTab: React.FC<SalaryHoldsTabProps> = ({
                       </span>
                     </td>
                     <td style={{ padding: '11px 14px', fontWeight: 600, color: 'var(--color-text)' }}>
-                      {item.billing_month || 'Pending'}
+                      <div>{item.billing_month || 'Pending'}</div>
+                      <div style={{ fontSize: '0.72rem', color: item.held_days != null ? '#d97706' : 'var(--color-text-muted)', fontWeight: 600 }}>
+                        {item.held_days != null ? `${item.held_days}D Partial Hold` : 'Full Month'}
+                      </div>
                     </td>
                     <td style={{ padding: '11px 14px', textAlign: 'right', fontWeight: 700, color: isHeld ? '#dc2626' : '#16a34a' }}>
                       PKR {Number(item.held_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
@@ -531,7 +579,7 @@ export const SalaryHoldsTab: React.FC<SalaryHoldsTabProps> = ({
                 ))}
               </select>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, marginBottom: '4px' }}>
                   Billing Month *
@@ -541,6 +589,29 @@ export const SalaryHoldsTab: React.FC<SalaryHoldsTabProps> = ({
                   required
                   value={holdForm.billing_month}
                   onChange={(e) => setHoldForm({ ...holdForm, billing_month: e.target.value })}
+                  style={{
+                    width: '100%',
+                    padding: '8px 10px',
+                    borderRadius: '6px',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-background)',
+                    color: 'var(--color-text)',
+                    fontSize: '0.85rem',
+                  }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, marginBottom: '4px' }}>
+                  Held Days (Optional)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="31"
+                  step="1"
+                  value={holdForm.held_days}
+                  onChange={(e) => setHoldForm({ ...holdForm, held_days: e.target.value })}
+                  placeholder="Full"
                   style={{
                     width: '100%',
                     padding: '8px 10px',

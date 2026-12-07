@@ -2302,8 +2302,38 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
 
         # 0. Primary Authoritative Source: Generated Finance SalarySheet for this month
         from finance.models import SalarySheet, SalarySheetLine
+        from hrm.models import FullAndFinalSettlement
         from .services.salary_hold_service import SalaryHoldService
         from .services.salary_sheet_service import SalarySheetService
+
+        fnf_settled_by_emp = {}
+        for fnf in FullAndFinalSettlement.objects.filter(
+            company=company, status='COMPLETED', is_deleted=False
+        ).order_by('-processed_at', '-created_at'):
+            feid = str(fnf.employee_id)
+            if feid in fnf_settled_by_emp:
+                continue
+            bj = fnf.breakdown_json or {}
+            sm = set(bj.get('settled_months') or [])
+            if not sm:
+                sm = {m.get('month') for m in (bj.get('unpaid_months') or []) if isinstance(m, dict) and m.get('month')}
+            if fnf.date_of_discharge and fnf.date_of_discharge.strftime('%Y-%m') == selected_month:
+                if selected_month in sm or Decimal(str(fnf.net_salary or 0)) != Decimal('0') or Decimal(str(fnf.present_days or 0)) > 0:
+                    sm.add(selected_month)
+            if selected_month in sm:
+                fnf_settled_by_emp[feid] = {'fnf': fnf, 'settled_months': sorted(sm)}
+
+        post_disch_by_emp = defaultdict(int)
+        if fnf_settled_by_emp:
+            absent_statuses_fnf = {'ABSENT', 'A', 'UNPAID_LEAVE', 'L', 'LEAVE'}
+            for dp_eid, dp_dt in DailyDutyPay.objects.filter(
+                company=company, employee_id__in=list(fnf_settled_by_emp.keys()),
+                duty_date__gte=period_start, duty_date__lte=period_end, is_deleted=False
+            ).exclude(attendance_status__in=list(absent_statuses_fnf)).values_list('employee_id', 'duty_date'):
+                fe = str(dp_eid)
+                disch_dt = fnf_settled_by_emp[fe]['fnf'].date_of_discharge
+                if disch_dt and dp_dt > disch_dt:
+                    post_disch_by_emp[fe] += 1
 
         existing_sheet = SalarySheet.objects.filter(
             company=company, month=selected_month, is_deleted=False
@@ -2333,6 +2363,9 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                 adv_by_emp[str(adv_emp_id)] += Decimal(str(adv_bal or 0))
 
             held_map = SalaryHoldService.get_held_employee_map(company, billing_month=selected_month)
+            # Also load CRM potential amounts so Finance can see & restore removed deductions inside Pay Modal
+            preview_meta = SalarySheetService.build_live_salary_sheet_preview(company, selected_month)
+            preview_meta_by_emp = {str(r['employee_id']): r for r in preview_meta.get('rows', [])}
 
             rows = []
             total_gross = Decimal('0.00')
@@ -2354,15 +2387,26 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                 deductions = _q2(ln.total_deduction)
                 adv_rec = _q2(ln.advance_amount)
                 net_salary = _q2(ln.net_salary_payable)
+                part_paid_days = _q2(getattr(ln, 'partial_paid_days', 0) or 0)
+                part_paid_amt = _q2(getattr(ln, 'partial_paid_amount', 0) or 0)
+
+                fnf_entry = fnf_settled_by_emp.get(eid)
+                fnf_obj = fnf_entry['fnf'] if fnf_entry else None
+                post_disch_days = post_disch_by_emp.get(eid, 0)
+                is_fnf_done = bool(getattr(ln, 'is_fnf_settled', False)) or bool(fnf_obj)
+                fnf_num = ln.fnf_settlement_number or (fnf_obj.settlement_number if fnf_obj else '')
+                fnf_net_paid = float(fnf_obj.net_salary) if fnf_obj else float(getattr(ln, 'fnf_paid_amount', 0) or 0)
 
                 hold_info = held_map.get(eid)
-                is_on_hold = (ln.payment_status != 'PAID') and (bool(ln.is_stop_payment) or bool(hold_info))
-                effective_status = 'HOLD' if is_on_hold else (ln.payment_status or 'UNPAID')
+                is_on_hold = (ln.payment_status != 'PAID') and (not is_fnf_done) and (bool(ln.is_stop_payment) or bool(hold_info))
+                effective_status = 'PAID' if (ln.payment_status == 'PAID' or is_fnf_done) else ('HOLD' if is_on_hold else (ln.payment_status or 'UNPAID'))
                 hold_reason = (
                     (hold_info.get('reason', '') if hold_info else '')
                     or ln.stop_payment_reason
                     or ''
                 )
+                held_days_val = float(hold_info.get('held_days')) if (is_on_hold and hold_info and hold_info.get('held_days') is not None) else None
+                held_amt_val = _q2(hold_info.get('held_amount') or 0) if (is_on_hold and hold_info and hold_info.get('held_amount')) else max(Decimal('0.00'), net_salary - part_paid_amt)
 
                 total_gross += gross
                 total_deductions += deductions
@@ -2371,10 +2415,14 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                     total_paid += net_salary
                     paid_count += 1
                 elif effective_status == 'HOLD':
-                    total_held += net_salary
+                    if part_paid_amt > Decimal('0.00'):
+                        total_paid += min(net_salary, part_paid_amt)
+                    total_held += held_amt_val
                     hold_count += 1
                     unpaid_count += 1
                 else:
+                    if part_paid_amt > Decimal('0.00'):
+                        total_paid += min(net_salary, part_paid_amt)
                     unpaid_count += 1
 
                 loc_summary = ln.locations_summary or []
@@ -2388,8 +2436,28 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
 
                 paid_sh = Decimal(str(ln.paid_shifts or 0))
                 ot_sh = Decimal(str(ln.overtime_shifts or 0))
+                rem_days_val = max(Decimal('0.00'), paid_sh - part_paid_days)
+                rem_net_val = Decimal('0.00') if effective_status == 'PAID' else max(Decimal('0.00'), net_salary - part_paid_amt)
+
+                p_meta = preview_meta_by_emp.get(eid) or {}
+                eobi_en = bool(getattr(ln, 'eobi_deduction_enabled', True)) and _q2(ln.eobi_amount) > 0
+                adm_en = bool(getattr(ln, 'admin_charges_deduction_enabled', True)) and _q2(ln.admin_charges) > 0
+                ins_en = bool(getattr(ln, 'insurance_deduction_enabled', True)) and _q2(ln.insurance_amount) > 0
+                eobi_pot = float(p_meta.get('eobi_potential_amount') or float(_q2(ln.eobi_amount)))
+                adm_pot = float(p_meta.get('admin_potential_amount') or float(_q2(ln.admin_charges)))
+                ins_pot = float(p_meta.get('insurance_potential_amount') or float(_q2(ln.insurance_amount)))
+
                 blockers = [f"Net payable salary is negative (Rs {net_salary})."] if net_salary < Decimal('0.00') else []
                 dest = dest_by_emp.get(eid)
+
+                pay_ref_display = ln.payment_reference or ''
+                if is_fnf_done and fnf_num:
+                    pay_ref_display = f"Full & Final {fnf_num} • Paid PKR {fnf_net_paid:,.0f}"
+
+                post_warn = (
+                    f"{post_disch_days} day(s) worked after Discharge Date {fnf_obj.date_of_discharge.isoformat()} (excluded from F&F)"
+                    if (fnf_obj and post_disch_days > 0) else ''
+                )
 
                 rows.append({
                     'employee_id': eid,
@@ -2401,6 +2469,10 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                     'present_days': int(paid_sh) if paid_sh == int(paid_sh) else float(paid_sh),
                     'ot_shifts': int(ot_sh) if ot_sh == int(ot_sh) else float(ot_sh),
                     'total_shifts': int(ln.total_shifts or _days_in_month),
+                    'partial_paid_days': int(part_paid_days) if part_paid_days == int(part_paid_days) else float(part_paid_days),
+                    'partial_paid_amount': float(part_paid_amt),
+                    'remaining_days': int(rem_days_val) if rem_days_val == int(rem_days_val) else float(rem_days_val),
+                    'remaining_net_salary': float(rem_net_val),
                     'basic_salary': float(_q2(ln.basic_salary)),
                     'food_allowance': float(_q2(ln.food_allowance)),
                     'total_salary': float(_q2(ln.total_salary)),
@@ -2414,6 +2486,12 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                     'fine_amount': float(_q2(ln.fine_amount)),
                     'insurance_amount': float(_q2(ln.insurance_amount)),
                     'other_deductions': float(_q2(ln.other_deductions)),
+                    'eobi_deduction_enabled': eobi_en,
+                    'eobi_potential_amount': eobi_pot,
+                    'admin_charges_deduction_enabled': adm_en,
+                    'admin_potential_amount': adm_pot,
+                    'insurance_deduction_enabled': ins_en,
+                    'insurance_potential_amount': ins_pot,
                     'deductions': float(deductions),
                     'advance_recovery': float(adv_rec),
                     'outstanding_advance': float(adv_by_emp.get(eid, Decimal('0.00'))),
@@ -2422,9 +2500,18 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                     'is_finalized': True,
                     'payment_status': effective_status,
                     'is_on_hold': is_on_hold,
+                    'held_days': held_days_val,
+                    'held_amount': float(held_amt_val) if is_on_hold else 0.0,
                     'hold_reason': hold_reason if is_on_hold else '',
                     'hold_id': hold_info.get('id') if (is_on_hold and hold_info) else None,
                     'held_at': hold_info.get('held_at') if (is_on_hold and hold_info) else None,
+                    'is_fnf_settled': is_fnf_done,
+                    'fnf_settlement_number': fnf_num,
+                    'fnf_net_paid': fnf_net_paid,
+                    'fnf_date_of_discharge': fnf_obj.date_of_discharge.isoformat() if fnf_obj and fnf_obj.date_of_discharge else None,
+                    'fnf_settled_months': fnf_entry['settled_months'] if fnf_entry else [],
+                    'post_discharge_days': post_disch_days,
+                    'post_discharge_warning': post_warn,
                     'salary_sheet_id': str(existing_sheet.id),
                     'salary_sheet_number': existing_sheet.sheet_number,
                     'salary_sheet_line_id': str(ln.id),
@@ -2432,8 +2519,8 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                     'integration_id': None,
                     'calculation_id': None,
                     'batch_number': existing_sheet.sheet_number,
-                    'payment_reference': ln.payment_reference or '',
-                    'paid_at': ln.paid_at.isoformat() if ln.paid_at else None,
+                    'payment_reference': pay_ref_display,
+                    'paid_at': ln.paid_at.isoformat() if ln.paid_at else (fnf_obj.processed_at.isoformat() if (is_fnf_done and fnf_obj and fnf_obj.processed_at) else None),
                     'has_blockers': bool(blockers),
                     'blocking_reasons': blockers,
                     'payment_destination': {
@@ -2513,7 +2600,9 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
             total_gross = Decimal('0.00')
             total_deductions = Decimal('0.00')
             total_net = Decimal('0.00')
+            total_paid = Decimal('0.00')
             total_held = Decimal('0.00')
+            paid_count = 0
             unpaid_count = 0
             hold_count = 0
 
@@ -2522,20 +2611,41 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                 gross = _q2(r['gross_salary_payable'])
                 deductions = _q2(r['total_deduction'])
                 net_salary = _q2(r['net_salary_payable'])
+
+                fnf_entry = fnf_settled_by_emp.get(eid)
+                fnf_obj = fnf_entry['fnf'] if fnf_entry else None
+                post_disch_days = int(r.get('post_discharge_days') or post_disch_by_emp.get(eid, 0))
+                is_fnf_done = bool(r.get('is_fnf_settled') or fnf_obj)
+                fnf_num = r.get('fnf_settlement_number') or (fnf_obj.settlement_number if fnf_obj else '')
+                fnf_net_paid = float(r.get('fnf_paid_amount') or (fnf_obj.net_salary if fnf_obj else 0))
+
+                part_paid_days = _q2(r.get('partial_paid_days') or 0)
+                part_paid_amt = _q2(r.get('partial_paid_amount') or 0)
+                is_live_full_paid = (not is_fnf_done) and (net_salary > Decimal('0.00')) and (part_paid_amt >= net_salary)
+
                 hold_info = held_map.get(eid)
-                is_on_hold = bool(hold_info)
-                effective_status = 'HOLD' if is_on_hold else 'UNPAID'
+                is_on_hold = (not is_fnf_done) and (not is_live_full_paid) and bool(hold_info)
+                effective_status = 'PAID' if (is_fnf_done or is_live_full_paid) else ('HOLD' if is_on_hold else 'UNPAID')
 
                 total_gross += gross
                 total_deductions += deductions
                 total_net += net_salary
-                if is_on_hold:
-                    total_held += net_salary
+                if effective_status == 'PAID':
+                    total_paid += net_salary
+                    paid_count += 1
+                elif is_on_hold:
+                    if part_paid_amt > Decimal('0.00'):
+                        total_paid += min(net_salary, part_paid_amt)
+                    total_held += _q2(hold_info.get('held_amount') or max(Decimal('0.00'), net_salary - part_paid_amt))
                     hold_count += 1
-                unpaid_count += 1
+                    unpaid_count += 1
+                else:
+                    if part_paid_amt > Decimal('0.00'):
+                        total_paid += min(net_salary, part_paid_amt)
+                    unpaid_count += 1
 
                 blockers = list(unresolved_blockers.get(eid, []))
-                if net_salary < Decimal('0.00'):
+                if net_salary < Decimal('0.00') and not is_fnf_done:
                     blockers.append(f"Net payable salary is negative (Rs {net_salary}).")
 
                 loc_summary = r.get('locations_summary') or []
@@ -2549,7 +2659,13 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
 
                 paid_sh = Decimal(str(r.get('paid_shifts') or 0))
                 ot_sh = Decimal(str(r.get('overtime_shifts') or 0))
+                rem_days_val = Decimal('0.00') if effective_status == 'PAID' else max(Decimal('0.00'), paid_sh - part_paid_days)
+                rem_net_val = Decimal('0.00') if effective_status == 'PAID' else max(Decimal('0.00'), net_salary - part_paid_amt)
                 dest = dest_by_emp.get(eid)
+                post_warn = (
+                    f"{post_disch_days} day(s) worked after Discharge Date {fnf_obj.date_of_discharge.isoformat()} (excluded from F&F)"
+                    if (fnf_obj and post_disch_days > 0) else ''
+                )
 
                 rows.append({
                     'employee_id': eid,
@@ -2561,6 +2677,10 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                     'present_days': int(paid_sh) if paid_sh == int(paid_sh) else float(paid_sh),
                     'ot_shifts': int(ot_sh) if ot_sh == int(ot_sh) else float(ot_sh),
                     'total_shifts': int(r.get('total_shifts') or _days_in_month),
+                    'partial_paid_days': int(part_paid_days) if part_paid_days == int(part_paid_days) else float(part_paid_days),
+                    'partial_paid_amount': float(part_paid_amt),
+                    'remaining_days': int(rem_days_val) if rem_days_val == int(rem_days_val) else float(rem_days_val),
+                    'remaining_net_salary': float(rem_net_val),
                     'basic_salary': float(r.get('basic_salary') or 0),
                     'food_allowance': float(r.get('food_allowance') or 0),
                     'total_salary': float(r.get('total_salary') or 0),
@@ -2574,17 +2694,32 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                     'fine_amount': float(r.get('fine_amount') or 0),
                     'insurance_amount': float(r.get('insurance_amount') or 0),
                     'other_deductions': float(r.get('other_deductions') or 0),
+                    'eobi_deduction_enabled': bool(r.get('eobi_enabled', False)),
+                    'eobi_potential_amount': float(r.get('eobi_potential_amount') or 0),
+                    'admin_charges_deduction_enabled': bool(r.get('admin_charges_enabled', False)),
+                    'admin_potential_amount': float(r.get('admin_potential_amount') or 0),
+                    'insurance_deduction_enabled': bool(r.get('insurance_enabled', False)),
+                    'insurance_potential_amount': float(r.get('insurance_potential_amount') or 0),
                     'deductions': float(deductions),
                     'advance_recovery': float(r.get('advance_amount') or 0),
                     'outstanding_advance': float(r.get('outstanding_advance') or 0),
                     'net_salary': float(net_salary),
                     'mode_of_payment': r.get('mode_of_payment') or '',
-                    'is_finalized': False,
+                    'is_finalized': is_fnf_done or is_live_full_paid,
                     'payment_status': effective_status,
                     'is_on_hold': is_on_hold,
+                    'held_days': float(hold_info.get('held_days')) if (is_on_hold and hold_info and hold_info.get('held_days') is not None) else None,
+                    'held_amount': float(hold_info.get('held_amount') or max(Decimal('0.00'), net_salary - part_paid_amt)) if is_on_hold else 0.0,
                     'hold_reason': hold_info.get('reason', '') if is_on_hold else '',
                     'hold_id': hold_info.get('id') if is_on_hold else None,
                     'held_at': hold_info.get('held_at') if is_on_hold else None,
+                    'is_fnf_settled': is_fnf_done,
+                    'fnf_settlement_number': fnf_num,
+                    'fnf_net_paid': fnf_net_paid,
+                    'fnf_date_of_discharge': fnf_obj.date_of_discharge.isoformat() if fnf_obj and fnf_obj.date_of_discharge else None,
+                    'fnf_settled_months': fnf_entry['settled_months'] if fnf_entry else [],
+                    'post_discharge_days': post_disch_days,
+                    'post_discharge_warning': post_warn,
                     'salary_sheet_id': None,
                     'salary_sheet_number': None,
                     'salary_sheet_line_id': None,
@@ -2592,8 +2727,8 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                     'integration_id': None,
                     'calculation_id': None,
                     'batch_number': '',
-                    'payment_reference': '',
-                    'paid_at': None,
+                    'payment_reference': f"Full & Final {fnf_num} • Paid PKR {fnf_net_paid:,.0f}" if is_fnf_done else (r.get('live_payment_reference') or ''),
+                    'paid_at': fnf_obj.processed_at.isoformat() if (is_fnf_done and fnf_obj and fnf_obj.processed_at) else r.get('live_paid_at'),
                     'has_blockers': bool(blockers),
                     'blocking_reasons': blockers,
                     'payment_destination': {
@@ -2622,10 +2757,10 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                     'total_gross': float(total_gross),
                     'total_deductions': float(total_deductions),
                     'total_net_payable': float(total_net),
-                    'total_paid': 0.0,
+                    'total_paid': float(total_paid),
                     'total_held': float(total_held),
-                    'remaining_payable': float(total_net),
-                    'paid_count': 0,
+                    'remaining_payable': float(max(Decimal('0.00'), total_net - total_paid)),
+                    'paid_count': paid_count,
                     'unpaid_count': unpaid_count,
                     'hold_count': hold_count,
                 },
@@ -3040,6 +3175,18 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                     blockers.append(f"Net payable salary is negative (Rs {net_salary}).")
 
             hold_info = held_map.get(eid)
+            fnf_entry = fnf_settled_by_emp.get(eid)
+            fnf_obj = fnf_entry['fnf'] if fnf_entry else None
+            post_disch_days = post_disch_by_emp.get(eid, 0)
+            is_fnf_done = bool(fnf_obj and post_disch_days == 0)
+            if is_fnf_done:
+                payment_status = 'PAID'
+                is_finalized_emp = True
+                if fnf_obj.settlement_number:
+                    pay_ref = f"Full & Final {fnf_obj.settlement_number} • Paid PKR {float(fnf_obj.net_salary):,.0f}"
+                if fnf_obj.processed_at:
+                    paid_at = fnf_obj.processed_at.isoformat()
+
             is_on_hold = bool(hold_info) and payment_status != 'PAID'
             effective_status = 'HOLD' if is_on_hold else payment_status
 
@@ -3081,6 +3228,16 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                 'hold_reason': hold_info.get('reason', '') if is_on_hold else '',
                 'hold_id': hold_info.get('id') if is_on_hold else None,
                 'held_at': hold_info.get('held_at') if is_on_hold else None,
+                'is_fnf_settled': is_fnf_done,
+                'fnf_settlement_number': fnf_obj.settlement_number if fnf_obj else '',
+                'fnf_net_paid': float(fnf_obj.net_salary) if fnf_obj else 0.0,
+                'fnf_date_of_discharge': fnf_obj.date_of_discharge.isoformat() if fnf_obj and fnf_obj.date_of_discharge else None,
+                'fnf_settled_months': fnf_entry['settled_months'] if fnf_entry else [],
+                'post_discharge_days': post_disch_days,
+                'post_discharge_warning': (
+                    f"{post_disch_days} day(s) worked after Discharge Date {fnf_obj.date_of_discharge.isoformat()} (excluded from F&F)"
+                    if (fnf_obj and post_disch_days > 0) else ''
+                ),
                 'snapshot_id': snapshot_id,
                 'integration_id': integ_id,
                 'calculation_id': str(calc.id) if calc else None,
@@ -3286,6 +3443,10 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
         payment_reference = request.data.get('payment_reference', '')
         payment_provider = request.data.get('payment_provider', 'MANUAL')
         notes = request.data.get('notes', '')
+        pay_days = request.data.get('pay_days')
+        hold_days = request.data.get('hold_days')
+        hold_reason = request.data.get('hold_reason', '')
+        deduction_overrides = request.data.get('deduction_overrides')
 
         valid_providers = {'MANUAL', 'HBL', 'JS_BANK', 'DUBAI_ISLAMIC_BANK', 'EASYPAISA', 'JAZZCASH', 'OTHER'}
         if payment_provider not in valid_providers:
@@ -3344,8 +3505,115 @@ class PayrollAccountingIntegrationViewSet(BaseFinanceViewSet):
                         payment_date_str=pay_date.isoformat(),
                         payment_reference=payment_reference,
                         notes=notes,
+                        pay_days=pay_days,
+                        hold_days=hold_days,
+                        hold_reason=hold_reason,
+                        deduction_overrides=deduction_overrides,
                     )
                     return Response(res, status=status.HTTP_200_OK)
+
+                # 0B. Single-employee partial pay / hold OR deduction switch when NO SalarySheet exists yet:
+                #     Uses SalarySheetService preview values + FinancialVoucher + TreasuryService + SalaryHold cleanly.
+                if (
+                    employee_ids and len(employee_ids) == 1
+                    and (pay_days is not None or hold_days is not None or deduction_overrides)
+                ):
+                    import uuid as _uuid
+                    from finance.services.salary_sheet_service import _round_pkr
+                    from finance.services.salary_hold_service import SalaryHoldService
+                    from finance.services.treasury_service import TreasuryService
+                    from finance.models import FinancialVoucher, VoucherType, VoucherStatus, PaymentMethod, TreasuryTransactionType
+
+                    eid_single = str(employee_ids[0])
+                    SalaryHoldService.assert_no_active_hold_for_payment(
+                        company, [eid_single], billing_month=selected_month
+                    )
+                    if deduction_overrides:
+                        ov_p = dict(deduction_overrides)
+                        ov_p['month'] = selected_month
+                        ov_p['employee_id'] = eid_single
+                        SalarySheetService.update_draft_line(company, request.user, ov_p)
+
+                    prev_data = SalarySheetService.build_live_salary_sheet_preview(company, selected_month)
+                    prev_row = next((r for r in prev_data.get('rows', []) if str(r['employee_id']) == eid_single), None)
+                    if not prev_row:
+                        return Response({'detail': 'No payable attendance found for this employee in selected month.'}, status=status.HTTP_400_BAD_REQUEST)
+
+                    total_days_row = Decimal(str(prev_row.get('paid_shifts') or 0))
+                    prev_paid_d = Decimal(str(prev_row.get('partial_paid_days') or 0))
+                    prev_paid_a = Decimal(str(prev_row.get('partial_paid_amount') or 0))
+                    rem_days = max(Decimal('0.00'), total_days_row - prev_paid_d)
+                    rem_net = max(Decimal('0.00'), Decimal(str(prev_row.get('net_salary_payable') or 0)) - prev_paid_a)
+                    pay_d_dec = Decimal(str(pay_days)) if pay_days not in (None, '') else rem_days
+                    hold_d_dec = Decimal(str(hold_days)) if hold_days not in (None, '') else max(Decimal('0.00'), rem_days - pay_d_dec)
+                    if rem_days > 0 and (pay_d_dec <= 0 or pay_d_dec > rem_days):
+                        return Response({'detail': f'Pay Days must be between 0.5 and {rem_days}.'}, status=status.HTTP_400_BAD_REQUEST)
+                    pay_amt = rem_net if (rem_days <= 0 or pay_d_dec >= rem_days) else _round_pkr((rem_net / rem_days) * pay_d_dec)
+                    hold_amt = max(Decimal('0.00'), rem_net - pay_amt) if hold_d_dec >= max(Decimal('0.00'), rem_days - pay_d_dec) else _round_pkr((rem_net / rem_days) * hold_d_dec)
+                    if pay_amt <= 0:
+                        return Response({'detail': 'Payable amount must be greater than PKR 0.'}, status=status.HTTP_400_BAD_REQUEST)
+
+                    v = FinancialVoucher.objects.create(
+                        company=company,
+                        voucher_type=VoucherType.PAYMENT_VOUCHER,
+                        date=pay_date,
+                        amount=pay_amt,
+                        total_amount=pay_amt,
+                        currency=treasury_acc.currency,
+                        payment_method=PaymentMethod.BANK_TRANSFER if treasury_acc.account_type == 'BANK' else PaymentMethod.CASH,
+                        bank_account=treasury_acc,
+                        payee_name=prev_row.get('employee_name') or eid_single,
+                        description=notes or f"Salary payment for {selected_month} ({pay_d_dec} days)",
+                        source_module='PAYROLL',
+                        source_document_type='LIVE_SALARY_DISBURSEMENT',
+                        source_document_id=_uuid.uuid4(),
+                        status=VoucherStatus.POSTED,
+                        approved_by=request.user,
+                        approved_at=timezone.now(),
+                        posted_by=request.user,
+                        posted_at=timezone.now(),
+                    )
+                    TreasuryService.record_treasury_movement(
+                        bank_account=treasury_acc,
+                        voucher=v,
+                        transaction_type=TreasuryTransactionType.MONEY_OUT,
+                        money_in=Decimal('0.0000'),
+                        money_out=pay_amt,
+                        transaction_date=pay_date,
+                        reference=payment_reference or v.voucher_number,
+                        description=f"Salary disbursement ({pay_d_dec}D) for {selected_month}",
+                        user=request.user,
+                    )
+                    from finance.models import MonthlyPayrollDraftInput
+                    draft_obj, _ = MonthlyPayrollDraftInput.objects.get_or_create(
+                        company=company, employee_id=eid_single, month=selected_month, defaults={'is_deleted': False}
+                    )
+                    draft_obj.live_paid_days = prev_paid_d + pay_d_dec
+                    draft_obj.live_paid_amount = prev_paid_a + pay_amt
+                    draft_obj.live_paid_at = timezone.now()
+                    draft_obj.live_payment_reference = payment_reference or v.voucher_number
+                    draft_obj.save(update_fields=['live_paid_days', 'live_paid_amount', 'live_paid_at', 'live_payment_reference'])
+
+                    held_res = None
+                    if hold_d_dec > 0 and hold_amt > 0:
+                        held_res = SalaryHoldService.place_hold(
+                            company=company,
+                            user=request.user,
+                            employee_id=eid_single,
+                            billing_month=selected_month,
+                            reason=(hold_reason or '').strip() or f"Partial Salary Hold ({hold_d_dec} of {rem_days} days)",
+                            held_amount=hold_amt,
+                            held_days=hold_d_dec,
+                        )
+                    return Response({
+                        'success': True,
+                        'paid_count': 1,
+                        'total_disbursed': float(pay_amt),
+                        'voucher_number': v.voucher_number,
+                        'held_info': held_res,
+                        'message': f"Disbursed PKR {pay_amt:,.0f} ({pay_d_dec}D) via {v.voucher_number}."
+                        + (f" Held {hold_d_dec}D (PKR {hold_amt:,.0f}) until unheld." if held_res else ""),
+                    }, status=status.HTTP_200_OK)
 
                 # 1. Legacy PayrollRun flow: Ensure all requested / active employees for this month are finalized into PayrollAccountingIntegration
                 target_set = set(str(x) for x in employee_ids) if employee_ids else set(
@@ -4616,6 +4884,10 @@ class SalarySheetViewSet(BaseFinanceViewSet):
                 payment_date_str=request.data.get('payment_date'),
                 payment_reference=request.data.get('payment_reference', ''),
                 notes=request.data.get('notes', ''),
+                pay_days=request.data.get('pay_days'),
+                hold_days=request.data.get('hold_days'),
+                hold_reason=request.data.get('hold_reason', ''),
+                deduction_overrides=request.data.get('deduction_overrides'),
             )
             return Response(res)
         except Exception as e:
@@ -4744,6 +5016,7 @@ class SalaryHoldViewSet(BaseFinanceViewSet):
                 billing_month=request.data.get('billing_month'),
                 reason=request.data.get('reason', ''),
                 held_amount=request.data.get('held_amount'),
+                held_days=request.data.get('held_days'),
             )
             return Response(res, status=status.HTTP_200_OK)
         except Exception as e:
@@ -4799,6 +5072,205 @@ class SalaryHoldViewSet(BaseFinanceViewSet):
             'can_process_full_and_final': not bool(holds),
             'active_holds': holds,
         }, status=status.HTTP_200_OK)
+
+
+class StaffSalarySheetViewSet(viewsets.ViewSet):
+    """
+    Monthly Indirect Staff Salary Sheet endpoints shared by HR (prepare/edit/finalize)
+    and Finance (review/adjust/hold/unhold/pay full or partial).
+    """
+    permission_classes = [IsAuthenticated]
+
+    def _get_company(self, request):
+        from erp_core.middleware import get_current_company
+        from companies.models import Company
+        cid = get_current_company() or getattr(request.user, 'company_id', None)
+        return Company.objects.filter(id=cid).first()
+
+    @staticmethod
+    def _serialize_sheet(sheet, include_lines: bool = False):
+        data = {
+            'id': str(sheet.id),
+            'sheet_number': sheet.sheet_number,
+            'month': sheet.month,
+            'title': sheet.title,
+            'period_start': sheet.period_start.isoformat() if sheet.period_start else None,
+            'period_end': sheet.period_end.isoformat() if sheet.period_end else None,
+            'days_in_month': sheet.days_in_month,
+            'status': sheet.status,
+            'prepared_by_name': sheet.prepared_by_name,
+            'sent_to_finance': sheet.sent_to_finance,
+            'finalized_at': sheet.finalized_at.isoformat() if sheet.finalized_at else None,
+            'total_employees': sheet.total_employees,
+            'total_gross_payable': float(sheet.total_gross_payable or 0),
+            'total_deductions': float(sheet.total_deductions or 0),
+            'total_net_payable': float(sheet.total_net_payable or 0),
+            'total_paid': float(sheet.total_paid or 0),
+            'notes': sheet.notes or '',
+        }
+        if include_lines:
+            lines = []
+            for ln in sheet.lines.filter(is_deleted=False).order_by('serial_no', 'employee_name'):
+                lines.append({
+                    'id': str(ln.id),
+                    'serial_no': ln.serial_no,
+                    'employee_id': str(ln.employee_id),
+                    'employee_code': ln.employee_code,
+                    'employee_name': ln.employee_name,
+                    'designation_name': ln.designation_name,
+                    'monthly_package_total': float(ln.monthly_package_total or 0),
+                    'basic_salary': float(ln.basic_salary or 0),
+                    'house_rent_allowance': float(ln.house_rent_allowance or 0),
+                    'conveyance_allowance': float(ln.conveyance_allowance or 0),
+                    'maintenance_allowance': float(ln.maintenance_allowance or 0),
+                    'disturbance_allowance': float(ln.disturbance_allowance or 0),
+                    'total_days': ln.total_days,
+                    'paid_days': float(ln.paid_days or 0),
+                    'present_days': float(ln.present_days or 0),
+                    'leave_days': float(ln.leave_days or 0),
+                    'absent_days': float(ln.absent_days or 0),
+                    'arrears_amount': float(ln.arrears_amount or 0),
+                    'overtime_payable': float(ln.overtime_payable or 0),
+                    'finance_additions': float(ln.finance_additions or 0),
+                    'gross_salary_payable': float(ln.gross_salary_payable or 0),
+                    'advance_amount': float(ln.advance_amount or 0),
+                    'income_tax': float(ln.income_tax or 0),
+                    'eobi_amount': float(ln.eobi_amount or 0),
+                    'mess_deduction': float(ln.mess_deduction or 0),
+                    'finance_deductions': float(ln.finance_deductions or 0),
+                    'total_deduction': float(ln.total_deduction or 0),
+                    'net_salary_payable': float(ln.net_salary_payable or 0),
+                    'mode_of_payment': ln.mode_of_payment,
+                    'bank_account_number': ln.bank_account_number,
+                    'secondary_account_number': ln.secondary_account_number,
+                    'payment_status': ln.payment_status,
+                    'paid_amount': float(ln.paid_amount or 0),
+                    'held_amount': float(ln.held_amount or 0),
+                    'remaining_payable': float(max(Decimal('0.00'), Decimal(str(ln.net_salary_payable or 0)) - Decimal(str(ln.paid_amount or 0)))),
+                    'is_on_hold': ln.is_on_hold,
+                    'hold_reason': ln.hold_reason or '',
+                    'paid_at': ln.paid_at.isoformat() if ln.paid_at else None,
+                    'payment_reference': ln.payment_reference or '',
+                    'notes': ln.notes or '',
+                })
+            data['lines'] = lines
+        return data
+
+    def list(self, request):
+        from finance.models import StaffSalarySheet
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        qs = StaffSalarySheet.objects.filter(company=company, is_deleted=False)
+        if request.query_params.get('all') != '1':
+            qs = qs.filter(sent_to_finance=True)
+        return Response([self._serialize_sheet(s, include_lines=False) for s in qs.order_by('-month')])
+
+    def retrieve(self, request, pk=None):
+        from finance.models import StaffSalarySheet
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        sheet = StaffSalarySheet.objects.filter(id=pk, company=company, is_deleted=False).first()
+        if not sheet:
+            return Response({'detail': 'Staff Salary Sheet not found.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response(self._serialize_sheet(sheet, include_lines=True))
+
+    @action(detail=False, methods=['get'], url_path='preview')
+    def preview(self, request):
+        from finance.services.staff_salary_service import StaffSalaryService
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        month_param = request.query_params.get('month')
+        return Response(StaffSalaryService.build_live_staff_sheet_preview(company, month_param))
+
+    @action(detail=False, methods=['post'], url_path='save-sheet')
+    def save_sheet(self, request):
+        from finance.services.staff_salary_service import StaffSalaryService
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            sheet = StaffSalaryService.save_or_finalize_sheet(
+                company=company,
+                user=request.user,
+                month_param=request.data.get('month') or '',
+                lines_data=request.data.get('lines') or [],
+                finalize=bool(request.data.get('finalize', False)),
+                notes=request.data.get('notes', ''),
+            )
+            return Response(self._serialize_sheet(sheet, include_lines=True))
+        except Exception as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['post'], url_path='finance-adjust-line')
+    def finance_adjust_line(self, request):
+        from finance.services.staff_salary_service import StaffSalaryService
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            ln = StaffSalaryService.update_finance_line(
+                company=company,
+                line_id=request.data.get('line_id'),
+                finance_additions=request.data.get('finance_additions'),
+                finance_deductions=request.data.get('finance_deductions'),
+                notes=request.data.get('notes'),
+            )
+            return Response(self._serialize_sheet(ln.staff_salary_sheet, include_lines=True))
+        except Exception as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['post'], url_path='toggle-hold-line')
+    def toggle_hold_line(self, request):
+        from finance.services.staff_salary_service import StaffSalaryService
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            ln = StaffSalaryService.toggle_hold_line(
+                company=company,
+                line_id=request.data.get('line_id'),
+                reason=request.data.get('reason', ''),
+                held_amount=request.data.get('held_amount'),
+            )
+            return Response({
+                'success': True,
+                'is_on_hold': ln.is_on_hold,
+                'hold_reason': ln.hold_reason,
+                'held_amount': float(ln.held_amount or 0),
+                'sheet': self._serialize_sheet(ln.staff_salary_sheet, include_lines=True),
+            })
+        except Exception as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=True, methods=['post'], url_path='pay')
+    def pay(self, request, pk=None):
+        from decimal import Decimal as _Dec
+        from finance.services.staff_salary_service import StaffSalaryService
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        raw_pay_amt = request.data.get('pay_amount')
+        pay_amt = _Dec(str(raw_pay_amt)) if raw_pay_amt not in (None, '') else None
+        try:
+            res = StaffSalaryService.pay_staff_sheet_lines(
+                company=company,
+                user=request.user,
+                sheet_id=pk,
+                line_ids=request.data.get('line_ids') or None,
+                treasury_account_id=request.data.get('treasury_account_id'),
+                payment_date_str=request.data.get('payment_date'),
+                payment_reference=request.data.get('payment_reference', ''),
+                notes=request.data.get('notes', ''),
+                pay_amount=pay_amt,
+                hold_remaining=bool(request.data.get('hold_remaining', False)),
+                hold_reason=request.data.get('hold_reason', ''),
+            )
+            return Response(res)
+        except Exception as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 

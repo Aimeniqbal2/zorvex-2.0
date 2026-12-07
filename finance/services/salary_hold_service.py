@@ -22,32 +22,137 @@ class SalaryHoldService:
       2. While any salary is held for an employee, Full & Final Settlement / Exit CANNOT proceed.
     """
 
-    @staticmethod
-    def _ensure_salary_hold_table():
+    _table_verified = False
+
+    @classmethod
+    def _ensure_salary_hold_table(cls):
+        if cls._table_verified:
+            return
         from django.db import connection
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                CREATE TABLE IF NOT EXISTS finance_salaryhold (
-                    id uuid PRIMARY KEY,
-                    created_at timestamp with time zone NOT NULL DEFAULT NOW(),
-                    updated_at timestamp with time zone NOT NULL DEFAULT NOW(),
-                    is_deleted boolean NOT NULL DEFAULT false,
-                    deleted_at timestamp with time zone NULL,
-                    company_id uuid NOT NULL,
-                    employee_id uuid NOT NULL,
-                    billing_month varchar(7) NOT NULL,
-                    status varchar(20) NOT NULL DEFAULT 'HELD',
-                    held_amount numeric(14, 2) NOT NULL DEFAULT 0,
-                    reason text NOT NULL DEFAULT '',
-                    held_by_id uuid NULL,
-                    held_at timestamp with time zone NULL,
-                    released_by_id uuid NULL,
-                    released_at timestamp with time zone NULL,
-                    release_notes text NOT NULL DEFAULT ''
-                );
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_name = 'finance_salaryhold';
                 """
             )
+            cols = {row[0] for row in cursor.fetchall()}
+            if not cols:
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS finance_salaryhold (
+                        id uuid PRIMARY KEY,
+                        created_at timestamp with time zone NOT NULL DEFAULT NOW(),
+                        updated_at timestamp with time zone NOT NULL DEFAULT NOW(),
+                        is_deleted boolean NOT NULL DEFAULT false,
+                        deleted_at timestamp with time zone NULL,
+                        company_id uuid NOT NULL,
+                        employee_id uuid NOT NULL,
+                        billing_month varchar(7) NOT NULL,
+                        status varchar(20) NOT NULL DEFAULT 'HELD',
+                        held_amount numeric(14, 2) NOT NULL DEFAULT 0,
+                        held_days numeric(6, 2) NULL,
+                        reason text NOT NULL DEFAULT '',
+                        held_by_id uuid NULL,
+                        held_at timestamp with time zone NULL,
+                        released_by_id uuid NULL,
+                        released_at timestamp with time zone NULL,
+                        release_notes text NOT NULL DEFAULT ''
+                    );
+                    """
+                )
+            elif 'held_days' not in cols:
+                cursor.execute(
+                    "ALTER TABLE IF EXISTS finance_salaryhold ADD COLUMN IF NOT EXISTS held_days numeric(6, 2) NULL;"
+                )
+        cls._table_verified = True
+
+    @classmethod
+    def _enrich_holds_with_sites(cls, company, hold_items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Populate `sites` and `locations_text` from SalarySheetLine, DailyDutyPay, and Deployment."""
+        if not hold_items or not company:
+            for item in hold_items:
+                item.setdefault('sites', [])
+                item.setdefault('locations_text', '')
+            return hold_items
+
+        import calendar
+        from collections import defaultdict
+        from datetime import date
+        from finance.models import SalarySheetLine
+        from operations.models import DailyDutyPay, Deployment
+
+        emp_ids = list({item['employee_id'] for item in hold_items if item.get('employee_id')})
+        if not emp_ids:
+            return hold_items
+
+        sites_by_emp_month = defaultdict(set)
+        fallback_sites_by_emp = defaultdict(set)
+
+        # 1. SalarySheetLine locations for the employee/month
+        for eid, bm, loc_sum, loc_txt, p_site_name in SalarySheetLine.objects.filter(
+            company=company, employee_id__in=emp_ids, is_deleted=False
+        ).values_list('employee_id', 'salary_sheet__month', 'locations_summary', 'locations_text', 'primary_site__name'):
+            eid_s = str(eid)
+            bm_s = (bm or '').strip()
+            names = []
+            if isinstance(loc_sum, list):
+                for entry in loc_sum:
+                    if isinstance(entry, dict) and entry.get('site_name'):
+                        names.append(str(entry['site_name']).strip())
+            if p_site_name:
+                names.append(str(p_site_name).strip())
+            if not names and loc_txt:
+                for part in str(loc_txt).split(','):
+                    clean_p = part.split('(')[0].strip()
+                    if clean_p:
+                        names.append(clean_p)
+            for nm in names:
+                if nm:
+                    if bm_s:
+                        sites_by_emp_month[(eid_s, bm_s)].add(nm)
+                    fallback_sites_by_emp[eid_s].add(nm)
+
+        # 2. DailyDutyPay worked attendance sites in relevant billing months
+        valid_months = sorted({
+            item['billing_month'] for item in hold_items
+            if item.get('billing_month') and len(str(item['billing_month'])) == 7 and '-' in str(item['billing_month'])
+        })
+        if valid_months:
+            try:
+                min_y, min_m = map(int, valid_months[0].split('-'))
+                max_y, max_m = map(int, valid_months[-1].split('-'))
+                min_dt = date(min_y, min_m, 1)
+                max_dt = date(max_y, max_m, calendar.monthrange(max_y, max_m)[1])
+                for eid, d_dt, s_name in DailyDutyPay.objects.filter(
+                    company=company, employee_id__in=emp_ids, is_deleted=False,
+                    site__isnull=False, duty_date__gte=min_dt, duty_date__lte=max_dt
+                ).values_list('employee_id', 'duty_date', 'site__name'):
+                    if s_name and d_dt:
+                        eid_s = str(eid)
+                        bm_s = d_dt.strftime('%Y-%m')
+                        clean_nm = str(s_name).strip()
+                        sites_by_emp_month[(eid_s, bm_s)].add(clean_nm)
+                        fallback_sites_by_emp[eid_s].add(clean_nm)
+            except Exception:
+                pass
+
+        # 3. Active / recent Deployment site fallback
+        for eid, s_name in Deployment.objects.filter(
+            company=company, employee_id__in=emp_ids, is_deleted=False, site__isnull=False
+        ).order_by('-status', '-start_date').values_list('employee_id', 'site__name'):
+            if s_name:
+                fallback_sites_by_emp[str(eid)].add(str(s_name).strip())
+
+        for item in hold_items:
+            eid_s = item.get('employee_id', '')
+            bm_s = (item.get('billing_month') or '').strip()
+            matched = sites_by_emp_month.get((eid_s, bm_s)) or fallback_sites_by_emp.get(eid_s) or set()
+            sorted_sites = sorted(s for s in matched if s)
+            item['sites'] = sorted_sites
+            item['locations_text'] = ', '.join(sorted_sites)
+        return hold_items
 
     @classmethod
     def get_active_holds(
@@ -90,6 +195,7 @@ class SalaryHoldService:
                 'designation_name': emp.designation.name if getattr(emp, 'designation', None) else '',
                 'billing_month': bm,
                 'status': h.status,
+                'held_days': float(h.held_days) if getattr(h, 'held_days', None) is not None else None,
                 'held_amount': float(h.held_amount or 0),
                 'reason': h.reason or 'Verification Pending',
                 'held_at': h.held_at.isoformat() if h.held_at else None,
@@ -132,7 +238,8 @@ class SalaryHoldService:
                 'designation_name': ln.designation_name or (emp.designation.name if getattr(emp, 'designation', None) else ''),
                 'billing_month': bm,
                 'status': SalaryHoldStatus.HELD,
-                'held_amount': float(ln.net_salary_payable or 0),
+                'held_days': float(ln.paid_shifts - (ln.partial_paid_days or 0)) if getattr(ln, 'partial_paid_days', 0) else None,
+                'held_amount': float(max(Decimal('0'), Decimal(str(ln.net_salary_payable or 0)) - Decimal(str(getattr(ln, 'partial_paid_amount', 0) or 0)))),
                 'reason': ln.stop_payment_reason or 'Salary On Hold',
                 'held_at': ln.updated_at.isoformat() if getattr(ln, 'updated_at', None) else None,
                 'held_by_name': None,
@@ -180,7 +287,7 @@ class SalaryHoldService:
                 'held_by_name': None,
             })
 
-        return holds
+        return cls._enrich_holds_with_sites(company, holds)
 
     @classmethod
     def get_all_holds(
@@ -232,6 +339,7 @@ class SalaryHoldService:
                     'designation_name': emp.designation.name if getattr(emp, 'designation', None) else '',
                     'billing_month': (h.billing_month or '').strip(),
                     'status': h.status,
+                    'held_days': float(h.held_days) if getattr(h, 'held_days', None) is not None else None,
                     'held_amount': float(h.held_amount or 0),
                     'reason': h.reason or '',
                     'held_at': h.held_at.isoformat() if h.held_at else None,
@@ -247,6 +355,7 @@ class SalaryHoldService:
                     'release_notes': h.release_notes or '',
                 })
 
+        cls._enrich_holds_with_sites(company, rows)
         all_held_now = active_holds if sf in ('ALL', 'HELD') else cls.get_active_holds(company, employee_id=employee_id, billing_month=billing_month)
         released_count = SalaryHold.objects.filter(
             company=company, is_deleted=False, status=SalaryHoldStatus.RELEASED
@@ -370,6 +479,7 @@ class SalaryHoldService:
         billing_month: str,
         reason: str = '',
         held_amount=None,
+        held_days=None,
     ) -> Dict[str, Any]:
         cls._ensure_salary_hold_table()
         from finance.models import SalaryHold, SalaryHoldStatus, SalarySheetLine, PayrollEmployeeFinanceSnapshot
@@ -402,6 +512,7 @@ class SalaryHoldService:
 
         clean_reason = (reason or '').strip() or 'Verification Pending'
         amt_dec = Decimal(str(held_amount or 0)).quantize(Decimal('0.01'))
+        days_dec = Decimal(str(held_days)).quantize(Decimal('0.01')) if held_days is not None else None
 
         existing = SalaryHold.objects.filter(
             company=company,
@@ -414,7 +525,9 @@ class SalaryHoldService:
             existing.reason = clean_reason
             if amt_dec > Decimal('0.00'):
                 existing.held_amount = amt_dec
-            existing.save(update_fields=['reason', 'held_amount', 'updated_at'])
+            if days_dec is not None:
+                existing.held_days = days_dec
+            existing.save(update_fields=['reason', 'held_amount', 'held_days', 'updated_at'])
             hold_obj = existing
         else:
             hold_obj = SalaryHold.objects.create(
@@ -422,6 +535,7 @@ class SalaryHoldService:
                 employee=emp,
                 billing_month=bm,
                 status=SalaryHoldStatus.HELD,
+                held_days=days_dec,
                 held_amount=amt_dec,
                 reason=clean_reason,
                 held_by=user,
@@ -444,6 +558,8 @@ class SalaryHoldService:
             'billing_month': bm,
             'status': SalaryHoldStatus.HELD,
             'is_on_hold': True,
+            'held_days': float(hold_obj.held_days) if hold_obj.held_days is not None else None,
+            'held_amount': float(hold_obj.held_amount or 0),
             'reason': hold_obj.reason,
         }
 

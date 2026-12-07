@@ -1108,6 +1108,13 @@ class EmployeeViewSet(TenantModelViewSet):
             daily_rate=data.get('daily_rate'),
             single_ot_rate=data.get('single_ot_rate'),
             double_ot_rate=data.get('double_ot_rate'),
+            house_rent_allowance=data.get('house_rent_allowance', 0),
+            conveyance_allowance=data.get('conveyance_allowance', 0),
+            maintenance_allowance=data.get('maintenance_allowance', 0),
+            disturbance_allowance=data.get('disturbance_allowance', 0),
+            income_tax=data.get('income_tax', 0),
+            eobi_amount=data.get('eobi_amount', 0),
+            preferred_payment_mode=data.get('preferred_payment_mode', ''),
             currency=curr_model,
             salary_structure=struct_model,
             reason=data.get('reason', ''),
@@ -1900,6 +1907,42 @@ class LeaveBalanceViewSet(TenantModelViewSet):
 class LeaveRequestViewSet(TenantModelViewSet):
     queryset = LeaveRequest.objects.select_related('employee', 'employment', 'leave_type', 'approved_by').all()
     serializer_class = LeaveRequestSerializer
+
+    def partial_update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        new_status = str(request.data.get('status') or '').upper().strip()
+        if new_status in ('APPROVED', 'REJECTED'):
+            instance.status = new_status
+            if new_status == 'APPROVED':
+                instance.approved_by = request.user
+                instance.approved_at = timezone.now()
+            else:
+                instance.rejection_reason = request.data.get('rejection_reason', '') or instance.rejection_reason
+            instance.save(update_fields=['status', 'approved_by', 'approved_at', 'rejection_reason', 'updated_at'])
+            return Response(self.get_serializer(instance).data)
+        return super().partial_update(request, *args, **kwargs)
+
+    @action(detail=True, methods=['post'], url_path='send-to-ceo')
+    def send_to_ceo(self, request, pk=None):
+        instance = self.get_object()
+        if instance.status != 'PENDING':
+            return Response({'detail': 'Only PENDING leave requests can be sent to CEO.'}, status=status.HTTP_400_BAD_REQUEST)
+        instance.send_to_ceo = True
+        instance.save(update_fields=['send_to_ceo', 'updated_at'])
+        return Response({'status': 'success', 'message': 'Leave request sent to CEO Executive Command for approval.', 'leave_request': self.get_serializer(instance).data})
+
+    @action(detail=True, methods=['post'], url_path='apply-to-attendance')
+    def apply_to_attendance(self, request, pk=None):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from hrm.services.indirect_staff_service import IndirectStaffService
+        instance = self.get_object()
+        try:
+            res = IndirectStaffService.apply_approved_leave_to_attendance(
+                company=instance.company, leave_request_id=str(instance.id), user=request.user
+            )
+            return Response(res)
+        except DjangoValidationError as exc:
+            return EmployeeViewSet._lifecycle_error_response(exc)
 
 class HolidayViewSet(TenantModelViewSet):
     queryset = Holiday.objects.all()
@@ -2730,3 +2773,101 @@ class FullAndFinalSettlementViewSet(TenantModelViewSet):
             'employee': EmployeeSerializer(employee).data,
             'history': EmploymentHistorySerializer(history).data,
         }, status=status.HTTP_200_OK)
+
+
+class IndirectStaffViewSet(viewsets.ViewSet):
+    """
+    HR Workspace APIs for Security Industry Indirect (Office/Management) Staff:
+    - Staff Attendance (P / A / L) with calendar-day salary proration
+    - Annual Leave Quotas with Jan 1 automatic renewal & zero carry-forward
+    """
+    permission_classes = [IsAuthenticated]
+
+    def _get_company(self, request):
+        from erp_core.middleware import get_current_company
+        from companies.models import Company
+        cid = get_current_company() or getattr(request.user, 'company_id', None)
+        return Company.objects.filter(id=cid).first()
+
+    @action(detail=False, methods=['get'], url_path='attendance')
+    def attendance(self, request):
+        from hrm.services.indirect_staff_service import IndirectStaffService
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context not found.'}, status=status.HTTP_400_BAD_REQUEST)
+        month_param = request.query_params.get('month')
+        return Response(IndirectStaffService.get_monthly_attendance_sheet(company, month_param))
+
+    @action(detail=False, methods=['post'], url_path='mark-attendance')
+    def mark_attendance(self, request):
+        from datetime import date as _date
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from hrm.services.indirect_staff_service import IndirectStaffService
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context not found.'}, status=status.HTTP_400_BAD_REQUEST)
+        emp_id = request.data.get('employee_id')
+        dt_str = request.data.get('attendance_date') or request.data.get('date')
+        st = request.data.get('status')
+        if not emp_id or not dt_str:
+            return Response({'detail': 'employee_id and attendance_date are required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            dt = _date.fromisoformat(str(dt_str)[:10])
+            res = IndirectStaffService.mark_attendance(
+                company=company,
+                employee_id=str(emp_id),
+                attendance_date=dt,
+                status=st,
+                user=request.user,
+                notes=request.data.get('notes', ''),
+            )
+            return Response(res)
+        except DjangoValidationError as exc:
+            return EmployeeViewSet._lifecycle_error_response(exc)
+
+    @action(detail=False, methods=['post'], url_path='bulk-mark-attendance')
+    def bulk_mark_attendance(self, request):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from hrm.services.indirect_staff_service import IndirectStaffService
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context not found.'}, status=status.HTTP_400_BAD_REQUEST)
+        entries = request.data.get('entries') or []
+        try:
+            return Response(IndirectStaffService.bulk_mark_attendance(company, entries, user=request.user))
+        except DjangoValidationError as exc:
+            return EmployeeViewSet._lifecycle_error_response(exc)
+
+    @action(detail=False, methods=['get'], url_path='leave-quotas')
+    def leave_quotas(self, request):
+        from hrm.services.indirect_staff_service import IndirectStaffService
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context not found.'}, status=status.HTTP_400_BAD_REQUEST)
+        year_param = request.query_params.get('year')
+        return Response({'year': int(year_param or timezone.localdate().year), 'results': IndirectStaffService.get_leave_quotas(company, year_param)})
+
+    @action(detail=False, methods=['post'], url_path='update-leave-quota')
+    def update_leave_quota(self, request):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from hrm.services.indirect_staff_service import IndirectStaffService
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context not found.'}, status=status.HTTP_400_BAD_REQUEST)
+        emp_id = request.data.get('employee_id')
+        year_val = request.data.get('year') or timezone.localdate().year
+        alloc = request.data.get('annual_allotment')
+        if not emp_id or alloc is None:
+            return Response({'detail': 'employee_id and annual_allotment are required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            return Response(
+                IndirectStaffService.update_leave_quota(
+                    company=company,
+                    employee_id=str(emp_id),
+                    year=int(year_val),
+                    annual_allotment=alloc,
+                    notes=request.data.get('notes', ''),
+                )
+            )
+        except DjangoValidationError as exc:
+            return EmployeeViewSet._lifecycle_error_response(exc)

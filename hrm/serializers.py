@@ -143,6 +143,36 @@ class EmployeeSerializer(BaseTenantSerializer):
     display_code = serializers.CharField(read_only=True)
     is_blacklisted = serializers.SerializerMethodField()
     doc_charges_status = serializers.SerializerMethodField()
+    active_compensation = serializers.SerializerMethodField()
+
+    def get_active_compensation(self, obj):
+        try:
+            comp = EmployeeSalaryAssignment.objects.filter(
+                company_id=obj.company_id,
+                employee=obj,
+                status='ACTIVE',
+                is_deleted=False,
+            ).order_by('-effective_from', '-created_at').first()
+            if not comp:
+                return None
+            return {
+                'id': str(comp.id),
+                'base_salary': float(comp.base_salary or 0),
+                'house_rent_allowance': float(comp.house_rent_allowance or 0),
+                'conveyance_allowance': float(comp.conveyance_allowance or 0),
+                'maintenance_allowance': float(comp.maintenance_allowance or 0),
+                'disturbance_allowance': float(comp.disturbance_allowance or 0),
+                'income_tax': float(comp.income_tax or 0),
+                'eobi_amount': float(comp.eobi_amount or 0),
+                'preferred_payment_mode': comp.preferred_payment_mode or '',
+                'single_ot_rate': float(comp.single_ot_rate or 0),
+                'double_ot_rate': float(comp.double_ot_rate or 0),
+                'effective_from': comp.effective_from.isoformat() if comp.effective_from else None,
+                'effective_to': comp.effective_to.isoformat() if comp.effective_to else None,
+                'notes': comp.notes or '',
+            }
+        except Exception:
+            return None
 
     class Meta:
         model = Employee
@@ -598,10 +628,41 @@ class LeaveBalanceSerializer(BaseTenantSerializer):
         read_only_fields = ['id', 'company', 'created_at', 'updated_at', 'is_deleted', 'remaining']
 
 class LeaveRequestSerializer(BaseTenantSerializer):
+    employee_name = serializers.SerializerMethodField()
+    employee_code = serializers.SerializerMethodField()
+    classification = serializers.CharField(source='employee.classification', read_only=True)
+    leave_type_name = serializers.CharField(source='leave_type.name', read_only=True)
+    approved_by_name = serializers.SerializerMethodField()
+
+    def get_employee_name(self, obj):
+        return f"{obj.employee.first_name} {obj.employee.last_name}".strip() if obj.employee else ''
+
+    def get_employee_code(self, obj):
+        if not obj.employee:
+            return ''
+        return obj.employee.previous_employee_code or obj.employee.employee_code or ''
+
+    def get_approved_by_name(self, obj):
+        if not obj.approved_by:
+            return ''
+        return obj.approved_by.get_full_name() or obj.approved_by.username or ''
+
     class Meta:
         model = LeaveRequest
         fields = '__all__'
-        read_only_fields = ['id', 'company', 'created_at', 'updated_at', 'is_deleted', 'status', 'approved_by', 'approved_at', 'rejection_reason']
+        read_only_fields = ['id', 'company', 'created_at', 'updated_at', 'is_deleted', 'status', 'approved_by', 'approved_at', 'rejection_reason', 'applied_to_attendance', 'applied_at']
+
+    def to_internal_value(self, data):
+        data = data.copy() if hasattr(data, 'copy') else dict(data)
+        if not data.get('requested_days') and data.get('start_date') and data.get('end_date'):
+            try:
+                from datetime import date
+                sd = date.fromisoformat(str(data['start_date'])[:10])
+                ed = date.fromisoformat(str(data['end_date'])[:10])
+                data['requested_days'] = max(1, (ed - sd).days + 1)
+            except Exception:
+                pass
+        return super().to_internal_value(data)
 
 class HolidaySerializer(BaseTenantSerializer):
     class Meta:
@@ -664,7 +725,10 @@ class EmployeeSalaryAssignmentSerializer(BaseTenantSerializer):
         model = EmployeeSalaryAssignment
         fields = [
             'id', 'company', 'employee', 'employment', 'salary_structure', 'currency',
-            'base_salary', 'effective_from', 'effective_to', 'status', 'notes',
+            'base_salary', 'house_rent_allowance', 'conveyance_allowance',
+            'maintenance_allowance', 'disturbance_allowance', 'income_tax', 'eobi_amount',
+            'preferred_payment_mode', 'single_ot_rate', 'double_ot_rate',
+            'effective_from', 'effective_to', 'status', 'notes',
             'created_at', 'updated_at', 'is_deleted'
         ]
         read_only_fields = ['id', 'company', 'created_at', 'updated_at', 'is_deleted']
@@ -856,7 +920,14 @@ class ChangeClassificationActionSerializer(serializers.Serializer):
 
 class ReviseSalaryActionSerializer(serializers.Serializer):
     base_salary = serializers.DecimalField(max_digits=12, decimal_places=2)
-    effective_date = serializers.DateField(required=False, default=date.today)
+    house_rent_allowance = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, default=0)
+    conveyance_allowance = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, default=0)
+    maintenance_allowance = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, default=0)
+    disturbance_allowance = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, default=0)
+    income_tax = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, default=0)
+    eobi_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, default=0)
+    preferred_payment_mode = serializers.CharField(max_length=50, required=False, allow_blank=True, default='')
+    effective_date = serializers.DateField(required=True)
     daily_rate = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, allow_null=True)
     single_ot_rate = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, default=0)
     double_ot_rate = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, default=0)

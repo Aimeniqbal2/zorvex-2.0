@@ -82,6 +82,10 @@ export const FullAndFinalWorkspace: React.FC = () => {
   const [fetchingData, setFetchingData] = useState(false);
   const [saving, setSaving] = useState(false);
   const [undoingId, setUndoingId] = useState<string | null>(null);
+  const [treasuryAccounts, setTreasuryAccounts] = useState<
+    Array<{ id: string; account_title: string; bank_name?: string; account_type?: string; current_balance?: number; is_active?: boolean }>
+  >([]);
+  const [treasuryAccountId, setTreasuryAccountId] = useState<string>('');
 
   // Loaded Metadata + Hold Guard
   const [empMeta, setEmpMeta] = useState<{
@@ -99,6 +103,14 @@ export const FullAndFinalWorkspace: React.FC = () => {
     already_discharged: boolean;
     active_holds: Array<{ billing_month: string; held_amount: number; reason: string }>;
     unpaid_months_breakdown: UnpaidMonthBreakdown[];
+    post_discharge_warning?: {
+      has_post_discharge_days: boolean;
+      days_count: number;
+      total_amount: number;
+      latest_date?: string | null;
+      months?: Array<{ month: string; days: number; amount: number }>;
+      message: string;
+    } | null;
     existing_settlement?: {
       id: string;
       settlement_number: string;
@@ -170,6 +182,23 @@ export const FullAndFinalWorkspace: React.FC = () => {
     loadHistory();
   }, [loadHistory]);
 
+  useEffect(() => {
+    apiClient
+      .get('/api/finance/bank-accounts/')
+      .then((res) => {
+        const list = Array.isArray(res.data) ? res.data : res.data?.results || [];
+        const active = list.filter((b: any) => b.is_active !== false);
+        const usable = active.length > 0 ? active : list;
+        setTreasuryAccounts(usable);
+        if (usable.length > 0) {
+          setTreasuryAccountId((prev) => prev || usable[0].id);
+        }
+      })
+      .catch(() => {
+        setTreasuryAccounts([]);
+      });
+  }, []);
+
   const handleGetData = async (empIdOverride?: string) => {
     const eid = empIdOverride || selectedEmpId;
     if (!eid) {
@@ -198,6 +227,7 @@ export const FullAndFinalWorkspace: React.FC = () => {
         already_discharged: Boolean(d.already_discharged),
         active_holds: d.active_holds || [],
         unpaid_months_breakdown: d.unpaid_months_breakdown || [],
+        post_discharge_warning: d.post_discharge_warning || null,
         existing_settlement: d.existing_settlement || null,
       });
       if (d.date_of_discharge) {
@@ -307,6 +337,7 @@ export const FullAndFinalWorkspace: React.FC = () => {
         document_charges_deduction: num(form.document_charges_deduction),
         reason_for_discharge: form.reason_for_discharge.trim(),
         notes: form.notes.trim(),
+        treasury_account_id: treasuryAccountId || undefined,
       });
       const saved: CompletedSettlementRecord = res.data?.settlement;
       useToastStore.getState().success(
@@ -658,6 +689,26 @@ export const FullAndFinalWorkspace: React.FC = () => {
                 )}
               </div>
             )}
+
+            {empMeta?.post_discharge_warning?.has_post_discharge_days && (
+              <div
+                style={{
+                  marginTop: '12px',
+                  padding: '10px 14px',
+                  borderRadius: '8px',
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  border: '1px solid #d97706',
+                  color: '#92400e',
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                }}
+              >
+                <div style={{ fontWeight: 700, marginBottom: '2px' }}>
+                  ⚠ Post-Discharge Duty Days Detected (Excluded From Full &amp; Final)
+                </div>
+                <div>{empMeta.post_discharge_warning.message}</div>
+              </div>
+            )}
           </div>
 
           {/* Unpaid Months Breakdown (Modern Zorvex Enhancement) */}
@@ -931,16 +982,35 @@ export const FullAndFinalWorkspace: React.FC = () => {
               alignItems: 'center',
             }}
           >
-            <div>
-              <label style={labelStyle}>Reason For Discharge *</label>
-              <input
-                type="text"
-                required
-                placeholder="e.g. Resigned / Returned from suspension — all uniform & kit cleared"
-                value={form.reason_for_discharge}
-                onChange={(e) => setForm({ ...form, reason_for_discharge: e.target.value })}
-                style={inputStyle}
-              />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div>
+                <label style={labelStyle}>Reason For Discharge *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Resigned / Returned from suspension — all uniform & kit cleared"
+                  value={form.reason_for_discharge}
+                  onChange={(e) => setForm({ ...form, reason_for_discharge: e.target.value })}
+                  style={inputStyle}
+                />
+              </div>
+              {treasuryAccounts.length > 0 && (
+                <div>
+                  <label style={labelStyle}>Deduct F&amp;F Payment From (Finance Treasury Account)</label>
+                  <select
+                    value={treasuryAccountId}
+                    onChange={(e) => setTreasuryAccountId(e.target.value)}
+                    style={inputStyle}
+                  >
+                    {treasuryAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.account_title} ({acc.bank_name || acc.account_type || 'Treasury'}) — Bal: PKR{' '}
+                        {Number(acc.current_balance || 0).toLocaleString()}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
             <div

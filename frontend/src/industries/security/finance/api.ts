@@ -3704,6 +3704,25 @@ export interface LiveAttendanceEmployeeSalaryRow {
     account_number?: string;
     wallet_provider?: string;
   } | null;
+  partial_paid_days?: number;
+  partial_paid_amount?: number;
+  remaining_days?: number;
+  remaining_net_salary?: number;
+  eobi_deduction_enabled?: boolean;
+  eobi_potential_amount?: number;
+  admin_charges_deduction_enabled?: boolean;
+  admin_potential_amount?: number;
+  insurance_deduction_enabled?: boolean;
+  insurance_potential_amount?: number;
+  held_days?: number | null;
+  held_amount?: number;
+  is_fnf_settled?: boolean;
+  fnf_settlement_number?: string;
+  fnf_net_paid?: number;
+  fnf_date_of_discharge?: string | null;
+  fnf_settled_months?: string[];
+  post_discharge_days?: number;
+  post_discharge_warning?: string;
 }
 
 export interface LiveAttendanceSalariesResponse {
@@ -3764,11 +3783,17 @@ export async function payGuardSalaries(data: {
   payment_reference?: string;
   payment_provider?: string;
   notes?: string;
+  pay_days?: number;
+  hold_days?: number;
+  hold_reason?: string;
+  deduction_overrides?: Record<string, boolean>;
 }): Promise<{
   success: boolean;
   paid_count: number;
   total_disbursed: number;
   batch_numbers: string[];
+  voucher_number?: string;
+  held_info?: any;
   message: string;
 }> {
   const resp = await axios.post(`${API_BASE}/payroll-integrations/pay-guard-salaries/`, data, getAuthHeaders());
@@ -3818,12 +3843,21 @@ export interface LiveSalarySheetRow {
   doc_charges_paid: boolean;
   eobi_amount: number;
   eobi_enabled: boolean;
+  eobi_default_enabled?: boolean;
+  eobi_removed?: boolean;
+  eobi_potential_amount?: number;
   admin_charges: number;
   admin_charges_enabled: boolean;
+  admin_default_enabled?: boolean;
+  admin_removed?: boolean;
+  admin_potential_amount?: number;
   fine_amount: number;
   manual_fine_amount: number;
   insurance_amount: number;
   insurance_enabled: boolean;
+  insurance_default_enabled?: boolean;
+  insurance_removed?: boolean;
+  insurance_potential_amount?: number;
   advance_amount: number;
   outstanding_advance: number;
   other_deductions: number;
@@ -3839,6 +3873,12 @@ export interface LiveSalarySheetRow {
   cnic_issue_date?: string | null;
   sheet_line_payment_status?: 'PAID' | 'UNPAID' | null;
   is_paid_in_sheet?: boolean;
+  partial_paid_days?: number;
+  partial_paid_amount?: number;
+  is_fnf_settled?: boolean;
+  fnf_settlement_number?: string;
+  fnf_paid_amount?: number;
+  post_discharge_days?: number;
 }
 
 export interface CompanyBrandingInfo {
@@ -3910,9 +3950,12 @@ export interface SalarySheetLineItem {
   gross_salary_payable: number | string;
   doc_charges: number | string;
   eobi_amount: number | string;
+  eobi_deduction_enabled?: boolean;
   admin_charges: number | string;
+  admin_charges_deduction_enabled?: boolean;
   fine_amount: number | string;
   insurance_amount: number | string;
+  insurance_deduction_enabled?: boolean;
   advance_amount: number | string;
   other_deductions: number | string;
   total_deduction: number | string;
@@ -3927,6 +3970,11 @@ export interface SalarySheetLineItem {
   payment_reference: string;
   is_stop_payment: boolean;
   stop_payment_reason: string;
+  partial_paid_days?: number | string;
+  partial_paid_amount?: number | string;
+  is_fnf_settled?: boolean;
+  fnf_settlement_number?: string;
+  fnf_paid_amount?: number | string;
 }
 
 export interface SalarySheetItem {
@@ -3995,6 +4043,9 @@ export async function updateSalaryDraftLine(data: {
   employee_id: string;
   four_hrs_ot_enabled?: boolean;
   site_allowance_enabled?: boolean;
+  eobi_deduction_enabled?: boolean | null;
+  admin_charges_deduction_enabled?: boolean | null;
+  insurance_deduction_enabled?: boolean | null;
   fine_amount?: number;
   payment_mode_id?: string | null;
   mode_of_payment?: string;
@@ -4046,8 +4097,12 @@ export async function paySalarySheetLines(
     payment_date?: string;
     payment_reference?: string;
     notes?: string;
+    pay_days?: number;
+    hold_days?: number;
+    hold_reason?: string;
+    deduction_overrides?: Record<string, boolean>;
   }
-): Promise<{ success: boolean; paid_count: number; total_disbursed: number; voucher_number: string; message: string }> {
+): Promise<{ success: boolean; paid_count: number; total_disbursed: number; voucher_number: string; held_info?: any; message: string }> {
   const resp = await axios.post(`${API_BASE}/salary-sheets/${sheetId}/pay/`, data, getAuthHeaders());
   return resp.data;
 }
@@ -4070,6 +4125,9 @@ export interface SalaryHoldItem {
   billing_month: string;
   status: 'HELD' | 'RELEASED';
   held_amount: number;
+  held_days?: number | null;
+  sites?: string[];
+  locations_text?: string;
   reason: string;
   held_at?: string | null;
   held_by_name?: string | null;
@@ -4099,6 +4157,7 @@ export async function placeSalaryHold(data: {
   billing_month: string;
   reason?: string;
   held_amount?: number;
+  held_days?: number;
 }): Promise<{ success: boolean; is_on_hold: boolean; status: string; reason?: string }> {
   const resp = await axios.post(`${API_BASE}/salary-holds/place/`, data, getAuthHeaders());
   return resp.data;

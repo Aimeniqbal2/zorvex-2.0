@@ -12,12 +12,13 @@ interface LeaveRequestModalProps {
 }
 
 export const LeaveRequestModal: React.FC<LeaveRequestModalProps> = ({ isOpen, onClose, onSave, leaveRequest }) => {
-    const [formData, setFormData] = useState<Partial<LeaveRequest>>({
+    const [formData, setFormData] = useState<Partial<LeaveRequest> & { send_to_ceo?: boolean }>({
         employee: '',
         leave_type: '',
         start_date: '',
         end_date: '',
         reason: '',
+        send_to_ceo: true,
     });
     const [employees, setEmployees] = useState<Employee[]>([]);
     const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
@@ -40,6 +41,7 @@ export const LeaveRequestModal: React.FC<LeaveRequestModalProps> = ({ isOpen, on
                 start_date: '',
                 end_date: '',
                 reason: '',
+                send_to_ceo: true,
             });
         }
         setError(null);
@@ -157,6 +159,17 @@ export const LeaveRequestModal: React.FC<LeaveRequestModalProps> = ({ isOpen, on
                         className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500" 
                     />
                 </div>
+
+                {!leaveRequest && (
+                    <label className="flex items-center space-x-2 text-sm text-gray-700 cursor-pointer">
+                        <input
+                            type="checkbox"
+                            checked={Boolean(formData.send_to_ceo ?? true)}
+                            onChange={(e) => setFormData((prev) => ({ ...prev, send_to_ceo: e.target.checked }))}
+                        />
+                        <span>Send to CEO (Executive Command) for Approval</span>
+                    </label>
+                )}
 
                 <div className="flex justify-end space-x-2 pt-4 border-t">
                     <Button type="button" variant="ghost" onClick={onClose} disabled={loading}>Cancel</Button>

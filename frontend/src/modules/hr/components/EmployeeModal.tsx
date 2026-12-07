@@ -152,7 +152,22 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     const [isSubmittingTraining, setIsSubmittingTraining] = useState(false);
     const trainingCertFileInputRef = useRef<HTMLInputElement>(null);
 
-    const [compData, setCompData] = useState({ base_salary: '35000.00', single_ot_rate: '200.00', double_ot_rate: '400.00', effective_from: new Date().toISOString().split('T')[0] });
+    const [compData, setCompData] = useState({
+        base_salary: '35000.00',
+        house_rent_allowance: '0.00',
+        conveyance_allowance: '0.00',
+        maintenance_allowance: '0.00',
+        disturbance_allowance: '0.00',
+        income_tax: '0.00',
+        eobi_amount: '0.00',
+        preferred_payment_mode: '',
+        single_ot_rate: '200.00',
+        double_ot_rate: '400.00',
+        effective_from: new Date().toISOString().split('T')[0],
+    });
+    const [compDirty, setCompDirty] = useState(false);
+    const [savingComp, setSavingComp] = useState(false);
+    const [salaryHistory, setSalaryHistory] = useState<any[]>([]);
 
     // Real-time Field Validation & Uniqueness States
     const [codeDuplicateError, setCodeDuplicateError] = useState<string | null>(null);
@@ -202,6 +217,37 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             setPhotoError(false);
             setPhotoFallback(false);
             setDeploymentsLoaded(false);
+            const ac = (employee as any).active_compensation;
+            if (ac) {
+                setCompData({
+                    base_salary: String(ac.base_salary ?? '0'),
+                    house_rent_allowance: String(ac.house_rent_allowance ?? '0'),
+                    conveyance_allowance: String(ac.conveyance_allowance ?? '0'),
+                    maintenance_allowance: String(ac.maintenance_allowance ?? '0'),
+                    disturbance_allowance: String(ac.disturbance_allowance ?? '0'),
+                    income_tax: String(ac.income_tax ?? '0'),
+                    eobi_amount: String(ac.eobi_amount ?? '0'),
+                    preferred_payment_mode: ac.preferred_payment_mode || '',
+                    single_ot_rate: String(ac.single_ot_rate ?? '0'),
+                    double_ot_rate: String(ac.double_ot_rate ?? '0'),
+                    effective_from: ac.effective_from || new Date().toISOString().split('T')[0],
+                });
+            } else {
+                setCompData({
+                    base_salary: '0',
+                    house_rent_allowance: '0',
+                    conveyance_allowance: '0',
+                    maintenance_allowance: '0',
+                    disturbance_allowance: '0',
+                    income_tax: '0',
+                    eobi_amount: '0',
+                    preferred_payment_mode: '',
+                    single_ot_rate: '200.00',
+                    double_ot_rate: '400.00',
+                    effective_from: employee?.hire_date || new Date().toISOString().split('T')[0],
+                });
+            }
+            setCompDirty(false);
             fetchChildData(employee.id);
         } else {
             setFormData({
@@ -269,6 +315,21 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             setActiveDeployments([]);
             setDeploymentHistory([]);
             setDeploymentsLoaded(false);
+            setSalaryHistory([]);
+            setCompData({
+                base_salary: '0',
+                house_rent_allowance: '0',
+                conveyance_allowance: '0',
+                maintenance_allowance: '0',
+                disturbance_allowance: '0',
+                income_tax: '0',
+                eobi_amount: '0',
+                preferred_payment_mode: '',
+                single_ot_rate: '200.00',
+                double_ot_rate: '400.00',
+                effective_from: new Date().toISOString().split('T')[0],
+            });
+            setCompDirty(false);
         }
         setError(null);
         setCodeDuplicateError(null);
@@ -318,6 +379,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                 apiClient.get(`/api/hrm/employee-documents/?employee=${empId}`),
                 apiClient.get(`/api/hrm/employee-references/?employee=${empId}`),
                 apiClient.get(`/api/hrm/employee-trainings/?employee=${empId}`),
+                apiClient.get(`/api/hrm/employee-salary-assignments/?employee=${empId}`).catch(() => ({ data: [] })),
             ];
             if (isSecurity) {
                 promises.push(apiClient.get(`/api/hrm/employees/${empId}/deployments/`).catch(() => ({ data: { current: null, active_deployments: [], history: [] } })));
@@ -328,11 +390,12 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             setDocumentsList(results[1].data.results || results[1].data || []);
             setReferencesList(results[2].data.results || results[2].data || []);
             setTrainingsList(results[3].data.results || results[3].data || []);
-            if (isSecurity && results[4]) {
-                const activeList = results[4].data?.active_deployments || (results[4].data?.current ? [results[4].data.current] : []);
-                setCurrentDeployment(results[4].data?.current || activeList[0] || null);
+            setSalaryHistory(results[4].data.results || results[4].data || []);
+            if (isSecurity && results[5]) {
+                const activeList = results[5].data?.active_deployments || (results[5].data?.current ? [results[5].data.current] : []);
+                setCurrentDeployment(results[5].data?.current || activeList[0] || null);
                 setActiveDeployments(activeList);
-                setDeploymentHistory(results[4].data?.history || []);
+                setDeploymentHistory(results[5].data?.history || []);
                 setDeploymentsLoaded(true);
             } else {
                 setCurrentDeployment(null);
@@ -340,8 +403,8 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                 setDeploymentHistory([]);
                 setDeploymentsLoaded(true);
             }
-            if (isSecurity && results[5]) {
-                setOperationalSites(results[5].data || []);
+            if (isSecurity && results[6]) {
+                setOperationalSites(results[6].data || []);
             }
         } catch (e) {
             console.error("Failed to load employee details", e);
@@ -794,6 +857,37 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                     createdEmpId = res.data?.id;
                     useToastStore.getState().success('New employee registered successfully!');
                 }
+            }
+
+            const shouldPersistComp =
+                compDirty ||
+                (!employee?.id && formData.classification === 'INDIRECT' && Number(compData.base_salary || 0) > 0);
+            if (shouldPersistComp && !compData.effective_from) {
+                const effErr = 'Effective Date is mandatory when setting or updating Compensation.';
+                setError(effErr);
+                useToastStore.getState().error(effErr);
+                setActiveModalTab('COMPENSATION');
+                setLoading(false);
+                return;
+            }
+
+            const targetEmpId = employee?.id || createdEmpId;
+            if (targetEmpId && shouldPersistComp) {
+                await apiClient.post(`/api/hrm/employees/${targetEmpId}/revise-salary/`, {
+                    base_salary: Number(compData.base_salary || 0),
+                    house_rent_allowance: Number(compData.house_rent_allowance || 0),
+                    conveyance_allowance: Number(compData.conveyance_allowance || 0),
+                    maintenance_allowance: Number(compData.maintenance_allowance || 0),
+                    disturbance_allowance: Number(compData.disturbance_allowance || 0),
+                    income_tax: Number(compData.income_tax || 0),
+                    eobi_amount: Number(compData.eobi_amount || 0),
+                    preferred_payment_mode: compData.preferred_payment_mode || '',
+                    single_ot_rate: Number(compData.single_ot_rate || 0),
+                    double_ot_rate: Number(compData.double_ot_rate || 0),
+                    effective_date: compData.effective_from,
+                    reason: 'Compensation updated via HR Employee Info',
+                });
+                setCompDirty(false);
             }
 
             // Auto-persist Next of Kin for newly registered employee
@@ -2576,20 +2670,193 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
 
                     {/* TAB 6: COMPENSATION */}
                     {activeModalTab === 'COMPENSATION' && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                             <div className="modal-form-card">
-                                <div className="modal-form-card-title">
-                                    <i className="bx bx-money"></i> Salary Structure & Overtime Baselines
+                                <div className="modal-form-card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <span><i className="bx bx-money"></i> Salary Structure, Allowances &amp; Effective Date</span>
+                                    {employee?.id && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="primary"
+                                            loading={savingComp}
+                                            onClick={async () => {
+                                                if (!compData.effective_from) {
+                                                    useToastStore.getState().error('Effective Date is required.');
+                                                    return;
+                                                }
+                                                setSavingComp(true);
+                                                try {
+                                                    await apiClient.post(`/api/hrm/employees/${employee.id}/revise-salary/`, {
+                                                        base_salary: Number(compData.base_salary || 0),
+                                                        house_rent_allowance: Number(compData.house_rent_allowance || 0),
+                                                        conveyance_allowance: Number(compData.conveyance_allowance || 0),
+                                                        maintenance_allowance: Number(compData.maintenance_allowance || 0),
+                                                        disturbance_allowance: Number(compData.disturbance_allowance || 0),
+                                                        income_tax: Number(compData.income_tax || 0),
+                                                        eobi_amount: Number(compData.eobi_amount || 0),
+                                                        preferred_payment_mode: compData.preferred_payment_mode || '',
+                                                        single_ot_rate: Number(compData.single_ot_rate || 0),
+                                                        double_ot_rate: Number(compData.double_ot_rate || 0),
+                                                        effective_date: compData.effective_from,
+                                                        reason: 'Compensation updated via Compensation tab',
+                                                    });
+                                                    setCompDirty(false);
+                                                    useToastStore.getState().success(`Compensation saved effective ${compData.effective_from}!`);
+                                                    await fetchChildData(employee.id);
+                                                    onSave();
+                                                } catch (err: any) {
+                                                    useToastStore.getState().error(err?.response?.data?.detail || 'Failed to update compensation.');
+                                                } finally {
+                                                    setSavingComp(false);
+                                                }
+                                            }}
+                                        >
+                                            Save / Update Compensation
+                                        </Button>
+                                    )}
                                 </div>
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '16px' }}>
-                                    <Input label="Base Monthly Salary (PKR)" value={compData.base_salary} onChange={e => setCompData({ ...compData, base_salary: e.target.value })} placeholder="e.g. 35000" />
-                                    <Input label="Effective Date" type="date" value={compData.effective_from} onChange={e => setCompData({ ...compData, effective_from: e.target.value })} />
+
+                                <div style={{ padding: '10px 12px', borderRadius: '8px', background: 'rgba(2, 132, 199, 0.08)', border: '1px solid rgba(2, 132, 199, 0.25)', fontSize: '12.5px', color: '#0369a1', marginBottom: '14px' }}>
+                                    <strong>Effective Date Rule:</strong> Every salary start or revision requires an Effective Date. Per-day Staff Attendance &amp; Indirect Salary Sheet automatically prorate each day by the active compensation effective on that date.
                                 </div>
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-                                    <Input label="Single Overtime Hourly Rate (PKR)" value={compData.single_ot_rate} onChange={e => setCompData({ ...compData, single_ot_rate: e.target.value })} placeholder="e.g. 150" />
-                                    <Input label="Double Overtime Hourly Rate (PKR)" value={compData.double_ot_rate} onChange={e => setCompData({ ...compData, double_ot_rate: e.target.value })} placeholder="e.g. 300" />
+
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '14px', marginBottom: '14px' }}>
+                                    <Input
+                                        label="Basic Salary (PKR) *"
+                                        type="number"
+                                        value={compData.base_salary}
+                                        onChange={e => { setCompDirty(true); setCompData({ ...compData, base_salary: e.target.value }); }}
+                                        placeholder="e.g. 55000"
+                                    />
+                                    <Input
+                                        label="Effective Date *"
+                                        type="date"
+                                        required
+                                        value={compData.effective_from}
+                                        onChange={e => { setCompDirty(true); setCompData({ ...compData, effective_from: e.target.value }); }}
+                                    />
+                                    <Input
+                                        label="Mode of Payment (e.g. HBL / Chq / Cash)"
+                                        value={compData.preferred_payment_mode}
+                                        onChange={e => { setCompDirty(true); setCompData({ ...compData, preferred_payment_mode: e.target.value }); }}
+                                        placeholder="HBL / Chq / Cash"
+                                    />
                                 </div>
+
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '14px', marginBottom: '14px' }}>
+                                    <Input
+                                        label="House Rent Allowance"
+                                        type="number"
+                                        value={compData.house_rent_allowance}
+                                        onChange={e => { setCompDirty(true); setCompData({ ...compData, house_rent_allowance: e.target.value }); }}
+                                    />
+                                    <Input
+                                        label="Conveyance Allowance"
+                                        type="number"
+                                        value={compData.conveyance_allowance}
+                                        onChange={e => { setCompDirty(true); setCompData({ ...compData, conveyance_allowance: e.target.value }); }}
+                                    />
+                                    <Input
+                                        label="Maintenance Allowance"
+                                        type="number"
+                                        value={compData.maintenance_allowance}
+                                        onChange={e => { setCompDirty(true); setCompData({ ...compData, maintenance_allowance: e.target.value }); }}
+                                    />
+                                    <Input
+                                        label="Disturbance Allowance"
+                                        type="number"
+                                        value={compData.disturbance_allowance}
+                                        onChange={e => { setCompDirty(true); setCompData({ ...compData, disturbance_allowance: e.target.value }); }}
+                                    />
+                                </div>
+
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '14px', marginBottom: '14px' }}>
+                                    <Input
+                                        label="Income Tax (Monthly Ded.)"
+                                        type="number"
+                                        value={compData.income_tax}
+                                        onChange={e => { setCompDirty(true); setCompData({ ...compData, income_tax: e.target.value }); }}
+                                    />
+                                    <Input
+                                        label="EOBI (Monthly Ded.)"
+                                        type="number"
+                                        value={compData.eobi_amount}
+                                        onChange={e => { setCompDirty(true); setCompData({ ...compData, eobi_amount: e.target.value }); }}
+                                    />
+                                    <Input
+                                        label="Single OT Hourly Rate"
+                                        type="number"
+                                        value={compData.single_ot_rate}
+                                        onChange={e => { setCompDirty(true); setCompData({ ...compData, single_ot_rate: e.target.value }); }}
+                                    />
+                                    <Input
+                                        label="Double OT Hourly Rate"
+                                        type="number"
+                                        value={compData.double_ot_rate}
+                                        onChange={e => { setCompDirty(true); setCompData({ ...compData, double_ot_rate: e.target.value }); }}
+                                    />
+                                </div>
+
+                                {(() => {
+                                    const grossPkg =
+                                        Number(compData.base_salary || 0) +
+                                        Number(compData.house_rent_allowance || 0) +
+                                        Number(compData.conveyance_allowance || 0) +
+                                        Number(compData.maintenance_allowance || 0) +
+                                        Number(compData.disturbance_allowance || 0);
+                                    const stdDed = Number(compData.income_tax || 0) + Number(compData.eobi_amount || 0);
+                                    return (
+                                        <div style={{ display: 'flex', gap: '18px', flexWrap: 'wrap', padding: '10px 14px', borderRadius: '8px', background: 'var(--color-surface-secondary)', border: '1px solid var(--color-border)', fontSize: '13px' }}>
+                                            <div>Gross Monthly Package: <strong>PKR {grossPkg.toLocaleString()}</strong></div>
+                                            <div>Tax + EOBI: <strong style={{ color: '#dc2626' }}>PKR {stdDed.toLocaleString()}</strong></div>
+                                            <div>Est. Monthly Net (Full Month): <strong style={{ color: '#059669' }}>PKR {(grossPkg - stdDed).toLocaleString()}</strong></div>
+                                        </div>
+                                    );
+                                })()}
                             </div>
+
+                            {salaryHistory.length > 0 && (
+                                <div className="modal-form-card">
+                                    <div className="modal-form-card-title">
+                                        <i className="bx bx-history"></i> Effective Compensation History
+                                    </div>
+                                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+                                        <thead>
+                                            <tr style={{ background: 'var(--color-surface-secondary)', textAlign: 'left', borderBottom: '1px solid var(--color-border)' }}>
+                                                <th style={{ padding: '6px 8px' }}>Effective From</th>
+                                                <th style={{ padding: '6px 8px' }}>Effective To</th>
+                                                <th style={{ padding: '6px 8px', textAlign: 'right' }}>Basic</th>
+                                                <th style={{ padding: '6px 8px', textAlign: 'right' }}>Allowances</th>
+                                                <th style={{ padding: '6px 8px', textAlign: 'right' }}>Tax + EOBI</th>
+                                                <th style={{ padding: '6px 8px' }}>Mode</th>
+                                                <th style={{ padding: '6px 8px' }}>Status</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {salaryHistory.map((h: any) => {
+                                                const allow =
+                                                    Number(h.house_rent_allowance || 0) +
+                                                    Number(h.conveyance_allowance || 0) +
+                                                    Number(h.maintenance_allowance || 0) +
+                                                    Number(h.disturbance_allowance || 0);
+                                                const taxEobi = Number(h.income_tax || 0) + Number(h.eobi_amount || 0);
+                                                return (
+                                                    <tr key={h.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
+                                                        <td style={{ padding: '6px 8px', fontWeight: 600 }}>{h.effective_from}</td>
+                                                        <td style={{ padding: '6px 8px' }}>{h.effective_to || 'Current'}</td>
+                                                        <td style={{ padding: '6px 8px', textAlign: 'right' }}>PKR {Number(h.base_salary || 0).toLocaleString()}</td>
+                                                        <td style={{ padding: '6px 8px', textAlign: 'right' }}>PKR {allow.toLocaleString()}</td>
+                                                        <td style={{ padding: '6px 8px', textAlign: 'right', color: '#dc2626' }}>PKR {taxEobi.toLocaleString()}</td>
+                                                        <td style={{ padding: '6px 8px' }}>{h.preferred_payment_mode || '-'}</td>
+                                                        <td style={{ padding: '6px 8px' }}>{h.status}</td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
                         </div>
                     )}
 

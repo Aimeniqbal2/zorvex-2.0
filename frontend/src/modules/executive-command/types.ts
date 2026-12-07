@@ -79,7 +79,7 @@ export interface Trajectory12mItem {
 
 export interface ApprovalsQueueItem {
     id: string;
-    category: 'PROCUREMENT' | 'TEMPORARY_SERVICE' | 'ADVANCE';
+    category: 'PROCUREMENT' | 'TEMPORARY_SERVICE' | 'ADVANCE' | 'LEAVE_REQUEST';
     category_label: string;
     icon: string;
     reference_number: string;
