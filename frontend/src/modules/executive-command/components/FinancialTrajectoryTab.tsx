@@ -245,6 +245,7 @@ export const FinancialTrajectoryTab: React.FC<FinancialTrajectoryTabProps> = ({ 
                         </tbody>
                     </table>
                 </div>
+                )}
             </div>
         </div>
     );
