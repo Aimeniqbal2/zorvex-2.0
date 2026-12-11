@@ -87,6 +87,7 @@ class SecurityInventoryService:
         client=None,
         purpose: str = '',
         expected_return_date: date = None,
+        effective_date: date = None,
         issue_condition: str = 'Good',
         notes: str = '',
         user=None,
@@ -193,6 +194,11 @@ class SecurityInventoryService:
         if current_stock < qty:
             raise ValidationError({'quantity': f"Insufficient stock in {warehouse.name}. Available: {current_stock}, Requested: {qty}."})
 
+        if expected_return_date == '':
+            expected_return_date = None
+        if effective_date == '':
+            effective_date = None
+
         # 1. Create Custody record
         issue = EquipmentIssue.objects.create(
             company_id=comp_id,
@@ -212,6 +218,12 @@ class SecurityInventoryService:
             status=EquipmentIssueStatus.ISSUED,
             issued_by=user
         )
+
+        if effective_date:
+            eff_d = effective_date if isinstance(effective_date, date) else date.fromisoformat(str(effective_date))
+            eff_dt = timezone.make_aware(datetime.combine(eff_d, datetime.min.time().replace(hour=12)))
+            EquipmentIssue.objects.filter(pk=issue.pk).update(issued_at=eff_dt)
+            issue.refresh_from_db()
 
         # 2. Execute Universal Stock Movement
         mov_type = 'EMPLOYEE_ISSUE' if custody_type == EquipmentCustodyType.EMPLOYEE else 'SITE_ISSUE'
@@ -235,6 +247,43 @@ class SecurityInventoryService:
 
     @classmethod
     @transaction.atomic
+    def bulk_issue_equipment(
+        cls,
+        company,
+        store_id,
+        items: list,
+        custody_type: str = EquipmentCustodyType.EMPLOYEE,
+        employee_id=None,
+        site_id=None,
+        effective_date: date = None,
+        purpose: str = '',
+        notes: str = '',
+        user=None,
+    ) -> list:
+        created_issues = []
+        for entry in items:
+            merged_notes = entry.get('notes') or notes or ''
+            iss = cls.issue_equipment(
+                company=company,
+                user=user,
+                store_id=store_id,
+                item_id=entry.get('item_id'),
+                custody_type=custody_type,
+                employee_id=employee_id,
+                site_id=site_id,
+                serial_number=entry.get('serial_number'),
+                quantity=entry.get('quantity', 1),
+                expected_return_date=entry.get('expected_return_date'),
+                effective_date=effective_date,
+                purpose=purpose,
+                condition=entry.get('condition', 'GOOD'),
+                notes=merged_notes,
+            )
+            created_issues.append(iss)
+        return created_issues
+
+    @classmethod
+    @transaction.atomic
     def return_equipment(
         cls,
         company,
@@ -246,6 +295,8 @@ class SecurityInventoryService:
         issue_id=None,
         store_id=None,
         condition=None,
+        return_quantity=None,
+        effective_date: date = None,
         authorization_code=None,
         **kwargs
     ) -> EquipmentIssue:
@@ -284,34 +335,78 @@ class SecurityInventoryService:
         # Controlled equipment authorization check
         cls.check_controlled_authorization(issue.item, store=target_store, user=user)
 
-        # 1. Update Custody record
-        issue.status = EquipmentIssueStatus.RETURNED
-        issue.returned_at = timezone.now()
-        issue.returned_by = user
-        issue.return_condition = return_condition or 'Good'
-        if notes:
-            issue.notes = f"{issue.notes}\nReturn Notes: {notes}".strip()
-        issue.save()
+        if effective_date and effective_date != '':
+            eff_d = effective_date if isinstance(effective_date, date) else date.fromisoformat(str(effective_date))
+            ret_dt = timezone.make_aware(datetime.combine(eff_d, datetime.min.time().replace(hour=12)))
+        else:
+            ret_dt = timezone.now()
 
-        # 2. Execute Universal Stock Movement
+        ret_qty = Decimal(str(return_quantity)) if return_quantity not in (None, '') else issue.quantity
+        if ret_qty <= Decimal('0.00'):
+            raise ValidationError({'return_quantity': 'Return quantity must be greater than zero.'})
+        if ret_qty > issue.quantity:
+            raise ValidationError({'return_quantity': f"Cannot return {ret_qty}; only {issue.quantity} issued."})
+
+        is_partial = (ret_qty < issue.quantity) and not issue.item_serial
         mov_type = 'EMPLOYEE_RETURN' if issue.custody_type == EquipmentCustodyType.EMPLOYEE else 'SITE_RETURN'
         serial_list = [issue.item_serial.serial_number] if issue.item_serial else None
         custodian_desc = f"Employee {issue.employee.first_name} {issue.employee.last_name}" if issue.employee else f"Site {issue.site.name}"
-        ref = f"EQP-RET-{issue.id}"
 
+        if is_partial:
+            issue.quantity = issue.quantity - ret_qty
+            if notes:
+                issue.notes = f"{issue.notes}\nPartial Return ({ret_qty} on {ret_dt.date()}): {notes}".strip()
+            issue.save()
+
+            returned_rec = EquipmentIssue.objects.create(
+                company_id=comp_id,
+                custody_type=issue.custody_type,
+                employee=issue.employee,
+                site=issue.site,
+                contract=issue.contract,
+                client=issue.client,
+                item=issue.item,
+                warehouse=target_store,
+                quantity=ret_qty,
+                expected_return_date=issue.expected_return_date,
+                purpose=issue.purpose,
+                issue_condition=issue.issue_condition,
+                return_condition=return_condition or 'Good',
+                notes=f"Returned ({ret_qty} of {issue.quantity + ret_qty}). {notes}".strip(),
+                status=EquipmentIssueStatus.RETURNED,
+                issued_by=issue.issued_by,
+                returned_by=user,
+                returned_at=ret_dt,
+            )
+            EquipmentIssue.objects.filter(pk=returned_rec.pk).update(issued_at=issue.issued_at)
+            returned_rec.refresh_from_db()
+            ref = f"EQP-RET-{returned_rec.id}"
+            result_issue = returned_rec
+        else:
+            issue.status = EquipmentIssueStatus.RETURNED
+            issue.returned_at = ret_dt
+            issue.returned_by = user
+            issue.return_condition = return_condition or 'Good'
+            if notes:
+                issue.notes = f"{issue.notes}\nReturn Notes ({ret_dt.date()}): {notes}".strip()
+            issue.save()
+            ref = f"EQP-RET-{issue.id}"
+            result_issue = issue
+
+        # 2. Execute Universal Stock Movement
         process_transaction(
             company=issue.company,
             item=issue.item,
             warehouse=target_store,
             movement_type=mov_type,
-            quantity=issue.quantity,
+            quantity=ret_qty,
             reference=ref,
             user=user,
             notes=f"Returned by {custodian_desc}. Condition: {return_condition}".strip(),
             serial_numbers=serial_list
         )
 
-        return issue
+        return result_issue
 
     @classmethod
     @transaction.atomic

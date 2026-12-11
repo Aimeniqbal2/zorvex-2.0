@@ -55,7 +55,7 @@ export const GenerateInvoicesTab: React.FC<GenerateInvoicesTabProps> = ({ onGene
     try {
       const data = await fetchCRMBillingPreview(monthParam || undefined, sDate || undefined, eDate || undefined);
       setPreview(data);
-      if (!billingMonth && data.billing_month) setBillingMonth(data.billing_month);
+      if (data.billing_month && (!monthParam || !sDate)) setBillingMonth(data.billing_month);
       if (!sDate && data.period_start) setStartDate(data.period_start);
       if (!eDate && data.period_end) setEndDate(data.period_end);
     } catch (err: any) {
@@ -402,7 +402,13 @@ export const GenerateInvoicesTab: React.FC<GenerateInvoicesTabProps> = ({ onGene
 
           <button
             type="button"
-            onClick={() => loadPreview(billingMonth, startDate, endDate)}
+            onClick={() => {
+              const targetMonth = endDate ? endDate.slice(0, 7) : billingMonth;
+              if (targetMonth && targetMonth !== billingMonth) {
+                setBillingMonth(targetMonth);
+              }
+              loadPreview(targetMonth, startDate, endDate);
+            }}
             style={{
               padding: '7px 12px',
               borderRadius: '6px',

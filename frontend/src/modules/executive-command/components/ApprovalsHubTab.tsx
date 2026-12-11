@@ -41,7 +41,7 @@ export const ApprovalsHubTab: React.FC<ApprovalsHubTabProps> = ({ approvals, onR
                             Executive Governance & Approvals Console
                         </h4>
                         <div style={{ fontSize: '0.82rem', color: '#64748b', marginTop: '2px' }}>
-                            Direct CEO sign-off on vendor purchase orders, temporary deployments, and cross-departmental expenditures
+                            Direct CEO sign-off on vendor purchase orders, staff leave requests, and cross-departmental expenditures
                         </div>
                     </div>
                     <span style={{

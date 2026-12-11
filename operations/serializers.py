@@ -419,9 +419,9 @@ class RestoreJumpActionSerializer(serializers.Serializer):
 
 class EquipmentIssueSerializer(BaseModelValidatorMixin, serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
-    employee_code = serializers.CharField(source='employee.display_code', read_only=True, default=None)
+    employee_code = serializers.SerializerMethodField()
     item_name = serializers.CharField(source='item.name', read_only=True)
-    item_code = serializers.CharField(source='item.code', read_only=True, default=None)
+    item_code = serializers.SerializerMethodField()
     serial_number = serializers.CharField(source='item_serial.serial_number', read_only=True, default=None)
     warehouse_name = serializers.CharField(source='warehouse.name', read_only=True)
     site_name = serializers.CharField(source='site.name', read_only=True, default=None)
@@ -440,6 +440,16 @@ class EquipmentIssueSerializer(BaseModelValidatorMixin, serializers.ModelSeriali
 
     def get_employee_name(self, obj):
         return _get_employee_display_name(obj.employee) if obj.employee else ''
+
+    def get_employee_code(self, obj):
+        if not obj.employee:
+            return None
+        return obj.employee.previous_employee_code or obj.employee.employee_code or getattr(obj.employee, 'display_code', None)
+
+    def get_item_code(self, obj):
+        if not obj.item:
+            return None
+        return obj.item.item_code or obj.item.sku or getattr(obj.item, 'code', None)
 
     def get_issued_by_name(self, obj):
         if not obj.issued_by:
@@ -526,19 +536,70 @@ class IssueEquipmentActionSerializer(serializers.Serializer):
     site_id = serializers.UUIDField(required=False, allow_null=True)
     serial_number = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     quantity = serializers.DecimalField(max_digits=12, decimal_places=4, default=1)
+    effective_date = serializers.DateField(required=False, allow_null=True)
     expected_return_date = serializers.DateField(required=False, allow_null=True)
     purpose = serializers.CharField(required=False, allow_blank=True, default='')
     condition = serializers.CharField(required=False, default='GOOD')
     notes = serializers.CharField(required=False, allow_blank=True, default='')
     authorization_code = serializers.CharField(required=False, allow_blank=True, default='')
 
+    def to_internal_value(self, data):
+        cleaned = data.copy() if hasattr(data, 'copy') else dict(data)
+        for df in ('expected_return_date', 'effective_date', 'employee_id', 'site_id', 'serial_number'):
+            if cleaned.get(df) == '':
+                cleaned[df] = None
+        return super().to_internal_value(cleaned)
+
+
+class BulkIssueItemSerializer(serializers.Serializer):
+    item_id = serializers.UUIDField(required=True)
+    quantity = serializers.DecimalField(max_digits=12, decimal_places=4, default=1)
+    serial_number = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    condition = serializers.CharField(required=False, default='GOOD')
+    expected_return_date = serializers.DateField(required=False, allow_null=True)
+    notes = serializers.CharField(required=False, allow_blank=True, default='')
+
+    def to_internal_value(self, data):
+        cleaned = data.copy() if hasattr(data, 'copy') else dict(data)
+        for df in ('expected_return_date', 'serial_number'):
+            if cleaned.get(df) == '':
+                cleaned[df] = None
+        return super().to_internal_value(cleaned)
+
+
+class BulkIssueEquipmentActionSerializer(serializers.Serializer):
+    store_id = serializers.UUIDField(required=True)
+    custody_type = serializers.ChoiceField(choices=['EMPLOYEE', 'SITE'], default='EMPLOYEE')
+    employee_id = serializers.UUIDField(required=False, allow_null=True)
+    site_id = serializers.UUIDField(required=False, allow_null=True)
+    effective_date = serializers.DateField(required=False, allow_null=True)
+    purpose = serializers.CharField(required=False, allow_blank=True, default='')
+    notes = serializers.CharField(required=False, allow_blank=True, default='')
+    items = BulkIssueItemSerializer(many=True, allow_empty=False)
+
+    def to_internal_value(self, data):
+        cleaned = data.copy() if hasattr(data, 'copy') else dict(data)
+        for df in ('effective_date', 'employee_id', 'site_id'):
+            if cleaned.get(df) == '':
+                cleaned[df] = None
+        return super().to_internal_value(cleaned)
+
 
 class ReturnEquipmentActionSerializer(serializers.Serializer):
     issue_id = serializers.UUIDField(required=True)
     store_id = serializers.UUIDField(required=True)
+    return_quantity = serializers.DecimalField(max_digits=12, decimal_places=4, required=False, allow_null=True)
+    effective_date = serializers.DateField(required=False, allow_null=True)
     condition = serializers.CharField(required=False, default='GOOD')
     notes = serializers.CharField(required=False, allow_blank=True, default='')
     authorization_code = serializers.CharField(required=False, allow_blank=True, default='')
+
+    def to_internal_value(self, data):
+        cleaned = data.copy() if hasattr(data, 'copy') else dict(data)
+        for df in ('effective_date', 'return_quantity'):
+            if cleaned.get(df) == '':
+                cleaned[df] = None
+        return super().to_internal_value(cleaned)
 
 
 class StoreTransferActionSerializer(serializers.Serializer):

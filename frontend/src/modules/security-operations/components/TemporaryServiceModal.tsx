@@ -476,7 +476,7 @@ export const TemporaryServiceModal: React.FC<TemporaryServiceModalProps> = ({
             setBillingType('STANDALONE');
             setStartDatetime(formatDt(now));
             setEndDatetime(formatDt(tomorrow));
-            setStatus('DRAFT');
+            setStatus('CONFIRMED');
             setNotes('');
             setLines([
                 {

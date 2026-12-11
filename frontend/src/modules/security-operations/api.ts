@@ -283,24 +283,68 @@ export const issueSecurityEquipment = async (data: {
     site_id?: string | null;
     serial_number?: string | null;
     quantity?: number;
+    effective_date?: string | null;
     expected_return_date?: string | null;
     purpose?: string;
     condition?: string;
     notes?: string;
     authorization_code?: string;
 }): Promise<EquipmentIssue> => {
-    const response = await apiClient.post('/api/operations/security-inventory/issue/', data);
+    const payload = {
+        ...data,
+        effective_date: data.effective_date || null,
+        expected_return_date: data.expected_return_date || null,
+        serial_number: data.serial_number || null,
+    };
+    const response = await apiClient.post('/api/operations/security-inventory/issue/', payload);
+    return response.data;
+};
+
+export const bulkIssueSecurityEquipment = async (data: {
+    store_id: string;
+    custody_type?: 'EMPLOYEE' | 'SITE';
+    employee_id?: string | null;
+    site_id?: string | null;
+    effective_date?: string | null;
+    purpose?: string;
+    notes?: string;
+    items: Array<{
+        item_id: string;
+        quantity: number;
+        serial_number?: string | null;
+        condition?: string;
+        expected_return_date?: string | null;
+        notes?: string;
+    }>;
+}): Promise<EquipmentIssue[]> => {
+    const payload = {
+        ...data,
+        effective_date: data.effective_date || null,
+        items: data.items.map((it) => ({
+            ...it,
+            serial_number: it.serial_number || null,
+            expected_return_date: it.expected_return_date || null,
+        })),
+    };
+    const response = await apiClient.post('/api/operations/security-inventory/bulk-issue/', payload);
     return response.data;
 };
 
 export const returnSecurityEquipment = async (data: {
     issue_id: string;
     store_id: string;
+    return_quantity?: number | null;
+    effective_date?: string | null;
     condition?: string;
     notes?: string;
     authorization_code?: string;
 }): Promise<EquipmentIssue> => {
-    const response = await apiClient.post('/api/operations/security-inventory/return/', data);
+    const payload = {
+        ...data,
+        effective_date: data.effective_date || null,
+        return_quantity: data.return_quantity || null,
+    };
+    const response = await apiClient.post('/api/operations/security-inventory/return/', payload);
     return response.data;
 };
 
@@ -339,12 +383,11 @@ export const directStockInward = async (data: {
 
 export const getActivePersonnel = async (): Promise<Array<{ id: string; full_name: string; employee_id: string; designation_name?: string }>> => {
     try {
-        const response = await apiClient.get('/api/hrm/employees/?status=ACTIVE&page_size=500');
-        const list = response.data.results || response.data || [];
+        const list = await fetchAllActiveEmployees();
         return list.map((e: any) => ({
-            id: e.id,
+            id: String(e.id),
             full_name: e.full_name || `${e.first_name || ''} ${e.last_name || ''}`.trim() || 'Unnamed',
-            employee_id: e.employee_id || e.code || '',
+            employee_id: e.previous_employee_code || e.display_code || e.employee_code || e.employee_id || e.code || '',
             designation_name: e.designation_name || ''
         }));
     } catch {

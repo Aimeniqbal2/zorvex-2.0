@@ -12,8 +12,8 @@ export const FinancialControlsTab: React.FC = () => {
           style={{
             padding: '8px 16px',
             borderRadius: '6px',
-            background: activeSubTab === 'periods' ? 'rgba(56, 189, 248, 0.15)' : 'transparent',
-            color: activeSubTab === 'periods' ? '#38bdf8' : '#94a3b8',
+            background: activeSubTab === 'periods' ? '#0284c7' : 'transparent',
+            color: activeSubTab === 'periods' ? '#ffffff' : 'var(--color-text-muted, #475569)',
             border: 'none',
             cursor: 'pointer',
             fontWeight: 600,
@@ -27,8 +27,8 @@ export const FinancialControlsTab: React.FC = () => {
           style={{
             padding: '8px 16px',
             borderRadius: '6px',
-            background: activeSubTab === 'bank_recon' ? 'rgba(56, 189, 248, 0.15)' : 'transparent',
-            color: activeSubTab === 'bank_recon' ? '#38bdf8' : '#94a3b8',
+            background: activeSubTab === 'bank_recon' ? '#0284c7' : 'transparent',
+            color: activeSubTab === 'bank_recon' ? '#ffffff' : 'var(--color-text-muted, #475569)',
             border: 'none',
             cursor: 'pointer',
             fontWeight: 600,
@@ -42,8 +42,8 @@ export const FinancialControlsTab: React.FC = () => {
           style={{
             padding: '8px 16px',
             borderRadius: '6px',
-            background: activeSubTab === 'cash_counts' ? 'rgba(56, 189, 248, 0.15)' : 'transparent',
-            color: activeSubTab === 'cash_counts' ? '#38bdf8' : '#94a3b8',
+            background: activeSubTab === 'cash_counts' ? '#0284c7' : 'transparent',
+            color: activeSubTab === 'cash_counts' ? '#ffffff' : 'var(--color-text-muted, #475569)',
             border: 'none',
             cursor: 'pointer',
             fontWeight: 600,
@@ -57,8 +57,8 @@ export const FinancialControlsTab: React.FC = () => {
           style={{
             padding: '8px 16px',
             borderRadius: '6px',
-            background: activeSubTab === 'yearend' ? 'rgba(56, 189, 248, 0.15)' : 'transparent',
-            color: activeSubTab === 'yearend' ? '#38bdf8' : '#94a3b8',
+            background: activeSubTab === 'yearend' ? '#0284c7' : 'transparent',
+            color: activeSubTab === 'yearend' ? '#ffffff' : 'var(--color-text-muted, #475569)',
             border: 'none',
             cursor: 'pointer',
             fontWeight: 600,
@@ -73,7 +73,7 @@ export const FinancialControlsTab: React.FC = () => {
       {activeSubTab === 'bank_recon' && (
         <div style={{ padding: '24px', background: 'var(--color-surface)', borderRadius: '12px', border: '1px solid var(--color-border)' }}>
           <h3 style={{ margin: '0 0 12px 0', color: 'var(--color-text)' }}>🏦 Bank Statement Auto-Matching & Reconciliation</h3>
-          <p style={{ color: '#94a3b8', fontSize: '0.9rem' }}>
+          <p style={{ color: 'var(--color-text-muted, #64748b)', fontSize: '0.9rem' }}>
             Import bank statements (CSV/OFX hash-protected) and match against posted Treasury Vouchers, Cheques, and Vendor Payments within ±5 day windows.
           </p>
         </div>
@@ -81,7 +81,7 @@ export const FinancialControlsTab: React.FC = () => {
       {activeSubTab === 'cash_counts' && (
         <div style={{ padding: '24px', background: 'var(--color-surface)', borderRadius: '12px', border: '1px solid var(--color-border)' }}>
           <h3 style={{ margin: '0 0 12px 0', color: 'var(--color-text)' }}>💵 Physical Cash Inventory Count</h3>
-          <p style={{ color: '#94a3b8', fontSize: '0.9rem' }}>
+          <p style={{ color: 'var(--color-text-muted, #64748b)', fontSize: '0.9rem' }}>
             Record physical cash counts per petty cash vault and calculate variances against GL system balances.
           </p>
         </div>

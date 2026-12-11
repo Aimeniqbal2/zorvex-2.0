@@ -57,14 +57,45 @@ export interface GrowthAdvisorRecommendation {
 export interface ContractProfitabilityItem {
     contract_id: string;
     contract_code: string;
+    client_id?: string;
     client_name: string;
     status: string;
+    sites_count?: number;
+    deployed_guards: number;
+    billed_amount: number;
+    collected_amount?: number;
+    payroll_cost: number;
+    gross_profit: number;
+    margin_pct: number;
+    health_badge: 'HIGH_MARGIN' | 'HEALTHY' | 'THIN_MARGIN' | 'LOSS_MAKING' | 'UNBILLED';
+}
+
+export interface SiteProfitabilityItem {
+    site_id: string;
+    site_name: string;
+    client_name: string;
+    is_active: boolean;
     deployed_guards: number;
     billed_amount: number;
     payroll_cost: number;
     gross_profit: number;
     margin_pct: number;
-    health_badge: 'HIGH_MARGIN' | 'HEALTHY' | 'THIN_MARGIN' | 'LOSS_MAKING' | 'UNBILLED';
+}
+
+export interface RestrictedGuardItem {
+    id: string;
+    employee_code: string;
+    full_name: string;
+    designation: string;
+    department: string;
+    status: string;
+}
+
+export interface DutyVerificationSummary {
+    total_records: number;
+    regular_wages: number;
+    overtime_wages: number;
+    by_status: Array<{ status: string; count: number; amount: number }>;
 }
 
 export interface Trajectory12mItem {
@@ -120,6 +151,9 @@ export interface ExecutiveCommandData {
     kpis: ExecutiveKPIs;
     growth_advisor: GrowthAdvisorRecommendation[];
     contracts_profitability: ContractProfitabilityItem[];
+    site_profitability?: SiteProfitabilityItem[];
+    restricted_guards_list?: RestrictedGuardItem[];
+    duty_verification_summary?: DutyVerificationSummary;
     trajectory_12m: Trajectory12mItem[];
     approvals_queue: ApprovalsQueueItem[];
     blacklisted_employees?: BlacklistedEmployeeItem[];

@@ -24,6 +24,7 @@ export const PurchaseOrderList: React.FC<PurchaseOrderListProps> = ({
 
     // Filters
     const [search, setSearch] = useState('');
+    const [debouncedSearch, setDebouncedSearch] = useState('');
     const [vendorFilter, setVendorFilter] = useState('');
     const [statusFilter, setStatusFilter] = useState('');
 
@@ -31,22 +32,27 @@ export const PurchaseOrderList: React.FC<PurchaseOrderListProps> = ({
     const [showCreateModal, setShowCreateModal] = useState(false);
 
     useEffect(() => {
+        const timer = setTimeout(() => setDebouncedSearch(search), 300);
+        return () => clearTimeout(timer);
+    }, [search]);
+
+    useEffect(() => {
+        getVendors().then(setVendors).catch(() => []);
+    }, []);
+
+    useEffect(() => {
         loadData();
-    }, [vendorFilter, statusFilter]);
+    }, [debouncedSearch, vendorFilter, statusFilter]);
 
     const loadData = async () => {
         setLoading(true);
         try {
-            const [poData, vData] = await Promise.all([
-                getPurchaseOrders({
-                    search: search.trim() || undefined,
-                    vendor: vendorFilter || undefined,
-                    status: statusFilter || undefined
-                }),
-                getVendors().catch(() => [])
-            ]);
+            const poData = await getPurchaseOrders({
+                search: debouncedSearch.trim() || undefined,
+                vendor: vendorFilter || undefined,
+                status: statusFilter || undefined
+            });
             setOrders(poData);
-            setVendors(vData);
         } catch {
             useToastStore.getState().error('Failed to load purchase orders.');
         } finally {

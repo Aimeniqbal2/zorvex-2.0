@@ -1389,28 +1389,6 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                         </button>
                     )}
 
-                    {/* Import Excel */}
-                    {!isFrozen && (
-                        <button
-                            onClick={() => setShowImportModal(true)}
-                            style={{ 
-                                display: 'flex', 
-                                alignItems: 'center', 
-                                gap: '6px', 
-                                padding: '8px 14px', 
-                                borderRadius: '8px', 
-                                background: '#0284c7', 
-                                color: '#ffffff', 
-                                border: 'none', 
-                                fontWeight: 700, 
-                                fontSize: '0.88rem',
-                                cursor: 'pointer' 
-                            }}
-                        >
-                            <i className='bx bx-import'></i> Import Excel
-                        </button>
-                    )}
-
                     {/* Export CSV */}
                     <button
                         onClick={handleExportCsv}

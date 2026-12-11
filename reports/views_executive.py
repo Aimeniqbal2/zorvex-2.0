@@ -146,17 +146,48 @@ class ExecutiveCommandAPIView(APIView):
         incident_count = IncidentReport.objects.filter(company=company, occurred_at__year=year, occurred_at__month=month, is_deleted=False).count()
 
         # -------------------------------------------------------------
-        # 3. Contract Profitability Matrix
+        # 3. Contract & Client + Site Profitability Matrix (ALL Clients & Sites, Bulk Aggregated)
         # -------------------------------------------------------------
+        inv_period_q = Q(company=company, period_start__year=year, is_deleted=False)
+        duty_period_q = Q(company=company, duty_date__year=year, is_deleted=False)
+        if view_mode != 'yearly':
+            inv_period_q &= Q(period_start__month=month)
+            duty_period_q &= Q(duty_date__month=month)
+
+        billed_by_contract = {
+            row['contract_id']: row['total'] or Decimal('0.00')
+            for row in ClientInvoice.objects.filter(inv_period_q, contract_id__isnull=False)
+            .values('contract_id').annotate(total=Sum('grand_total'))
+        }
+        collected_by_contract = {
+            row['contract_id']: row['total'] or Decimal('0.00')
+            for row in ClientInvoice.objects.filter(inv_period_q, contract_id__isnull=False)
+            .values('contract_id').annotate(total=Sum('paid_amount'))
+        }
+        payroll_by_contract = {
+            row['contract_id']: row['total'] or Decimal('0.00')
+            for row in DailyDutyPay.objects.filter(duty_period_q, contract_id__isnull=False)
+            .values('contract_id').annotate(total=Sum('payable_amount'))
+        }
+        guards_by_contract = {
+            row['service_contract_id']: row['cnt']
+            for row in Deployment.objects.filter(company=company, status='ACTIVE', is_deleted=False, service_contract_id__isnull=False)
+            .values('service_contract_id').annotate(cnt=Count('id'))
+        }
+        sites_count_by_contract = {
+            row['service_contracts__id']: row['cnt']
+            for row in OperationalSite.objects.filter(company=company, is_active=True, is_deleted=False, service_contracts__isnull=False)
+            .values('service_contracts__id').annotate(cnt=Count('id', distinct=True))
+        }
+
         contracts_list = []
         contracts_qs = ServiceContract.objects.filter(company=company, is_deleted=False).select_related('crm_entity')
-        for c in contracts_qs[:20]:
-            c_invs = ClientInvoice.objects.filter(company=company, contract=c, period_start__year=year, period_start__month=month, is_deleted=False)
-            c_billed = c_invs.aggregate(s=Sum('grand_total'))['s'] or Decimal('0.00')
-            c_duty = DailyDutyPay.objects.filter(company=company, contract=c, duty_date__year=year, duty_date__month=month, is_deleted=False)
-            c_payroll = c_duty.aggregate(s=Sum('payable_amount'))['s'] or Decimal('0.00')
-            
-            c_guards = Deployment.objects.filter(company=company, service_contract=c, status='ACTIVE', is_deleted=False).count()
+        for c in contracts_qs:
+            c_billed = billed_by_contract.get(c.id, Decimal('0.00'))
+            c_collected = collected_by_contract.get(c.id, Decimal('0.00'))
+            c_payroll = payroll_by_contract.get(c.id, Decimal('0.00'))
+            c_guards = guards_by_contract.get(c.id, 0)
+            c_sites_cnt = sites_count_by_contract.get(c.id, 0)
             c_margin = c_billed - c_payroll
             c_margin_pct = float((c_margin / c_billed * 100)) if c_billed > 0 else 0.0
 
@@ -167,24 +198,99 @@ class ExecutiveCommandAPIView(APIView):
             elif c_margin_pct > 0:
                 h_badge = 'THIN_MARGIN'
             else:
-                h_badge = 'LOSS_MAKING' if c_billed > 0 else 'UNBILLED'
+                h_badge = 'LOSS_MAKING' if (c_billed > 0 or c_payroll > 0) else 'UNBILLED'
 
-            client_name = c.crm_entity.name if c.crm_entity else (c.crm_entity.legal_name if hasattr(c.crm_entity, 'legal_name') else 'Direct Client')
+            client_name = c.crm_entity.name if c.crm_entity else (getattr(c.crm_entity, 'legal_name', None) or 'Direct Client')
 
             contracts_list.append({
                 'contract_id': str(c.id),
                 'contract_code': c.contract_code or 'CTR-UNASSIGNED',
+                'client_id': str(c.crm_entity_id) if c.crm_entity_id else '',
                 'client_name': client_name,
                 'status': c.status,
+                'sites_count': c_sites_cnt,
                 'deployed_guards': c_guards,
                 'billed_amount': float(c_billed),
+                'collected_amount': float(c_collected),
                 'payroll_cost': float(c_payroll),
                 'gross_profit': float(c_margin),
                 'margin_pct': round(c_margin_pct, 1),
                 'health_badge': h_badge
             })
 
-        contracts_list.sort(key=lambda x: x['billed_amount'], reverse=True)
+        contracts_list.sort(key=lambda x: (x['billed_amount'], x['payroll_cost'], x['deployed_guards']), reverse=True)
+
+        # Site / Location-level Profitability (ALL active operational sites)
+        from billing.models import ClientInvoiceLine
+        billed_by_site = {
+            row['operational_site_id']: row['total'] or Decimal('0.00')
+            for row in ClientInvoiceLine.objects.filter(
+                invoice__company=company,
+                invoice__is_deleted=False,
+                operational_site_id__isnull=False,
+                **({'invoice__period_start__year': year} if view_mode == 'yearly' else {'invoice__period_start__year': year, 'invoice__period_start__month': month})
+            ).values('operational_site_id').annotate(total=Sum('amount'))
+        }
+        payroll_by_site = {
+            row['site_id']: row['total'] or Decimal('0.00')
+            for row in DailyDutyPay.objects.filter(duty_period_q, site_id__isnull=False)
+            .values('site_id').annotate(total=Sum('payable_amount'))
+        }
+        guards_by_site = {
+            row['site_id']: row['cnt']
+            for row in Deployment.objects.filter(company=company, status='ACTIVE', is_deleted=False, site_id__isnull=False)
+            .values('site_id').annotate(cnt=Count('id'))
+        }
+        site_profitability = []
+        for s in OperationalSite.objects.filter(company=company, is_deleted=False).select_related('crm_entity'):
+            s_billed = billed_by_site.get(s.id, Decimal('0.00'))
+            s_payroll = payroll_by_site.get(s.id, Decimal('0.00'))
+            s_guards = guards_by_site.get(s.id, 0)
+            s_margin = s_billed - s_payroll
+            s_margin_pct = float((s_margin / s_billed * 100)) if s_billed > 0 else 0.0
+            site_profitability.append({
+                'site_id': str(s.id),
+                'site_name': s.name,
+                'client_name': s.crm_entity.name if s.crm_entity else 'Direct Client',
+                'is_active': s.is_active,
+                'deployed_guards': s_guards,
+                'billed_amount': float(s_billed),
+                'payroll_cost': float(s_payroll),
+                'gross_profit': float(s_margin),
+                'margin_pct': round(s_margin_pct, 1),
+            })
+        site_profitability.sort(key=lambda x: (x['billed_amount'], x['payroll_cost'], x['deployed_guards']), reverse=True)
+
+        # Restricted Guards & Duty Verification Details for Workforce & Ops tab
+        restricted_qs = Employee.objects.filter(
+            company=company, is_active=True, is_restricted=True, is_deleted=False
+        ).select_related('designation', 'department').order_by('first_name', 'last_name')[:100]
+        restricted_guards_list = [
+            {
+                'id': str(e.id),
+                'employee_code': e.previous_employee_code or e.employee_code or '',
+                'full_name': f"{e.first_name} {e.last_name or ''}".strip(),
+                'designation': e.designation.name if e.designation else '',
+                'department': e.department.name if e.department else '',
+                'status': e.employment_status,
+            }
+            for e in restricted_qs
+        ]
+
+        duty_counts = duty_pays_qs.values('attendance_status').annotate(cnt=Count('id'), total=Sum('payable_amount'))
+        duty_verification_summary = {
+            'total_records': sum(r['cnt'] for r in duty_counts),
+            'by_status': [
+                {
+                    'status': r['attendance_status'],
+                    'count': r['cnt'],
+                    'amount': float(r['total'] or 0),
+                }
+                for r in duty_counts
+            ],
+            'regular_wages': float(reg_wages),
+            'overtime_wages': float(ot_wages),
+        }
 
         # -------------------------------------------------------------
         # 4. 12-Month Historical Trajectory
@@ -244,25 +350,7 @@ class ExecutiveCommandAPIView(APIView):
                 'description': f"PO awaiting CEO sign-off for {v_name}."
             })
 
-        # B. Temporary Service Orders awaiting approval
-        ts_orders = TemporaryServiceRequest.objects.filter(
-            company=company, status__in=['DRAFT', 'SUBMITTED', 'PENDING'], is_deleted=False
-        ).select_related('crm_entity')[:5]
-        for ts in ts_orders:
-            approvals_queue.append({
-                'id': str(ts.id),
-                'category': 'TEMPORARY_SERVICE',
-                'category_label': 'Event Security Order',
-                'icon': 'bx-calendar-star',
-                'reference_number': ts.reference_number,
-                'title': ts.title or 'Event Security Deployment',
-                'amount': float(ts.total_client_charges or 0) if hasattr(ts, 'total_client_charges') else 0.0,
-                'requested_by': 'Operations Controller',
-                'date': ts.start_datetime.strftime('%Y-%m-%d'),
-                'status': ts.status,
-                'urgency': 'NORMAL',
-                'description': f"Client: {ts.crm_entity.name if ts.crm_entity else 'Direct Client'} • Event: {ts.start_datetime.strftime('%d %b')}"
-            })
+        # Temporary Service Orders do not require CEO approval — removed from executive queue.
 
         # C. HR Leave Requests sent to CEO for Approval
         from hrm.models import LeaveRequest, LeaveRequestStatus
@@ -440,6 +528,9 @@ class ExecutiveCommandAPIView(APIView):
             },
             'growth_advisor': growth_recommendations,
             'contracts_profitability': contracts_list,
+            'site_profitability': site_profitability,
+            'restricted_guards_list': restricted_guards_list,
+            'duty_verification_summary': duty_verification_summary,
             'trajectory_12m': trajectory_12m,
             'approvals_queue': approvals_queue,
             'blacklisted_employees': blacklisted_employees,

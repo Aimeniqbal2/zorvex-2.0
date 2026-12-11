@@ -9,13 +9,19 @@ export const VendorBillList: React.FC = () => {
     const [invoices, setInvoices] = useState<VendorInvoice[]>([]);
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState('');
+    const [debouncedSearch, setDebouncedSearch] = useState('');
     const [statusFilter, setStatusFilter] = useState<string>('ALL');
     const [matchFilter, setMatchFilter] = useState<string>('ALL');
     const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null);
 
     useEffect(() => {
+        const timer = setTimeout(() => setDebouncedSearch(search), 300);
+        return () => clearTimeout(timer);
+    }, [search]);
+
+    useEffect(() => {
         fetchInvoices();
-    }, [statusFilter, matchFilter]);
+    }, [debouncedSearch, statusFilter, matchFilter]);
 
     const fetchInvoices = async () => {
         try {
@@ -23,7 +29,7 @@ export const VendorBillList: React.FC = () => {
             const params: any = {};
             if (statusFilter !== 'ALL') params.status = statusFilter;
             if (matchFilter !== 'ALL') params.match_status = matchFilter;
-            if (search.trim()) params.search = search.trim();
+            if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
 
             const data = await getVendorInvoices(params);
             setInvoices(data);

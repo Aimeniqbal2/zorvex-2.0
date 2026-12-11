@@ -154,6 +154,17 @@ class OperationalSiteViewSet(BaseSecurityOpsViewSet):
         from operations.services.manpower import calculate_site_manpower
         return Response(calculate_site_manpower(site))
 
+    def perform_update(self, serializer):
+        instance = serializer.save()
+        eff_date = self.request.data.get('effective_date')
+        if eff_date:
+            from datetime import date, datetime
+            eff_d = date.fromisoformat(str(eff_date))
+            eff_dt = timezone.make_aware(datetime.combine(eff_d, datetime.min.time().replace(hour=12)))
+            from .models import EquipmentIssue
+            EquipmentIssue.objects.filter(pk=instance.pk).update(issued_at=eff_dt)
+            instance.refresh_from_db()
+
     def perform_destroy(self, instance):
         from operations.models import (
             SecurityPost, SiteStaffingRequirement, Deployment,
@@ -1632,7 +1643,12 @@ class EquipmentIssueViewSet(BaseSecurityOpsViewSet):
     ).all()
     serializer_class = EquipmentIssueSerializer
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
-    search_fields = ['employee__first_name', 'employee__last_name', 'item__name', 'item_serial__serial_number', 'site__name']
+    search_fields = [
+        'employee__first_name', 'employee__last_name',
+        'employee__employee_code', 'employee__previous_employee_code',
+        'item__name', 'item__item_code', 'item__sku',
+        'item_serial__serial_number', 'site__name', 'notes'
+    ]
     ordering_fields = ['issued_at', 'expected_return_date', 'status']
 
     def get_queryset(self):
@@ -1741,6 +1757,17 @@ class EquipmentIssueViewSet(BaseSecurityOpsViewSet):
             return Response(self.get_serializer(returned_issue).data, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def perform_update(self, serializer):
+        instance = serializer.save()
+        eff_date = self.request.data.get('effective_date')
+        if eff_date:
+            from datetime import date, datetime
+            eff_d = date.fromisoformat(str(eff_date))
+            eff_dt = timezone.make_aware(datetime.combine(eff_d, datetime.min.time().replace(hour=12)))
+            from .models import EquipmentIssue
+            EquipmentIssue.objects.filter(pk=instance.pk).update(issued_at=eff_dt)
+            instance.refresh_from_db()
 
     def perform_destroy(self, instance):
         # Restore stock balance if active issue is deleted/cancelled
@@ -2054,6 +2081,23 @@ class SecurityInventoryViewSet(viewsets.ViewSet):
                 **serializer.validated_data
             )
             return Response(EquipmentIssueSerializer(issue).data, status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['post'], url_path='bulk-issue')
+    def bulk_issue(self, request):
+        company = self._resolve_company(request)
+        from operations.serializers import BulkIssueEquipmentActionSerializer, EquipmentIssueSerializer
+        serializer = BulkIssueEquipmentActionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        from operations.services.security_inventory_service import SecurityInventoryService
+        try:
+            issues = SecurityInventoryService.bulk_issue_equipment(
+                company=company,
+                user=request.user,
+                **serializer.validated_data
+            )
+            return Response(EquipmentIssueSerializer(issues, many=True).data, status=status.HTTP_201_CREATED)
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 

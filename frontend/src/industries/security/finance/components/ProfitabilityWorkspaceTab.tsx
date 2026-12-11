@@ -157,7 +157,27 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
             GL POSTED line-level profitability across Sites, Clients, Contracts & Cost Allocations
           </p>
         </div>
-        <div>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <button
+            type="button"
+            onClick={loadActiveViewData}
+            disabled={loading}
+            style={{
+              padding: '8px 14px',
+              background: 'var(--color-surface)',
+              color: 'var(--color-text)',
+              border: '1px solid var(--color-border)',
+              borderRadius: '6px',
+              fontWeight: 600,
+              fontSize: '13px',
+              cursor: loading ? 'wait' : 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+            }}
+          >
+            <i className={`bx bx-refresh ${loading ? 'bx-spin' : ''}`}></i> Refresh
+          </button>
           {subView === 'ALLOCATIONS' && (
             <button
               onClick={() => setShowAllocationModal(true)}
@@ -187,7 +207,7 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
           style={{
             padding: '10px 20px',
             background: subView === 'SITES' ? '#0284c7' : 'transparent',
-            color: subView === 'SITES' ? '#fff' : '#94a3b8',
+            color: subView === 'SITES' ? '#fff' : 'var(--color-text-muted)',
             border: 'none',
             borderRadius: '6px',
             fontWeight: 600,
@@ -205,7 +225,7 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
           style={{
             padding: '10px 20px',
             background: subView === 'CLIENTS' ? '#0284c7' : 'transparent',
-            color: subView === 'CLIENTS' ? '#fff' : '#94a3b8',
+            color: subView === 'CLIENTS' ? '#fff' : 'var(--color-text-muted)',
             border: 'none',
             borderRadius: '6px',
             fontWeight: 600,
@@ -223,7 +243,7 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
           style={{
             padding: '10px 20px',
             background: subView === 'CONTRACTS' ? '#0284c7' : 'transparent',
-            color: subView === 'CONTRACTS' ? '#fff' : '#94a3b8',
+            color: subView === 'CONTRACTS' ? '#fff' : 'var(--color-text-muted)',
             border: 'none',
             borderRadius: '6px',
             fontWeight: 600,
@@ -241,7 +261,7 @@ export const ProfitabilityWorkspaceTab: React.FC = () => {
           style={{
             padding: '10px 20px',
             background: subView === 'ALLOCATIONS' ? '#0284c7' : 'transparent',
-            color: subView === 'ALLOCATIONS' ? '#fff' : '#94a3b8',
+            color: subView === 'ALLOCATIONS' ? '#fff' : 'var(--color-text-muted)',
             border: 'none',
             borderRadius: '6px',
             fontWeight: 600,

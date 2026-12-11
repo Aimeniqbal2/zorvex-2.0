@@ -51,6 +51,24 @@ export const SecurityFinanceModule: React.FC = () => {
   const [profitabilitySubTab, setProfitabilitySubTab] = useState<'PROFITABILITY' | 'EXPENSES'>('PROFITABILITY');
   const [accountingSubTab, setAccountingSubTab] = useState<'GL' | 'STATEMENTS' | 'CONTROLS' | 'SETUP'>('GL');
   const [invoicesRefreshKey, setInvoicesRefreshKey] = useState<number>(0);
+  const [tabRefreshKeys, setTabRefreshKeys] = useState<Record<string, number>>({});
+
+  const getActiveRefreshKeyId = () => {
+    if (activeTab === 'invoicing') return `invoicing:${invoicingSubTab}`;
+    if (activeTab === 'vouchers_treasury') return `vouchers_treasury:${vouchersSubTab}`;
+    if (activeTab === 'profitability') return `profitability:${profitabilitySubTab}`;
+    if (activeTab === 'accounting_reports') return `accounting_reports:${accountingSubTab}`;
+    return activeTab;
+  };
+
+  const handleRefreshCurrentTab = () => {
+    const keyId = getActiveRefreshKeyId();
+    if (keyId === 'invoicing:INVOICES') {
+      setInvoicesRefreshKey((k) => k + 1);
+      return;
+    }
+    setTabRefreshKeys((prev) => ({ ...prev, [keyId]: (prev[keyId] || 0) + 1 }));
+  };
 
   // Keep visited hubs & sub-tabs mounted for instant 0ms tab switching with zero redundant API re-fetches
   const [visitedTabs, setVisitedTabs] = useState<Record<string, boolean>>({ overview: true });
@@ -138,7 +156,7 @@ export const SecurityFinanceModule: React.FC = () => {
   return (
     <div className="module-container">
       {/* Header matching HR Left Collapsible Layout */}
-      <div className="module-header">
+      <div className="module-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
         <div className="header-content">
           <button
             className="sidebar-toggle-btn"
@@ -154,6 +172,28 @@ export const SecurityFinanceModule: React.FC = () => {
             </p>
           </div>
         </div>
+        <button
+          type="button"
+          onClick={handleRefreshCurrentTab}
+          title="Refresh only the current tab with live data"
+          style={{
+            padding: '7px 14px',
+            borderRadius: '8px',
+            border: '1px solid var(--color-border, #e2e8f0)',
+            background: 'var(--color-surface, #ffffff)',
+            color: 'var(--color-text, #0f172a)',
+            fontSize: '12.5px',
+            fontWeight: 600,
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          <i className="bx bx-refresh" style={{ fontSize: '15px' }}></i>
+          <span>Refresh Tab</span>
+        </button>
       </div>
 
       {/* Collapsible Left Sidebar + Main Workspace */}
@@ -445,7 +485,7 @@ export const SecurityFinanceModule: React.FC = () => {
             <div>
               {visitedTabs.overview && (
                 <div style={{ display: activeTab === 'overview' ? 'block' : 'none' }}>
-                  <ExecutiveFinanceDashboardTab onNavigateTab={handleNavigateFromDashboard} />
+                  <ExecutiveFinanceDashboardTab key={tabRefreshKeys['overview'] || 0} onNavigateTab={handleNavigateFromDashboard} />
                 </div>
               )}
 
@@ -459,18 +499,19 @@ export const SecurityFinanceModule: React.FC = () => {
                   {visitedInvoicingSubs.GENERATE && (
                     <div style={{ display: invoicingSubTab === 'GENERATE' ? 'block' : 'none' }}>
                       <GenerateInvoicesTab
+                        key={tabRefreshKeys['invoicing:GENERATE'] || 0}
                         onGenerated={() => setInvoicesRefreshKey((k) => k + 1)}
                       />
                     </div>
                   )}
                   {visitedInvoicingSubs.CONFIG && (
                     <div style={{ display: invoicingSubTab === 'CONFIG' ? 'block' : 'none' }}>
-                      <ClientBillingConfigTab />
+                      <ClientBillingConfigTab key={tabRefreshKeys['invoicing:CONFIG'] || 0} />
                     </div>
                   )}
                   {visitedInvoicingSubs.BILLING_SHEETS && (
                     <div style={{ display: invoicingSubTab === 'BILLING_SHEETS' ? 'block' : 'none' }}>
-                      <BillingSheetsTab />
+                      <BillingSheetsTab key={tabRefreshKeys['invoicing:BILLING_SHEETS'] || 0} />
                     </div>
                   )}
                 </div>
@@ -478,37 +519,37 @@ export const SecurityFinanceModule: React.FC = () => {
 
               {visitedTabs.recovery && (
                 <div style={{ display: activeTab === 'recovery' ? 'block' : 'none' }}>
-                  <RecoveryCollectionsTab />
+                  <RecoveryCollectionsTab key={tabRefreshKeys['recovery'] || 0} />
                 </div>
               )}
 
               {visitedTabs.tax_management && (
                 <div style={{ display: activeTab === 'tax_management' ? 'block' : 'none' }}>
-                  <TaxManagementTab />
+                  <TaxManagementTab key={tabRefreshKeys['tax_management'] || 0} />
                 </div>
               )}
 
               {visitedTabs.payroll && (
                 <div style={{ display: activeTab === 'payroll' ? 'block' : 'none' }}>
-                  <PayrollFinanceTab />
+                  <PayrollFinanceTab key={tabRefreshKeys['payroll'] || 0} />
                 </div>
               )}
 
               {visitedTabs.advance_sheets && (
                 <div style={{ display: activeTab === 'advance_sheets' ? 'block' : 'none' }}>
-                  <FinanceAdvanceSheetsTab />
+                  <FinanceAdvanceSheetsTab key={tabRefreshKeys['advance_sheets'] || 0} />
                 </div>
               )}
 
               {visitedTabs.payslips_report && (
                 <div style={{ display: activeTab === 'payslips_report' ? 'block' : 'none' }}>
-                  <PayslipReportView />
+                  <PayslipReportView key={tabRefreshKeys['payslips_report'] || 0} />
                 </div>
               )}
 
               {visitedTabs.vendor_payments && (
                 <div style={{ display: activeTab === 'vendor_payments' ? 'block' : 'none' }}>
-                  <VendorPaymentsTab />
+                  <VendorPaymentsTab key={tabRefreshKeys['vendor_payments'] || 0} />
                 </div>
               )}
 
@@ -517,6 +558,7 @@ export const SecurityFinanceModule: React.FC = () => {
                   {visitedVouchersSubs.TREASURY && (
                     <div style={{ display: vouchersSubTab === 'TREASURY' ? 'block' : 'none' }}>
                       <TreasuryDashboardTab
+                        key={tabRefreshKeys['vouchers_treasury:TREASURY'] || 0}
                         onNavigateToVouchers={() => setVouchersSubTab('VOUCHERS')}
                         onNavigateToCheques={() => setVouchersSubTab('VOUCHERS')}
                       />
@@ -524,7 +566,7 @@ export const SecurityFinanceModule: React.FC = () => {
                   )}
                   {visitedVouchersSubs.VOUCHERS && (
                     <div style={{ display: vouchersSubTab === 'VOUCHERS' ? 'block' : 'none' }}>
-                      <VouchersTab />
+                      <VouchersTab key={tabRefreshKeys['vouchers_treasury:VOUCHERS'] || 0} />
                     </div>
                   )}
                 </div>
@@ -534,12 +576,12 @@ export const SecurityFinanceModule: React.FC = () => {
                 <div style={{ display: activeTab === 'profitability' ? 'block' : 'none' }}>
                   {visitedProfitSubs.PROFITABILITY && (
                     <div style={{ display: profitabilitySubTab === 'PROFITABILITY' ? 'block' : 'none' }}>
-                      <ProfitabilityWorkspaceTab />
+                      <ProfitabilityWorkspaceTab key={tabRefreshKeys['profitability:PROFITABILITY'] || 0} />
                     </div>
                   )}
                   {visitedProfitSubs.EXPENSES && (
                     <div style={{ display: profitabilitySubTab === 'EXPENSES' ? 'block' : 'none' }}>
-                      <ExpensesTab />
+                      <ExpensesTab key={tabRefreshKeys['profitability:EXPENSES'] || 0} />
                     </div>
                   )}
                 </div>
@@ -549,22 +591,22 @@ export const SecurityFinanceModule: React.FC = () => {
                 <div style={{ display: activeTab === 'accounting_reports' ? 'block' : 'none' }}>
                   {visitedAcctSubs.GL && (
                     <div style={{ display: accountingSubTab === 'GL' ? 'block' : 'none' }}>
-                      <GeneralLedgerTab />
+                      <GeneralLedgerTab key={tabRefreshKeys['accounting_reports:GL'] || 0} />
                     </div>
                   )}
                   {visitedAcctSubs.STATEMENTS && (
                     <div style={{ display: accountingSubTab === 'STATEMENTS' ? 'block' : 'none' }}>
-                      <FinancialStatementsTab />
+                      <FinancialStatementsTab key={tabRefreshKeys['accounting_reports:STATEMENTS'] || 0} />
                     </div>
                   )}
                   {visitedAcctSubs.CONTROLS && (
                     <div style={{ display: accountingSubTab === 'CONTROLS' ? 'block' : 'none' }}>
-                      <FinancialControlsTab />
+                      <FinancialControlsTab key={tabRefreshKeys['accounting_reports:CONTROLS'] || 0} />
                     </div>
                   )}
                   {visitedAcctSubs.SETUP && (
                     <div style={{ display: accountingSubTab === 'SETUP' ? 'block' : 'none' }}>
-                      <FinanceSetupTab />
+                      <FinanceSetupTab key={tabRefreshKeys['accounting_reports:SETUP'] || 0} />
                     </div>
                   )}
                 </div>
@@ -572,7 +614,7 @@ export const SecurityFinanceModule: React.FC = () => {
 
               {visitedTabs.settings && (
                 <div style={{ display: activeTab === 'settings' ? 'block' : 'none' }}>
-                  <FinanceSetupTab />
+                  <FinanceSetupTab key={tabRefreshKeys['settings'] || 0} />
                 </div>
               )}
             </div>

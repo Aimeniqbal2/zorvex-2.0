@@ -36,23 +36,9 @@ const TABS: { id: Tab, label: string, icon: string }[] = [
     { id: 'advance_sheets', label: 'Advance Sheets', icon: 'bx-wallet' },
     { id: 'employee_info', label: 'Employee Info', icon: 'bx-id-card' },
     { id: 'overview', label: 'Control Center', icon: 'bx-radar' },
-    { id: 'advanced_ops', label: 'Advanced Ops & Dispatch', icon: 'bx-broadcast' },
     { id: 'sites', label: 'Sites', icon: 'bx-building-house' },
     { id: 'deployments', label: 'Deployments', icon: 'bx-map-pin' },
-    { id: 'duties', label: 'Duty Assignments', icon: 'bx-clipboard' },
-    { id: 'roster', label: 'Roster', icon: 'bx-calendar' },
-    { id: 'attendance', label: 'Attendance', icon: 'bx-time-five' },
-    { id: 'daily_pay', label: 'Daily Duty Pay', icon: 'bx-dollar-circle' },
-    { id: 'payroll_prep', label: 'Payroll Prep', icon: 'bx-calculator' },
-    { id: 'payroll_runs', label: 'Payroll Runs', icon: 'bx-wallet' },
-    { id: 'extra_duties', label: 'Extra Duties', icon: 'bx-plus-circle' },
-    { id: 'equipment_issues', label: 'Security Inventory', icon: 'bx-shield-quarter' },
     { id: 'incidents', label: 'Incidents', icon: 'bx-error' },
-    { id: 'daily_activity', label: 'Daily Activity', icon: 'bx-book-open' },
-    { id: 'billing', label: 'Billing', icon: 'bx-receipt' },
-    { id: 'qa_inspections', label: 'QA Inspections', icon: 'bx-check-shield' },
-    { id: 'qa_actions', label: 'Corrective Actions', icon: 'bx-wrench' },
-    { id: 'reports', label: 'Reports & Analytics', icon: 'bx-bar-chart-alt-2' },
 ];
 
 export const SecurityOperationsModule: React.FC = () => {
@@ -60,6 +46,7 @@ export const SecurityOperationsModule: React.FC = () => {
     const [activeTab, setActiveTab] = useState<Tab>('overview');
     const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
     const [selectedSiteId, setSelectedSiteId] = useState<string | undefined>(undefined);
+    const [tabRefreshKeys, setTabRefreshKeys] = useState<Record<string, number>>({});
 
     const handleNavigate = (tabId: Tab) => {
         if (tabId === 'monthly_muster') {
@@ -192,7 +179,7 @@ export const SecurityOperationsModule: React.FC = () => {
 
     return (
         <div className="security-operations-module">
-            <div className="security-ops-header">
+            <div className="security-ops-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
                 <div className="header-content">
                     <button className="sidebar-toggle-btn" onClick={() => setIsSidebarOpen(!isSidebarOpen)}>
                         <i className={`bx ${isSidebarOpen ? 'bx-menu-alt-left' : 'bx-menu'}`}></i>
@@ -202,6 +189,28 @@ export const SecurityOperationsModule: React.FC = () => {
                         <p>Manage sites, service contracts, workforce deployments and daily operations.</p>
                     </div>
                 </div>
+                <button
+                    type="button"
+                    onClick={() => setTabRefreshKeys(prev => ({ ...prev, [activeTab]: (prev[activeTab] || 0) + 1 }))}
+                    title="Refresh current tab data"
+                    style={{
+                        padding: '7px 14px',
+                        borderRadius: '8px',
+                        border: '1px solid var(--color-border, #e2e8f0)',
+                        background: 'var(--color-surface, #ffffff)',
+                        color: 'var(--color-text, #0f172a)',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        whiteSpace: 'nowrap',
+                    }}
+                >
+                    <i className="bx bx-refresh" style={{ fontSize: '15px' }}></i>
+                    <span>Refresh Tab</span>
+                </button>
             </div>
 
             <div className="security-ops-body-layout">
@@ -222,6 +231,7 @@ export const SecurityOperationsModule: React.FC = () => {
                 
                 <div className="security-ops-main">
                     <div 
+                        key={`${activeTab}-${tabRefreshKeys[activeTab] || 0}`}
                         className="security-ops-content"
                         style={activeTab === 'attendance_registry' ? { padding: 0, overflow: 'hidden', height: '100%', display: 'flex', flexDirection: 'column' } : undefined}
                     >

@@ -52,8 +52,13 @@ function Badge({ color, text }: { color: string; text: string }) {
 function SectionCard({ children, style }: { children: React.ReactNode; style?: React.CSSProperties }) {
   return (
     <div style={{
-      background: 'rgba(15,23,42,0.6)', border: '1px solid var(--color-border)',
-      borderRadius: '12px', padding: '20px', backdropFilter: 'blur(8px)', ...style,
+      background: 'var(--color-surface, #ffffff)',
+      color: 'var(--color-text, #0f172a)',
+      border: '1px solid var(--color-border, #e2e8f0)',
+      borderRadius: '12px',
+      padding: '20px',
+      boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
+      ...style,
     }}>{children}</div>
   );
 }

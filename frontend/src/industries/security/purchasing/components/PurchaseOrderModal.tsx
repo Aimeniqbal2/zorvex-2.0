@@ -266,9 +266,9 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
             isOpen={isOpen} 
             onClose={onClose} 
             title={po ? `Edit Purchase Order — ${po.number}` : "Create Purchase Order"} 
-            size="large"
+            width="960px"
         >
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxHeight: '76vh', overflowY: 'auto', paddingRight: '4px' }}>
+            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxHeight: '76vh', overflowY: 'auto', overflowX: 'hidden', paddingRight: '4px' }}>
                 
                 {/* 1. Header Information */}
                 <div style={{ background: 'var(--color-surface-secondary)', padding: '14px 16px', borderRadius: '10px', border: '1px solid var(--color-border)' }}>
@@ -390,9 +390,9 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
                                     border: '1px solid var(--color-border)',
                                     background: 'var(--color-surface)',
                                     display: 'grid',
-                                    gridTemplateColumns: 'minmax(220px, 2fr) 110px 80px 110px 90px 90px 100px 32px',
-                                    gap: '8px',
-                                    alignItems: 'center'
+                                    gridTemplateColumns: 'repeat(auto-fit, minmax(115px, 1fr))',
+                                    gap: '10px',
+                                    alignItems: 'end'
                                 }}
                             >
                                 {/* Item Selector */}

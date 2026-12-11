@@ -12,6 +12,7 @@ import {
     deleteEquipmentIncident,
     getSecurityStockAvailability,
     issueSecurityEquipment,
+    bulkIssueSecurityEquipment,
     returnSecurityEquipment,
     transferSecurityStoreStock,
     reportEquipmentIncident,
@@ -79,7 +80,10 @@ export const SecurityInventoryWorkspace: React.FC = () => {
     const [availableItems, setAvailableItems] = useState<Array<{ id: string; name: string; code: string; is_serialized: boolean }>>([]);
     const [personnel, setPersonnel] = useState<Array<{ id: string; full_name: string; employee_id: string; designation_name?: string }>>([]);
 
-    // Stores view toggle
+    const [custodyViewMode, setCustodyViewMode] = useState<'transactions' | 'register'>('transactions');
+    const [personnelLoaded, setPersonnelLoaded] = useState(false);
+    const [loadingPersonnel, setLoadingPersonnel] = useState(false);
+    const [guardSearchQuery, setGuardSearchQuery] = useState('');
     const [showStoreLocations, setShowStoreLocations] = useState(false);
 
     // Serialized history lookup
@@ -124,6 +128,7 @@ export const SecurityInventoryWorkspace: React.FC = () => {
         site_id: '',
         serial_number: '',
         quantity: 1,
+        effective_date: new Date().toISOString().split('T')[0],
         expected_return_date: '',
         purpose: '',
         condition: 'GOOD',
@@ -131,8 +136,18 @@ export const SecurityInventoryWorkspace: React.FC = () => {
         authorization_code: ''
     });
 
+    const [bulkIssueLines, setBulkIssueLines] = useState<Array<{
+        item_id: string;
+        quantity: number;
+        serial_number: string;
+        condition: string;
+        notes: string;
+    }>>([]);
+
     const [returnForm, setReturnForm] = useState({
         store_id: '',
+        return_quantity: 1,
+        effective_date: new Date().toISOString().split('T')[0],
         condition: 'GOOD',
         notes: '',
         authorization_code: ''
@@ -206,27 +221,26 @@ export const SecurityInventoryWorkspace: React.FC = () => {
     const [isEditIssueModalOpen, setIsEditIssueModalOpen] = useState(false);
     const [selectedIssueForEdit, setSelectedIssueForEdit] = useState<EquipmentIssue | null>(null);
     const [editIssueForm, setEditIssueForm] = useState({
+        effective_date: '',
         notes: '',
         condition: 'GOOD',
         expected_return_date: ''
     });
 
-    // 1. Fetch static/reference datasets (stores, warehouses, sites, items, personnel)
+    // 1. Fetch static/reference datasets (stores, warehouses, sites, items) — personnel loaded lazily!
     const loadReferenceData = useCallback(async () => {
         try {
-            const [ov, storeRes, siteRes, profRes, personnelRes] = await Promise.all([
+            const [ov, storeRes, siteRes, profRes] = await Promise.all([
                 getSecurityInventoryOverview().catch(() => null),
                 getSecurityStores().catch(() => ({ stores: [], all_warehouses: [] })),
                 getOperationalSites({ is_active: true, page: 1 }).catch(() => ({ results: [] })),
                 getSecurityItemProfiles().catch(() => ({ items: [] })),
-                getActivePersonnel().catch(() => [])
             ]);
 
             setOverview(ov);
             setStores(storeRes?.stores || []);
             setAllWarehouses(storeRes?.all_warehouses || []);
             setSites(siteRes?.results || []);
-            setPersonnel(personnelRes || []);
             setAvailableItems((profRes?.items || []).map((item: any) => ({
                 id: item.id,
                 name: item.name,
@@ -237,6 +251,18 @@ export const SecurityInventoryWorkspace: React.FC = () => {
             console.error('Failed to load reference data', err);
         }
     }, []);
+
+    const ensurePersonnelLoaded = useCallback(async () => {
+        if (personnelLoaded || loadingPersonnel) return;
+        setLoadingPersonnel(true);
+        try {
+            const personnelRes = await getActivePersonnel().catch(() => []);
+            setPersonnel(personnelRes || []);
+            setPersonnelLoaded(true);
+        } finally {
+            setLoadingPersonnel(false);
+        }
+    }, [personnelLoaded, loadingPersonnel]);
 
     // 2. Fetch stock availability (debounced and fast)
     const loadStockData = useCallback(async () => {
@@ -286,15 +312,27 @@ export const SecurityInventoryWorkspace: React.FC = () => {
         loadReferenceData();
     }, [loadReferenceData]);
 
-    // Load stock on filters/search
+    // Load stock only when on stock tab
     useEffect(() => {
-        loadStockData();
-    }, [loadStockData]);
+        if (activeTab === 'stock') {
+            loadStockData();
+        }
+    }, [activeTab, loadStockData]);
 
-    // Load custody on filters/search
+    // Load custody & personnel only when on custody tab
     useEffect(() => {
-        loadCustodyData();
-    }, [loadCustodyData]);
+        if (activeTab === 'custody') {
+            loadCustodyData();
+            ensurePersonnelLoaded();
+        }
+    }, [activeTab, loadCustodyData, ensurePersonnelLoaded]);
+
+    // Ensure personnel loaded when Issue Modal opens
+    useEffect(() => {
+        if (isIssueModalOpen) {
+            ensurePersonnelLoaded();
+        }
+    }, [isIssueModalOpen, ensurePersonnelLoaded]);
 
     // Load incidents when active tab changes to transfers_incidents
     useEffect(() => {
@@ -394,17 +432,95 @@ export const SecurityInventoryWorkspace: React.FC = () => {
         }
     };
 
+    const extractErrMsg = (err: any, fallback: string) => {
+        const data = err?.response?.data;
+        if (!data) return err?.message || fallback;
+        if (typeof data === 'string') return data;
+        if (data.error) return String(data.error);
+        if (data.detail) return String(data.detail);
+        if (typeof data === 'object') {
+            const parts = Object.entries(data).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`);
+            if (parts.length > 0) return parts.join(' | ');
+        }
+        return err?.message || fallback;
+    };
+
     const handleIssueSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (!issueForm.store_id) {
+            useToastStore.getState().error('Please select a Source Store / Armory.');
+            return;
+        }
+        if (issueForm.custody_type === 'EMPLOYEE' && !issueForm.employee_id) {
+            useToastStore.getState().error('Please select a Security Guard / Employee.');
+            return;
+        }
+        if (issueForm.custody_type === 'SITE' && !issueForm.site_id) {
+            useToastStore.getState().error('Please select an Operational Site.');
+            return;
+        }
+
+        const extraValidLines = bulkIssueLines.filter(l => l.item_id && Number(l.quantity) > 0);
         try {
-            await issueSecurityEquipment({
-                ...issueForm,
-                quantity: Number(issueForm.quantity),
-                employee_id: issueForm.custody_type === 'EMPLOYEE' ? issueForm.employee_id : null,
-                site_id: issueForm.custody_type === 'SITE' ? issueForm.site_id : null,
-                serial_number: issueForm.serial_number ? issueForm.serial_number.trim() : null
-            });
+            if (extraValidLines.length > 0) {
+                const allItems = [
+                    ...(issueForm.item_id ? [{
+                        item_id: issueForm.item_id,
+                        quantity: Number(issueForm.quantity) || 1,
+                        serial_number: issueForm.serial_number ? issueForm.serial_number.trim() : null,
+                        condition: issueForm.condition,
+                        expected_return_date: issueForm.expected_return_date || null,
+                        notes: issueForm.notes,
+                    }] : []),
+                    ...extraValidLines.map(l => ({
+                        item_id: l.item_id,
+                        quantity: Number(l.quantity) || 1,
+                        serial_number: l.serial_number ? l.serial_number.trim() : null,
+                        condition: l.condition || issueForm.condition,
+                        expected_return_date: issueForm.expected_return_date || null,
+                        notes: l.notes || issueForm.notes,
+                    })),
+                ];
+                if (allItems.length === 0) {
+                    useToastStore.getState().error('Please select at least one equipment item.');
+                    return;
+                }
+                await bulkIssueSecurityEquipment({
+                    store_id: issueForm.store_id,
+                    custody_type: issueForm.custody_type,
+                    employee_id: issueForm.custody_type === 'EMPLOYEE' ? issueForm.employee_id : null,
+                    site_id: issueForm.custody_type === 'SITE' ? issueForm.site_id : null,
+                    effective_date: issueForm.effective_date || null,
+                    purpose: issueForm.purpose,
+                    notes: issueForm.notes,
+                    items: allItems,
+                });
+                useToastStore.getState().success(`${allItems.length} equipment item(s) issued successfully.`);
+            } else {
+                if (!issueForm.item_id) {
+                    useToastStore.getState().error('Please select an Equipment Item.');
+                    return;
+                }
+                await issueSecurityEquipment({
+                    store_id: issueForm.store_id,
+                    item_id: issueForm.item_id,
+                    custody_type: issueForm.custody_type,
+                    quantity: Number(issueForm.quantity) || 1,
+                    employee_id: issueForm.custody_type === 'EMPLOYEE' ? issueForm.employee_id : null,
+                    site_id: issueForm.custody_type === 'SITE' ? issueForm.site_id : null,
+                    serial_number: issueForm.serial_number ? issueForm.serial_number.trim() : null,
+                    effective_date: issueForm.effective_date || null,
+                    expected_return_date: issueForm.expected_return_date || null,
+                    purpose: issueForm.purpose,
+                    condition: issueForm.condition,
+                    notes: issueForm.notes,
+                    authorization_code: issueForm.authorization_code,
+                });
+                useToastStore.getState().success('Equipment successfully issued.');
+            }
             setIsIssueModalOpen(false);
+            setBulkIssueLines([]);
+            setGuardSearchQuery('');
             setIssueForm({
                 store_id: '',
                 item_id: '',
@@ -413,16 +529,16 @@ export const SecurityInventoryWorkspace: React.FC = () => {
                 site_id: '',
                 serial_number: '',
                 quantity: 1,
+                effective_date: new Date().toISOString().split('T')[0],
                 expected_return_date: '',
                 purpose: '',
                 condition: 'GOOD',
                 notes: '',
                 authorization_code: ''
             });
-            useToastStore.getState().success('Equipment successfully issued.');
-            await loadOverviewAndData();
+            await Promise.all([loadCustodyData(), loadStockData(), getSecurityInventoryOverview().then(setOverview).catch(() => null)]);
         } catch (err: any) {
-            useToastStore.getState().error(err?.response?.data?.error || err.message || 'Failed to issue equipment.');
+            useToastStore.getState().error(extractErrMsg(err, 'Failed to issue equipment.'));
         }
     };
 
@@ -433,17 +549,26 @@ export const SecurityInventoryWorkspace: React.FC = () => {
             await returnSecurityEquipment({
                 issue_id: selectedIssueForReturn.id,
                 store_id: returnForm.store_id || selectedIssueForReturn.warehouse,
+                return_quantity: Number(returnForm.return_quantity) || Number(selectedIssueForReturn.quantity),
+                effective_date: returnForm.effective_date || null,
                 condition: returnForm.condition,
                 notes: returnForm.notes,
                 authorization_code: returnForm.authorization_code
             });
             setIsReturnModalOpen(false);
             setSelectedIssueForReturn(null);
-            setReturnForm({ store_id: '', condition: 'GOOD', notes: '', authorization_code: '' });
+            setReturnForm({
+                store_id: '',
+                return_quantity: 1,
+                effective_date: new Date().toISOString().split('T')[0],
+                condition: 'GOOD',
+                notes: '',
+                authorization_code: ''
+            });
             useToastStore.getState().success('Equipment return logged and stock updated.');
-            await loadOverviewAndData();
+            await Promise.all([loadCustodyData(), loadStockData(), getSecurityInventoryOverview().then(setOverview).catch(() => null)]);
         } catch (err: any) {
-            useToastStore.getState().error(err?.response?.data?.error || err.message || 'Failed to return equipment.');
+            useToastStore.getState().error(extractErrMsg(err, 'Failed to return equipment.'));
         }
     };
 
@@ -674,6 +799,7 @@ export const SecurityInventoryWorkspace: React.FC = () => {
     const handleOpenEditIssue = (issue: EquipmentIssue) => {
         setSelectedIssueForEdit(issue);
         setEditIssueForm({
+            effective_date: issue.issued_at ? issue.issued_at.split('T')[0] : new Date().toISOString().split('T')[0],
             notes: issue.notes || '',
             condition: issue.issue_condition || 'GOOD',
             expected_return_date: issue.expected_return_date ? issue.expected_return_date.split('T')[0] : ''
@@ -685,13 +811,18 @@ export const SecurityInventoryWorkspace: React.FC = () => {
         e.preventDefault();
         if (!selectedIssueForEdit) return;
         try {
-            await updateEquipmentIssue(selectedIssueForEdit.id, editIssueForm);
+            await updateEquipmentIssue(selectedIssueForEdit.id, {
+                effective_date: editIssueForm.effective_date || null,
+                notes: editIssueForm.notes,
+                issue_condition: editIssueForm.condition,
+                expected_return_date: editIssueForm.expected_return_date || null,
+            });
             useToastStore.getState().success('Issue details updated.');
             setIsEditIssueModalOpen(false);
             setSelectedIssueForEdit(null);
             await loadCustodyData();
         } catch (err: any) {
-            alert(err?.response?.data?.error || err.message || 'Failed to update issue.');
+            useToastStore.getState().error(extractErrMsg(err, 'Failed to update issue.'));
         }
     };
 
@@ -1338,10 +1469,184 @@ export const SecurityInventoryWorkspace: React.FC = () => {
                             </select>
                         </div>
 
-                        <Button variant="primary" onClick={() => setIsIssueModalOpen(true)}>
-                            <i className="bx bx-shield-plus" style={{ marginRight: '6px' }}></i> Issue Equipment to Guard
-                        </Button>
+                        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                            <div style={{ display: 'inline-flex', borderRadius: '8px', border: '1px solid var(--color-border, #d1d5db)', overflow: 'hidden' }}>
+                                <button
+                                    type="button"
+                                    onClick={() => setCustodyViewMode('transactions')}
+                                    style={{
+                                        padding: '7px 12px',
+                                        border: 'none',
+                                        cursor: 'pointer',
+                                        fontSize: '12.5px',
+                                        fontWeight: 600,
+                                        background: custodyViewMode === 'transactions' ? 'var(--color-primary, #2563eb)' : 'var(--color-surface, #fff)',
+                                        color: custodyViewMode === 'transactions' ? '#fff' : 'var(--color-text, #374151)',
+                                    }}
+                                >
+                                    Transactions
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setCustodyViewMode('register')}
+                                    style={{
+                                        padding: '7px 12px',
+                                        border: 'none',
+                                        cursor: 'pointer',
+                                        fontSize: '12.5px',
+                                        fontWeight: 600,
+                                        background: custodyViewMode === 'register' ? 'var(--color-primary, #2563eb)' : 'var(--color-surface, #fff)',
+                                        color: custodyViewMode === 'register' ? '#fff' : 'var(--color-text, #374151)',
+                                    }}
+                                >
+                                    Guard Register (Ledger)
+                                </button>
+                            </div>
+                            <Button variant="primary" onClick={() => {
+                                setBulkIssueLines([]);
+                                setIssueForm(prev => ({
+                                    ...prev,
+                                    store_id: prev.store_id || (stores[0]?.warehouse as any) || '',
+                                    effective_date: new Date().toISOString().split('T')[0],
+                                }));
+                                setIsIssueModalOpen(true);
+                            }}>
+                                <i className="bx bx-shield-plus" style={{ marginRight: '6px' }}></i> Issue Equipment to Guard
+                            </Button>
+                        </div>
                     </div>
+
+                    {custodyViewMode === 'register' ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            {(() => {
+                                const filtered = issues.filter(i => !custodyTypeFilter || (i.custody_type || 'EMPLOYEE') === custodyTypeFilter);
+                                const grouped = new Map<string, { key: string; title: string; code: string; isSite: boolean; empId?: string; rows: EquipmentIssue[] }>();
+                                filtered.forEach(row => {
+                                    const isSite = row.custody_type === 'SITE';
+                                    const key = isSite ? `SITE:${row.site || row.site_name}` : `EMP:${row.employee || row.employee_name}`;
+                                    if (!grouped.has(key)) {
+                                        grouped.set(key, {
+                                            key,
+                                            title: isSite ? (row.site_name || 'Site') : (row.employee_name || 'Guard'),
+                                            code: isSite ? 'SITE' : (row.employee_code || '-'),
+                                            isSite,
+                                            empId: row.employee || undefined,
+                                            rows: [],
+                                        });
+                                    }
+                                    grouped.get(key)!.rows.push(row);
+                                });
+                                const groups = Array.from(grouped.values());
+                                if (groups.length === 0) {
+                                    return (
+                                        <div style={{ textAlign: 'center', padding: '36px', color: 'var(--color-text-muted, #6b7280)' }}>
+                                            No guard or site equipment records match your filters.
+                                        </div>
+                                    );
+                                }
+                                return groups.map(grp => (
+                                    <div key={grp.key} style={{ border: '1px solid var(--color-border, #e5e7eb)', borderRadius: '10px', overflow: 'hidden' }}>
+                                        <div style={{
+                                            display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px',
+                                            padding: '10px 14px', background: 'var(--color-surface-secondary, #f8fafc)', borderBottom: '1px solid var(--color-border, #e5e7eb)'
+                                        }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                                <span style={{ background: '#dbeafe', color: '#1d4ed8', fontWeight: 700, fontSize: '12px', padding: '2px 8px', borderRadius: '6px' }}>
+                                                    {grp.code}
+                                                </span>
+                                                <strong style={{ fontSize: '0.95rem' }}>{grp.title}</strong>
+                                                <span style={{ fontSize: '12px', color: 'var(--color-text-muted, #6b7280)' }}>
+                                                    ({grp.rows.filter(r => r.status === 'ISSUED').length} active / {grp.rows.length} total)
+                                                </span>
+                                            </div>
+                                            {!grp.isSite && grp.empId && (
+                                                <Button
+                                                    size="sm"
+                                                    variant="primary"
+                                                    onClick={() => {
+                                                        setBulkIssueLines([]);
+                                                        setIssueForm(prev => ({
+                                                            ...prev,
+                                                            custody_type: 'EMPLOYEE',
+                                                            employee_id: grp.empId!,
+                                                            store_id: prev.store_id || (stores[0]?.warehouse as any) || '',
+                                                            effective_date: new Date().toISOString().split('T')[0],
+                                                        }));
+                                                        setIsIssueModalOpen(true);
+                                                    }}
+                                                >
+                                                    + Issue / Add Item
+                                                </Button>
+                                            )}
+                                        </div>
+                                        <div style={{ overflowX: 'auto' }}>
+                                            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem', textAlign: 'left' }}>
+                                                <thead>
+                                                    <tr style={{ borderBottom: '1px solid var(--color-border, #e5e7eb)', color: 'var(--color-text-muted, #6b7280)' }}>
+                                                        <th style={{ padding: '8px 10px' }}>Effective Date</th>
+                                                        <th style={{ padding: '8px 10px' }}>Item</th>
+                                                        <th style={{ padding: '8px 10px', textAlign: 'right' }}>Qty</th>
+                                                        <th style={{ padding: '8px 10px' }}>Store</th>
+                                                        <th style={{ padding: '8px 10px' }}>Status</th>
+                                                        <th style={{ padding: '8px 10px' }}>Return Date</th>
+                                                        <th style={{ padding: '8px 10px' }}>Remarks / Notes</th>
+                                                        <th style={{ padding: '8px 10px', textAlign: 'center' }}>Action</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {grp.rows.map(r => (
+                                                        <tr key={r.id} style={{ borderBottom: '1px solid var(--color-border, #f3f4f6)' }}>
+                                                            <td style={{ padding: '8px 10px', whiteSpace: 'nowrap' }}>{new Date(r.issued_at).toLocaleDateString()}</td>
+                                                            <td style={{ padding: '8px 10px', fontWeight: 600 }}>
+                                                                {r.item_name} {r.serial_number ? `(${r.serial_number})` : ''}
+                                                            </td>
+                                                            <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700 }}>{Number(r.quantity).toFixed(0)}</td>
+                                                            <td style={{ padding: '8px 10px' }}>{r.warehouse_name}</td>
+                                                            <td style={{ padding: '8px 10px' }}>
+                                                                <Badge variant={r.status === 'ISSUED' ? 'warning' : r.status === 'RETURNED' ? 'success' : 'danger'}>
+                                                                    {r.status === 'ISSUED' ? 'In Custody' : (r.status_label || r.status)}
+                                                                </Badge>
+                                                            </td>
+                                                            <td style={{ padding: '8px 10px', whiteSpace: 'nowrap' }}>
+                                                                {r.returned_at ? new Date(r.returned_at).toLocaleDateString() : '-'}
+                                                            </td>
+                                                            <td style={{ padding: '8px 10px', maxWidth: '260px' }}>{r.notes || '-'}</td>
+                                                            <td style={{ padding: '8px 10px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                                                                <div style={{ display: 'inline-flex', gap: '4px' }}>
+                                                                    {r.status === 'ISSUED' && (
+                                                                        <Button
+                                                                            size="sm"
+                                                                            variant="secondary"
+                                                                            onClick={() => {
+                                                                                setSelectedIssueForReturn(r);
+                                                                                setReturnForm({
+                                                                                    store_id: r.warehouse,
+                                                                                    return_quantity: Number(r.quantity),
+                                                                                    effective_date: new Date().toISOString().split('T')[0],
+                                                                                    condition: 'GOOD',
+                                                                                    notes: '',
+                                                                                    authorization_code: ''
+                                                                                });
+                                                                                setIsReturnModalOpen(true);
+                                                                            }}
+                                                                            style={{ color: '#059669', borderColor: '#059669' }}
+                                                                        >
+                                                                            Return
+                                                                        </Button>
+                                                                    )}
+                                                                    <Button size="sm" variant="secondary" onClick={() => handleOpenEditIssue(r)}>Edit</Button>
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                ));
+                            })()}
+                        </div>
+                    ) : (
 
                     <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
@@ -1422,6 +1727,14 @@ export const SecurityInventoryWorkspace: React.FC = () => {
                                                                 variant="secondary"
                                                                 onClick={() => {
                                                                     setSelectedIssueForReturn(row);
+                                                                    setReturnForm({
+                                                                        store_id: row.warehouse,
+                                                                        return_quantity: Number(row.quantity),
+                                                                        effective_date: new Date().toISOString().split('T')[0],
+                                                                        condition: 'GOOD',
+                                                                        notes: '',
+                                                                        authorization_code: ''
+                                                                    });
                                                                     setIsReturnModalOpen(true);
                                                                 }}
                                                                 style={{ color: '#059669', borderColor: '#059669' }}
@@ -1469,6 +1782,7 @@ export const SecurityInventoryWorkspace: React.FC = () => {
                             </tbody>
                         </table>
                     </div>
+                    )}
                 </div>
             )}
 
@@ -1762,11 +2076,27 @@ export const SecurityInventoryWorkspace: React.FC = () => {
                     position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
                     backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px'
                 }}>
-                    <div style={{ background: '#ffffff', borderRadius: '12px', width: '560px', maxHeight: '90vh', overflowY: 'auto', padding: '24px', boxShadow: '0 20px 25px -5px rgba(0,0,0,0.1)' }}>
+                    <div style={{
+                        background: 'var(--color-surface, #ffffff)',
+                        color: 'var(--color-text, #111827)',
+                        borderRadius: '12px',
+                        width: '100%',
+                        maxWidth: '680px',
+                        maxHeight: '90vh',
+                        overflowY: 'auto',
+                        padding: '24px',
+                        boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)',
+                        border: '1px solid var(--color-border, #e5e7eb)'
+                    }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-                            <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700, color: '#111827' }}>
-                                Issue Equipment to Guard or Site
-                            </h3>
+                            <div>
+                                <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700 }}>
+                                    Issue Equipment to Guard or Site
+                                </h3>
+                                <div style={{ fontSize: '12px', color: 'var(--color-text-muted, #6b7280)', marginTop: '2px' }}>
+                                    Search guard by OSS # or name, set effective date, and issue one or multiple items with remarks.
+                                </div>
+                            </div>
                             <button
                                 type="button"
                                 onClick={() => setIsIssueModalOpen(false)}
@@ -1777,39 +2107,35 @@ export const SecurityInventoryWorkspace: React.FC = () => {
                         </div>
 
                         <form onSubmit={handleIssueSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                            <div>
-                                <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Source Store / Armory *</label>
-                                <select
-                                    required
-                                    value={issueForm.store_id}
-                                    onChange={e => setIssueForm({ ...issueForm, store_id: e.target.value })}
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #d1d5db', fontSize: '13px' }}
-                                >
-                                    <option value="">-- Select Store / Armory --</option>
-                                    {stores.map(st => (
-                                        <option key={st.warehouse} value={st.warehouse}>{st.warehouse_name} ({st.store_type_label || 'Store'})</option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            <div>
-                                <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Equipment Item *</label>
-                                <select
-                                    required
-                                    value={issueForm.item_id}
-                                    onChange={e => setIssueForm({ ...issueForm, item_id: e.target.value })}
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #d1d5db', fontSize: '13px' }}
-                                >
-                                    <option value="">-- Choose Item --</option>
-                                    {availableItems.map(item => (
-                                        <option key={item.id} value={item.id}>{item.name} ({item.code}) {item.is_serialized ? '[Serialized]' : ''}</option>
-                                    ))}
-                                </select>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Source Store / Armory *</label>
+                                    <select
+                                        required
+                                        value={issueForm.store_id}
+                                        onChange={e => setIssueForm({ ...issueForm, store_id: e.target.value })}
+                                        style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid var(--color-border, #d1d5db)', background: 'var(--color-surface, #fff)', color: 'var(--color-text, #111827)', fontSize: '13px' }}
+                                    >
+                                        <option value="">-- Select Store / Armory --</option>
+                                        {stores.map(st => (
+                                            <option key={st.warehouse} value={st.warehouse}>{st.warehouse_name} ({st.store_type_label || 'Store'})</option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Effective Issue Date *</label>
+                                    <Input
+                                        type="date"
+                                        required
+                                        value={issueForm.effective_date}
+                                        onChange={e => setIssueForm({ ...issueForm, effective_date: e.target.value })}
+                                    />
+                                </div>
                             </div>
 
                             <div>
                                 <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Assign Custody To *</label>
-                                <div style={{ display: 'flex', gap: '16px' }}>
+                                <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
                                     <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>
                                         <input
                                             type="radio"
@@ -1830,23 +2156,88 @@ export const SecurityInventoryWorkspace: React.FC = () => {
                             </div>
 
                             {issueForm.custody_type === 'EMPLOYEE' ? (
-                                <div>
-                                    <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>
-                                        Select Security Guard * ({personnel.length} active guards)
+                                <div style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--color-border, #e5e7eb)', background: 'var(--color-surface-secondary, #f8fafc)' }}>
+                                    <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '6px' }}>
+                                        Search &amp; Select Guard * {loadingPersonnel ? '(Loading guards...)' : `(${personnel.length} active)`}
                                     </label>
-                                    <select
-                                        required
-                                        value={issueForm.employee_id}
-                                        onChange={e => setIssueForm({ ...issueForm, employee_id: e.target.value })}
-                                        style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #d1d5db', fontSize: '13px' }}
-                                    >
-                                        <option value="">-- Choose Guard --</option>
-                                        {personnel.map(p => (
-                                            <option key={p.id} value={p.id}>
-                                                {p.full_name} {p.employee_id ? `(${p.employee_id})` : ''} {p.designation_name ? `• ${p.designation_name}` : ''}
-                                            </option>
-                                        ))}
-                                    </select>
+                                    <Input
+                                        placeholder="Type OSS # (e.g. 039, 0063) or Guard Name..."
+                                        value={guardSearchQuery}
+                                        onChange={e => setGuardSearchQuery(e.target.value)}
+                                    />
+                                    {(() => {
+                                        const selectedGuard = personnel.find(p => String(p.id) === String(issueForm.employee_id));
+                                        const q = guardSearchQuery.trim().toLowerCase();
+                                        const matches = personnel.filter(p => {
+                                            if (!q) return true;
+                                            return (
+                                                (p.employee_id || '').toLowerCase().includes(q) ||
+                                                (p.full_name || '').toLowerCase().includes(q) ||
+                                                (p.designation_name || '').toLowerCase().includes(q)
+                                            );
+                                        }).slice(0, 50);
+
+                                        return (
+                                            <div style={{ marginTop: '8px' }}>
+                                                {selectedGuard && (
+                                                    <div style={{
+                                                        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                                                        padding: '6px 10px', marginBottom: '6px', borderRadius: '6px',
+                                                        background: '#dbeafe', color: '#1e40af', fontSize: '12.5px', fontWeight: 600
+                                                    }}>
+                                                        <span>
+                                                            Selected: {selectedGuard.employee_id ? `[${selectedGuard.employee_id}] ` : ''}{selectedGuard.full_name}
+                                                            {selectedGuard.designation_name ? ` • ${selectedGuard.designation_name}` : ''}
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setIssueForm({ ...issueForm, employee_id: '' })}
+                                                            style={{ background: 'none', border: 'none', color: '#1e40af', cursor: 'pointer', fontWeight: 700 }}
+                                                        >
+                                                            Change
+                                                        </button>
+                                                    </div>
+                                                )}
+                                                {(!selectedGuard || q.length > 0) && (
+                                                    <div style={{ maxHeight: '150px', overflowY: 'auto', border: '1px solid var(--color-border, #d1d5db)', borderRadius: '6px', background: 'var(--color-surface, #fff)' }}>
+                                                        {matches.length === 0 ? (
+                                                            <div style={{ padding: '10px', fontSize: '12px', color: '#6b7280', textAlign: 'center' }}>
+                                                                No guards match &quot;{guardSearchQuery}&quot;.
+                                                            </div>
+                                                        ) : matches.map(p => (
+                                                            <div
+                                                                key={p.id}
+                                                                onClick={() => {
+                                                                    setIssueForm({ ...issueForm, employee_id: String(p.id) });
+                                                                    setGuardSearchQuery('');
+                                                                }}
+                                                                style={{
+                                                                    padding: '7px 10px',
+                                                                    cursor: 'pointer',
+                                                                    fontSize: '12.5px',
+                                                                    display: 'flex',
+                                                                    justifyContent: 'space-between',
+                                                                    alignItems: 'center',
+                                                                    borderBottom: '1px solid var(--color-border, #f3f4f6)',
+                                                                    background: String(issueForm.employee_id) === String(p.id) ? '#eff6ff' : 'transparent'
+                                                                }}
+                                                            >
+                                                                <span>
+                                                                    {p.employee_id && (
+                                                                        <span style={{ background: '#eff6ff', color: '#1d4ed8', padding: '1px 6px', borderRadius: '4px', fontWeight: 700, fontSize: '11px', marginRight: '6px' }}>
+                                                                            {p.employee_id}
+                                                                        </span>
+                                                                    )}
+                                                                    <strong>{p.full_name}</strong>
+                                                                </span>
+                                                                <span style={{ fontSize: '11px', color: '#6b7280' }}>{p.designation_name || ''}</span>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })()}
                                 </div>
                             ) : (
                                 <div>
@@ -1855,7 +2246,7 @@ export const SecurityInventoryWorkspace: React.FC = () => {
                                         required
                                         value={issueForm.site_id}
                                         onChange={e => setIssueForm({ ...issueForm, site_id: e.target.value })}
-                                        style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #d1d5db', fontSize: '13px' }}
+                                        style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid var(--color-border, #d1d5db)', background: 'var(--color-surface, #fff)', color: 'var(--color-text, #111827)', fontSize: '13px' }}
                                     >
                                         <option value="">-- Select Operational Site --</option>
                                         {sites.map(s => (
@@ -1865,27 +2256,121 @@ export const SecurityInventoryWorkspace: React.FC = () => {
                                 </div>
                             )}
 
-                            <div>
-                                <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Serial Number (if serialized)</label>
-                                <Input
-                                    placeholder="e.g. RAD-1004"
-                                    value={issueForm.serial_number}
-                                    onChange={e => setIssueForm({ ...issueForm, serial_number: e.target.value })}
-                                />
+                            {/* Primary Item */}
+                            <div style={{ padding: '12px', borderRadius: '8px', border: '1px solid var(--color-border, #e5e7eb)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <span style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-muted, #6b7280)' }}>
+                                        Equipment Item #1
+                                    </span>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="secondary"
+                                        onClick={() => setBulkIssueLines(prev => [...prev, { item_id: '', quantity: 1, serial_number: '', condition: 'GOOD', notes: '' }])}
+                                    >
+                                        + Add Another Item
+                                    </Button>
+                                </div>
+
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px' }}>
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: '3px' }}>Equipment Item *</label>
+                                        <select
+                                            required={bulkIssueLines.length === 0}
+                                            value={issueForm.item_id}
+                                            onChange={e => setIssueForm({ ...issueForm, item_id: e.target.value })}
+                                            style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid var(--color-border, #d1d5db)', background: 'var(--color-surface, #fff)', color: 'var(--color-text, #111827)', fontSize: '13px' }}
+                                        >
+                                            <option value="">-- Choose Item --</option>
+                                            {availableItems.map(item => (
+                                                <option key={item.id} value={item.id}>{item.name} ({item.code}) {item.is_serialized ? '[Serialized]' : ''}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: '3px' }}>Quantity *</label>
+                                        <Input
+                                            type="number"
+                                            min="1"
+                                            value={issueForm.quantity}
+                                            onChange={e => setIssueForm({ ...issueForm, quantity: Number(e.target.value) })}
+                                        />
+                                    </div>
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: '3px' }}>Serial # (if serialized)</label>
+                                        <Input
+                                            placeholder="e.g. RAD-1004"
+                                            value={issueForm.serial_number}
+                                            onChange={e => setIssueForm({ ...issueForm, serial_number: e.target.value })}
+                                        />
+                                    </div>
+                                </div>
                             </div>
 
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                            {/* Extra Multi-Item Lines */}
+                            {bulkIssueLines.map((line, lIdx) => (
+                                <div key={lIdx} style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--color-border, #e5e7eb)', background: 'var(--color-surface-secondary, #f8fafc)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                        <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-text-muted, #6b7280)' }}>Item #{lIdx + 2}</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setBulkIssueLines(prev => prev.filter((_, i) => i !== lIdx))}
+                                            style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}
+                                        >
+                                            Remove
+                                        </button>
+                                    </div>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px' }}>
+                                        <select
+                                            value={line.item_id}
+                                            onChange={e => {
+                                                const v = e.target.value;
+                                                setBulkIssueLines(prev => prev.map((it, i) => i === lIdx ? { ...it, item_id: v } : it));
+                                            }}
+                                            style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid var(--color-border, #d1d5db)', background: 'var(--color-surface, #fff)', color: 'var(--color-text, #111827)', fontSize: '13px' }}
+                                        >
+                                            <option value="">-- Choose Item --</option>
+                                            {availableItems.map(item => (
+                                                <option key={item.id} value={item.id}>{item.name} ({item.code})</option>
+                                            ))}
+                                        </select>
+                                        <Input
+                                            type="number"
+                                            min="1"
+                                            placeholder="Qty"
+                                            value={line.quantity}
+                                            onChange={e => {
+                                                const v = Number(e.target.value);
+                                                setBulkIssueLines(prev => prev.map((it, i) => i === lIdx ? { ...it, quantity: v } : it));
+                                            }}
+                                        />
+                                        <Input
+                                            placeholder="Serial # (optional)"
+                                            value={line.serial_number}
+                                            onChange={e => {
+                                                const v = e.target.value;
+                                                setBulkIssueLines(prev => prev.map((it, i) => i === lIdx ? { ...it, serial_number: v } : it));
+                                            }}
+                                        />
+                                    </div>
+                                </div>
+                            ))}
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
                                 <div>
-                                    <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Quantity</label>
-                                    <Input
-                                        type="number"
-                                        min="1"
-                                        value={issueForm.quantity}
-                                        onChange={e => setIssueForm({ ...issueForm, quantity: Number(e.target.value) })}
-                                    />
+                                    <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Condition on Issue</label>
+                                    <select
+                                        value={issueForm.condition}
+                                        onChange={e => setIssueForm({ ...issueForm, condition: e.target.value })}
+                                        style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid var(--color-border, #d1d5db)', background: 'var(--color-surface, #fff)', color: 'var(--color-text, #111827)', fontSize: '13px' }}
+                                    >
+                                        <option value="NEW">New</option>
+                                        <option value="GOOD">Good / Serviceable</option>
+                                        <option value="FAIR">Fair</option>
+                                    </select>
                                 </div>
                                 <div>
-                                    <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Expected Return Date</label>
+                                    <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Expected Return Date (Optional)</label>
                                     <Input
                                         type="date"
                                         value={issueForm.expected_return_date}
@@ -1895,19 +2380,15 @@ export const SecurityInventoryWorkspace: React.FC = () => {
                             </div>
 
                             <div>
-                                <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Condition on Issue</label>
-                                <select
-                                    value={issueForm.condition}
-                                    onChange={e => setIssueForm({ ...issueForm, condition: e.target.value })}
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #d1d5db', fontSize: '13px' }}
-                                >
-                                    <option value="NEW">New</option>
-                                    <option value="GOOD">Good / Serviceable</option>
-                                    <option value="FAIR">Fair</option>
-                                </select>
+                                <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Remarks / Notes</label>
+                                <Input
+                                    placeholder="e.g. NEW UNIFORM ISSUE / UNIFORM CHANGE / DUTY GEAR..."
+                                    value={issueForm.notes}
+                                    onChange={e => setIssueForm({ ...issueForm, notes: e.target.value })}
+                                />
                             </div>
 
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '12px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
                                 <Button type="button" variant="secondary" onClick={() => setIsIssueModalOpen(false)}>Cancel</Button>
                                 <Button type="submit" variant="primary">Confirm Issue</Button>
                             </div>
@@ -1922,9 +2403,20 @@ export const SecurityInventoryWorkspace: React.FC = () => {
                     position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
                     backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px'
                 }}>
-                    <div style={{ background: '#ffffff', borderRadius: '12px', width: '480px', padding: '24px', boxShadow: '0 20px 25px -5px rgba(0,0,0,0.1)' }}>
+                    <div style={{
+                        background: 'var(--color-surface, #ffffff)',
+                        color: 'var(--color-text, #111827)',
+                        borderRadius: '12px',
+                        width: '100%',
+                        maxWidth: '500px',
+                        maxHeight: '90vh',
+                        overflowY: 'auto',
+                        padding: '24px',
+                        boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)',
+                        border: '1px solid var(--color-border, #e5e7eb)'
+                    }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-                            <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 700 }}>Return Equipment to Store</h3>
+                            <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 700 }}>Return / Receive Equipment</h3>
                             <button
                                 type="button"
                                 onClick={() => setIsReturnModalOpen(false)}
@@ -1933,18 +2425,41 @@ export const SecurityInventoryWorkspace: React.FC = () => {
                                 &times;
                             </button>
                         </div>
-                        <p style={{ margin: '0 0 14px', fontSize: '0.875rem', color: '#4b5563' }}>
-                            Returning: <strong>{selectedIssueForReturn.item_name}</strong>
+                        <p style={{ margin: '0 0 14px', fontSize: '0.875rem', color: 'var(--color-text-muted, #4b5563)' }}>
+                            Returning: <strong>{selectedIssueForReturn.item_name}</strong> (Issued Qty: {Number(selectedIssueForReturn.quantity).toFixed(0)})
                             {selectedIssueForReturn.serial_number && ` (Serial: ${selectedIssueForReturn.serial_number})`}
                         </p>
                         <form onSubmit={handleReturnSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Effective Return Date *</label>
+                                    <Input
+                                        type="date"
+                                        required
+                                        value={returnForm.effective_date}
+                                        onChange={e => setReturnForm({ ...returnForm, effective_date: e.target.value })}
+                                    />
+                                </div>
+                                <div>
+                                    <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Return Quantity *</label>
+                                    <Input
+                                        type="number"
+                                        min="1"
+                                        max={Number(selectedIssueForReturn.quantity)}
+                                        disabled={Boolean(selectedIssueForReturn.serial_number)}
+                                        value={returnForm.return_quantity}
+                                        onChange={e => setReturnForm({ ...returnForm, return_quantity: Number(e.target.value) })}
+                                    />
+                                </div>
+                            </div>
+
                             <div>
                                 <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Target Store / Warehouse *</label>
                                 <select
                                     required
                                     value={returnForm.store_id || selectedIssueForReturn.warehouse}
                                     onChange={e => setReturnForm({ ...returnForm, store_id: e.target.value })}
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #d1d5db', fontSize: '13px' }}
+                                    style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid var(--color-border, #d1d5db)', background: 'var(--color-surface, #fff)', color: 'var(--color-text, #111827)', fontSize: '13px' }}
                                 >
                                     {stores.map(st => (
                                         <option key={st.warehouse} value={st.warehouse}>{st.warehouse_name}</option>
@@ -1957,7 +2472,7 @@ export const SecurityInventoryWorkspace: React.FC = () => {
                                 <select
                                     value={returnForm.condition}
                                     onChange={e => setReturnForm({ ...returnForm, condition: e.target.value })}
-                                    style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #d1d5db', fontSize: '13px' }}
+                                    style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid var(--color-border, #d1d5db)', background: 'var(--color-surface, #fff)', color: 'var(--color-text, #111827)', fontSize: '13px' }}
                                 >
                                     <option value="GOOD">Good / Serviceable</option>
                                     <option value="FAIR">Fair</option>
@@ -1967,9 +2482,9 @@ export const SecurityInventoryWorkspace: React.FC = () => {
                             </div>
 
                             <div>
-                                <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Inspection Notes</label>
+                                <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Return Remarks / Notes</label>
                                 <Input
-                                    placeholder="Condition check, battery check, etc."
+                                    placeholder="e.g. OLD UNIFORM RECEIVED, condition check..."
                                     value={returnForm.notes}
                                     onChange={e => setReturnForm({ ...returnForm, notes: e.target.value })}
                                 />
@@ -2701,6 +3216,14 @@ export const SecurityInventoryWorkspace: React.FC = () => {
                             </button>
                         </div>
                         <form onSubmit={handleEditIssueSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                            <div>
+                                <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Effective Date</label>
+                                <Input
+                                    type="date"
+                                    value={editIssueForm.effective_date}
+                                    onChange={e => setEditIssueForm({ ...editIssueForm, effective_date: e.target.value })}
+                                />
+                            </div>
                             <div>
                                 <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, marginBottom: '4px' }}>Issue Condition</label>
                                 <select

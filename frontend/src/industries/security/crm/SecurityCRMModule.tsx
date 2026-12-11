@@ -41,6 +41,7 @@ export const SecurityCRMModule: React.FC = () => {
     const [isLoading, setIsLoading] = useState(true);
     const [hasError, setHasError] = useState(false);
     const [refreshTrigger, setRefreshTrigger] = useState(0);
+    const [tabRefreshKeys, setTabRefreshKeys] = useState<Record<string, number>>({});
 
     // Modal State
     const [isEntityModalOpen, setIsEntityModalOpen] = useState(false);
@@ -235,11 +236,26 @@ export const SecurityCRMModule: React.FC = () => {
                     title="Clients & Contracts" 
                     subtitle="Manage security clients, locations, and final service requirements"
                     actions={
-                        activeTab === 'customers' && (
-                            <Button variant="primary" onClick={() => setIsEntityModalOpen(true)}>
-                                <i className='bx bx-plus'></i> Add Client
+                        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                            <Button
+                                variant="secondary"
+                                onClick={() => {
+                                    if (activeTab === 'customers') {
+                                        setRefreshTrigger(prev => prev + 1);
+                                    } else {
+                                        setTabRefreshKeys(prev => ({ ...prev, [activeTab]: (prev[activeTab] || 0) + 1 }));
+                                    }
+                                }}
+                                title="Refresh current tab data"
+                            >
+                                <i className='bx bx-refresh'></i> Refresh Tab
                             </Button>
-                        )
+                            {activeTab === 'customers' && (
+                                <Button variant="primary" onClick={() => setIsEntityModalOpen(true)}>
+                                    <i className='bx bx-plus'></i> Add Client
+                                </Button>
+                            )}
+                        </div>
                     }
                 />
             )}
@@ -338,16 +354,17 @@ export const SecurityCRMModule: React.FC = () => {
 
             {activeTab === 'requirements' && (
                 <SecurityProposalsList 
+                    key={tabRefreshKeys['requirements'] || 0}
                     onOpenProposal={(id) => setSelectedProposalId(id)} 
                 />
             )}
 
             {activeTab === 'costing_grid' && (
-                <FastCostingGridTab />
+                <FastCostingGridTab key={tabRefreshKeys['costing_grid'] || 0} />
             )}
 
             {activeTab === 'temp_services' && (
-                <TemporaryServicesView onNavigateToMuster={() => {}} />
+                <TemporaryServicesView key={tabRefreshKeys['temp_services'] || 0} onNavigateToMuster={() => {}} />
             )}
 
             <SecurityClientModal

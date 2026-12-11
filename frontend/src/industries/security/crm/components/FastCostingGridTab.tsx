@@ -1004,24 +1004,6 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                         <i className='bx bx-plus' style={{ fontSize: '18px' }}></i> Add Client / Location Row
                     </Button>
 
-                    <input 
-                        type="file" 
-                        ref={fileInputRef} 
-                        style={{ display: 'none' }} 
-                        accept=".xlsx, .xls"
-                        onChange={handleFileChange}
-                    />
-
-                    <Button 
-                        variant="secondary" 
-                        disabled={isImporting}
-                        onClick={() => fileInputRef.current?.click()}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                    >
-                        <i className='bx bx-upload' style={{ fontSize: '18px' }}></i> 
-                        {isImporting ? 'Importing Excel...' : 'Import Excel Sheet (.xlsx)'}
-                    </Button>
-
                     <Button 
                         variant="secondary" 
                         disabled={filteredRows.length === 0}

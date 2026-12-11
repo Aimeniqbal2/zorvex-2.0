@@ -20,25 +20,31 @@ export const GoodsReceiptList: React.FC<GoodsReceiptListProps> = ({
     const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
     const [loading, setLoading] = useState<boolean>(true);
     const [search, setSearch] = useState<string>('');
+    const [debouncedSearch, setDebouncedSearch] = useState<string>('');
     const [statusFilter, setStatusFilter] = useState<string>('ALL');
     const [warehouseFilter, setWarehouseFilter] = useState<string>('ALL');
     const [actionLoading, setActionLoading] = useState<string | null>(null);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+    useEffect(() => {
+        const timer = setTimeout(() => setDebouncedSearch(search), 300);
+        return () => clearTimeout(timer);
+    }, [search]);
+
+    useEffect(() => {
+        getWarehouses().then(setWarehouses).catch(() => []);
+    }, []);
+
     const loadData = async () => {
         setLoading(true);
         setErrorMessage(null);
         try {
-            const [whList, grnList] = await Promise.all([
-                getWarehouses(),
-                getGoodsReceipts({
-                    search: search || undefined,
-                    status: statusFilter !== 'ALL' ? statusFilter : undefined,
-                    warehouse: warehouseFilter !== 'ALL' ? warehouseFilter : undefined,
-                    vendor: vendorIdFilter || undefined
-                })
-            ]);
-            setWarehouses(whList);
+            const grnList = await getGoodsReceipts({
+                search: debouncedSearch.trim() || undefined,
+                status: statusFilter !== 'ALL' ? statusFilter : undefined,
+                warehouse: warehouseFilter !== 'ALL' ? warehouseFilter : undefined,
+                vendor: vendorIdFilter || undefined
+            });
             setReceipts(grnList);
         } catch (err: any) {
             console.error("Failed to load goods receipts", err);
@@ -50,7 +56,7 @@ export const GoodsReceiptList: React.FC<GoodsReceiptListProps> = ({
 
     useEffect(() => {
         loadData();
-    }, [search, statusFilter, warehouseFilter, vendorIdFilter]);
+    }, [debouncedSearch, statusFilter, warehouseFilter, vendorIdFilter]);
 
     const handlePostGRN = async (id: string, e: React.MouseEvent) => {
         e.stopPropagation();

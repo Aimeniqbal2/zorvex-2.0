@@ -8,6 +8,7 @@ import { ApprovalsHubTab } from './components/ApprovalsHubTab';
 import { GrowthAdvisorTab } from './components/GrowthAdvisorTab';
 import { YearlyDrillDownTab } from './components/YearlyDrillDownTab';
 import { BlacklistRegistryTab } from './components/BlacklistRegistryTab';
+import { SalaryHoldsTab } from '../../industries/security/finance/components/SalaryHoldsTab';
 
 export const ExecutiveCommandModule: React.FC = () => {
     const today = new Date();
@@ -41,10 +42,11 @@ export const ExecutiveCommandModule: React.FC = () => {
         { id: 'overview', label: 'Overview & KPIs', subtitle: 'Vitality & Pulse', icon: 'bx-tachometer' },
         { id: 'financial', label: 'Financial Margins', subtitle: 'Contract Profitability', icon: 'bx-trending-up' },
         { id: 'operations', label: 'Workforce & Ops', subtitle: 'Deployments & Rosters', icon: 'bx-shield-quarter' },
-        { id: 'approvals', label: 'CEO Approvals', subtitle: 'Governance & Sanctions', icon: 'bx-check-double', badge: data?.approvals_queue?.length },
+        { id: 'approvals', label: 'Approvals', subtitle: 'Governance & Sanctions', icon: 'bx-check-double', badge: data?.approvals_queue?.length },
         { id: 'blacklist', label: 'Blacklisted Staff', subtitle: 'Delist & Rehire Control', icon: 'bx-shield-x', badge: data?.blacklist_summary?.active_count },
+        { id: 'salary_holds', label: 'Salary Holds & Unhold', subtitle: 'Executive Release Control', icon: 'bx-lock-open-alt' },
         { id: 'growth_advisor', label: 'Growth Advisor', subtitle: 'AI Diagnostics', icon: 'bx-bulb', highlight: true, badge: data?.growth_advisor?.length ? `${data.growth_advisor.length}` : undefined },
-        { id: 'yearly_matrix', label: '12M Trajectory', subtitle: 'Audit Matrix', icon: 'bx-calendar-alt' }
+        { id: 'yearly_matrix', label: 'Executive Reports & Exports', subtitle: 'Month-End & Year-End BI', icon: 'bx-file-blank' }
     ];
 
     return (
@@ -340,6 +342,9 @@ export const ExecutiveCommandModule: React.FC = () => {
                             summary={data.blacklist_summary}
                             onRefresh={loadData}
                         />
+                    )}
+                    {activeTab === 'salary_holds' && (
+                        <SalaryHoldsTab readOnly={false} onHoldsChanged={loadData} />
                     )}
                     {activeTab === 'growth_advisor' && <GrowthAdvisorTab recommendations={data.growth_advisor} />}
                     {activeTab === 'yearly_matrix' && <YearlyDrillDownTab data={data} />}

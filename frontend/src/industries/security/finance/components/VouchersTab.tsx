@@ -71,7 +71,7 @@ export const VouchersTab: React.FC = () => {
           <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: 'var(--color-text)' }}>
             Financial Vouchers Register
           </h2>
-          <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#94a3b8' }}>
+          <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: 'var(--color-text-muted, #64748b)' }}>
             Receipt, Payment, Contra, and Journal vouchers governing treasury cash movements.
           </p>
         </div>

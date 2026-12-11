@@ -63,6 +63,7 @@ export const HRModule: React.FC<HRModuleProps> = ({ isSecurity: propIsSecurity }
 
     const [activeTab, setActiveTab] = useState<TabId>('EMPLOYEES');
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+    const [tabRefreshKeys, setTabRefreshKeys] = useState<Record<string, number>>({});
 
     const renderContent = () => {
         switch (activeTab) {
@@ -144,19 +145,7 @@ export const HRModule: React.FC<HRModuleProps> = ({ isSecurity: propIsSecurity }
             { id: 'RECRUITMENT', label: 'Recruitment', icon: 'bx-user-plus' },
             { id: 'DESIGNATIONS', label: 'Designations', icon: 'bx-badge-check' },
             { id: 'DEPARTMENTS', label: 'Departments', icon: 'bx-buildings' },
-            { id: 'ATTENDANCE', label: 'Daily Logs', icon: 'bx-time-five' },
-            { id: 'SHIFTS', label: 'Shifts', icon: 'bx-transfer' },
             { id: 'LEAVE', label: 'Leave', icon: 'bx-calendar-x' },
-            { id: 'OVERTIME', label: 'Overtime', icon: 'bx-time' },
-            { id: 'SALARY_COMPONENTS', label: 'Salary Components', icon: 'bx-layer' },
-            { id: 'SALARY_STRUCTURES', label: 'Salary Structures', icon: 'bx-money' },
-            { id: 'ASSIGNMENTS', label: 'Pay Assignments', icon: 'bx-user-pin' },
-            { id: 'PAYROLL_PERIODS', label: 'Payroll Periods', icon: 'bx-calendar' },
-            { id: 'PAYROLL', label: 'Payroll Calculations', icon: 'bx-calculator' },
-            { id: 'PAYSLIPS', label: 'Payslips', icon: 'bx-detail' },
-            { id: 'STATUTORY', label: 'Statutory (EOBI/ESSI)', icon: 'bx-shield' },
-            { id: 'DISBURSEMENTS', label: 'DisBURSEMENTS', icon: 'bx-wallet' },
-            { id: 'SETTINGS', label: 'Payroll Settings', icon: 'bx-cog' }
         ]
         : [
             { id: 'EMPLOYEES', label: 'Employees', icon: 'bx-group' },
@@ -182,7 +171,7 @@ export const HRModule: React.FC<HRModuleProps> = ({ isSecurity: propIsSecurity }
 
     return (
         <div className="module-container">
-            <div className="module-header">
+            <div className="module-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
                 <div className="header-content">
                     <button className="sidebar-toggle-btn" onClick={() => setIsSidebarOpen(!isSidebarOpen)}>
                         <i className={`bx ${isSidebarOpen ? 'bx-menu-alt-left' : 'bx-menu'}`}></i>
@@ -196,6 +185,28 @@ export const HRModule: React.FC<HRModuleProps> = ({ isSecurity: propIsSecurity }
                         </p>
                     </div>
                 </div>
+                <button
+                    type="button"
+                    onClick={() => setTabRefreshKeys(prev => ({ ...prev, [activeTab]: (prev[activeTab] || 0) + 1 }))}
+                    title="Refresh current tab data"
+                    style={{
+                        padding: '7px 14px',
+                        borderRadius: '8px',
+                        border: '1px solid var(--color-border, #e2e8f0)',
+                        background: 'var(--color-surface, #ffffff)',
+                        color: 'var(--color-text, #0f172a)',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        whiteSpace: 'nowrap',
+                    }}
+                >
+                    <i className="bx bx-refresh" style={{ fontSize: '15px' }}></i>
+                    <span>Refresh Tab</span>
+                </button>
             </div>
 
             <div className="module-body-layout">
@@ -216,6 +227,7 @@ export const HRModule: React.FC<HRModuleProps> = ({ isSecurity: propIsSecurity }
 
                 <div className="module-main">
                     <div 
+                        key={`${activeTab}-${tabRefreshKeys[activeTab] || 0}`}
                         className="module-content"
                         style={activeTab === 'ATTENDANCE_REGISTER' ? { padding: 0, overflow: 'hidden', height: '100%', minHeight: 0, flex: 1, display: 'flex', flexDirection: 'column' } : undefined}
                     >

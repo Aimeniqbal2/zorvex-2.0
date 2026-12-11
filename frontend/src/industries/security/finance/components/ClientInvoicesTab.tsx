@@ -130,8 +130,7 @@ export const ClientInvoicesTab: React.FC = () => {
   };
 
   useEffect(() => {
-    const isInitial = !initialAutoSyncedRef.current && invoices.length === 0;
-    loadInvoices(isInitial, !isInitial);
+    loadInvoices(false, false);
   }, [selectedMonth]);
 
   const handleSyncCRMMonth = async (mode: 'CONTRACT_RATE' | 'ATTENDANCE_RATE' = 'CONTRACT_RATE') => {

@@ -96,6 +96,35 @@ class ProfitabilityService:
             elif acc_type in ['COST_OF_SERVICE', 'COGS', 'EXPENSE']:
                 results[str_id]['direct_costs'] += (l_debit - l_credit)
 
+        # Fallback enrichment from live Billing & Operations when GL lines are not posted yet
+        from billing.models import ClientInvoice
+        from operations.models import DailyDutyPay
+        inv_q = Q(company=company, is_deleted=False)
+        duty_q = Q(company=company, is_deleted=False, client_id__isnull=False)
+        if start_date:
+            inv_q &= Q(period_start__gte=start_date)
+            duty_q &= Q(duty_date__gte=start_date)
+        if end_date:
+            inv_q &= Q(period_end__lte=end_date)
+            duty_q &= Q(duty_date__lte=end_date)
+        if client_id:
+            inv_q &= Q(client_id=client_id)
+            duty_q &= Q(client_id=client_id)
+
+        live_rev = {
+            str(r['client_id']): r['t'] or Decimal('0.0000')
+            for r in ClientInvoice.objects.filter(inv_q).values('client_id').annotate(t=Sum('subtotal'))
+        }
+        live_cost = {
+            str(r['client_id']): r['t'] or Decimal('0.0000')
+            for r in DailyDutyPay.objects.filter(duty_q).values('client_id').annotate(t=Sum('payable_amount'))
+        }
+        for str_id, data in results.items():
+            if data['revenue'] == Decimal('0.0000') and str_id in live_rev:
+                data['revenue'] = live_rev[str_id]
+            if data['direct_costs'] == Decimal('0.0000') and str_id in live_cost:
+                data['direct_costs'] = live_cost[str_id]
+
         output = []
         for str_id, data in results.items():
             # Apply client overhead allocations if present
@@ -330,6 +359,57 @@ class ProfitabilityService:
                     results[str_id]['guard_salaries'] += cost
                 else:
                     results[str_id]['other_direct'] += cost
+
+        # Live operational fallback for Sites with 0 posted GL lines
+        from billing.models import ClientInvoiceLine
+        from operations.models import DailyDutyPay
+        from finance.models import Expense
+        inv_l_q = Q(invoice__company=company, invoice__is_deleted=False, is_deleted=False, operational_site_id__isnull=False)
+        duty_s_q = Q(company=company, is_deleted=False, site_id__isnull=False)
+        exp_s_q = Q(company=company, is_deleted=False, site_id__isnull=False)
+        if start_date:
+            inv_l_q &= Q(invoice__period_start__gte=start_date)
+            duty_s_q &= Q(duty_date__gte=start_date)
+            exp_s_q &= Q(expense_date__gte=start_date)
+        if end_date:
+            inv_l_q &= Q(invoice__period_end__lte=end_date)
+            duty_s_q &= Q(duty_date__lte=end_date)
+            exp_s_q &= Q(expense_date__lte=end_date)
+        if site_id:
+            inv_l_q &= Q(operational_site_id=site_id)
+            duty_s_q &= Q(site_id=site_id)
+            exp_s_q &= Q(site_id=site_id)
+
+        site_live_rev = {
+            str(r['operational_site_id']): r['t'] or Decimal('0.0000')
+            for r in ClientInvoiceLine.objects.filter(inv_l_q).values('operational_site_id').annotate(t=Sum('amount'))
+        }
+        site_live_reg = {
+            str(r['site_id']): r['t'] or Decimal('0.0000')
+            for r in DailyDutyPay.objects.filter(duty_s_q).exclude(attendance_status__in=['OVERTIME', 'OVERTIME_DOZING', 'WORKED_WEEKLY_OFF'])
+            .values('site_id').annotate(t=Sum('payable_amount'))
+        }
+        site_live_ot = {
+            str(r['site_id']): r['t'] or Decimal('0.0000')
+            for r in DailyDutyPay.objects.filter(duty_s_q, attendance_status__in=['OVERTIME', 'OVERTIME_DOZING', 'WORKED_WEEKLY_OFF'])
+            .values('site_id').annotate(t=Sum('payable_amount'))
+        }
+        site_live_exp = {
+            str(r['site_id']): r['t'] or Decimal('0.0000')
+            for r in Expense.objects.filter(exp_s_q).values('site_id').annotate(t=Sum('amount'))
+        }
+        for str_id, data in results.items():
+            if data['revenue'] == Decimal('0.0000') and str_id in site_live_rev:
+                data['revenue'] = site_live_rev[str_id]
+            if data['total_direct_costs'] == Decimal('0.0000'):
+                g_sal = site_live_reg.get(str_id, Decimal('0.0000'))
+                e_ot = site_live_ot.get(str_id, Decimal('0.0000'))
+                s_exp = site_live_exp.get(str_id, Decimal('0.0000'))
+                if g_sal > 0 or e_ot > 0 or s_exp > 0:
+                    data['guard_salaries'] = g_sal
+                    data['employee_ot'] = e_ot
+                    data['site_expenses'] = s_exp
+                    data['total_direct_costs'] = g_sal + e_ot + s_exp
 
         output = []
         for str_id, data in results.items():

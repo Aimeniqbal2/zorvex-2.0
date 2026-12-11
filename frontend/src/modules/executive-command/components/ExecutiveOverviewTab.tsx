@@ -305,35 +305,31 @@ export const ExecutiveOverviewTab: React.FC<ExecutiveOverviewTabProps> = ({ data
                                         </div>
                                     )}
 
-                                    {/* Group of 3D Bars */}
-                                    <div style={{ display: 'flex', alignItems: 'flex-end', gap: '4px' }}>
-                                        {/* Billed Bar (Green 3D) */}
-                                        <div style={{
-                                            width: '14px',
-                                            height: `${billedH}px`,
-                                            background: 'linear-gradient(180deg, #10b981 0%, #047857 100%)',
-                                            borderRadius: '4px 4px 0 0',
-                                            boxShadow: isHovered ? '0 4px 10px rgba(16, 185, 129, 0.4)' : 'none',
-                                            transition: 'all 0.2s ease'
-                                        }} />
-                                        {/* Payroll Bar (Red 3D) */}
-                                        <div style={{
-                                            width: '14px',
-                                            height: `${payH}px`,
-                                            background: 'linear-gradient(180deg, #f87171 0%, #b91c1c 100%)',
-                                            borderRadius: '4px 4px 0 0',
-                                            boxShadow: isHovered ? '0 4px 10px rgba(239, 68, 68, 0.4)' : 'none',
-                                            transition: 'all 0.2s ease'
-                                        }} />
-                                        {/* Gross Margin Bar (Blue 3D) */}
-                                        <div style={{
-                                            width: '14px',
-                                            height: `${marginH}px`,
-                                            background: 'linear-gradient(180deg, #60a5fa 0%, #1d4ed8 100%)',
-                                            borderRadius: '4px 4px 0 0',
-                                            boxShadow: isHovered ? '0 4px 10px rgba(37, 99, 235, 0.4)' : 'none',
-                                            transition: 'all 0.2s ease'
-                                        }} />
+                                    {/* Group of True 3D Isometric-Extruded Bars */}
+                                    <div style={{ display: 'flex', alignItems: 'flex-end', gap: '6px' }}>
+                                        {[
+                                            { h: billedH, front: 'linear-gradient(180deg, #10b981 0%, #047857 100%)', top: '#34d399', side: '#065f46', shadow: 'rgba(16,185,129,0.45)' },
+                                            { h: payH, front: 'linear-gradient(180deg, #f87171 0%, #b91c1c 100%)', top: '#fca5a5', side: '#991b1b', shadow: 'rgba(239,68,68,0.45)' },
+                                            { h: marginH, front: 'linear-gradient(180deg, #60a5fa 0%, #1d4ed8 100%)', top: '#93c5fd', side: '#1e40af', shadow: 'rgba(37,99,235,0.45)' },
+                                        ].map((b, bIdx) => (
+                                            <div key={bIdx} style={{ position: 'relative', width: '14px', height: `${b.h}px`, transition: 'all 0.2s ease' }}>
+                                                {/* 3D Top Face */}
+                                                <div style={{
+                                                    position: 'absolute', top: '-5px', left: '2px', width: '14px', height: '5px',
+                                                    background: b.top, transform: 'skewX(-45deg)', borderRadius: '1px 1px 0 0'
+                                                }} />
+                                                {/* 3D Right Side Face */}
+                                                <div style={{
+                                                    position: 'absolute', top: '-2px', right: '-5px', width: '5px', height: `${b.h}px`,
+                                                    background: b.side, transform: 'skewY(-45deg)'
+                                                }} />
+                                                {/* Front Face */}
+                                                <div style={{
+                                                    width: '14px', height: '100%', background: b.front,
+                                                    boxShadow: isHovered ? `0 6px 14px ${b.shadow}` : '0 2px 4px rgba(0,0,0,0.08)'
+                                                }} />
+                                            </div>
+                                        ))}
                                     </div>
 
                                     {/* Month Label */}
@@ -353,7 +349,117 @@ export const ExecutiveOverviewTab: React.FC<ExecutiveOverviewTabProps> = ({ data
                 </div>
             </div>
 
-            {/* Bottom Row: AI Growth Highlights & CEO Approvals Preview */}
+            {/* Multi-Chart BI Analytics Row (3 Additional Analytical Visuals) */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '20px' }}>
+                {/* Chart A: Collection & Receivables Donut */}
+                {(() => {
+                    const billed = Math.max(kpis.total_billed_revenue, 0);
+                    const collected = Math.max(kpis.total_collected_revenue, 0);
+                    const ar = Math.max(kpis.accounts_receivable, 0);
+                    const collPct = billed > 0 ? Math.min(100, Math.round((collected / billed) * 100)) : 0;
+                    return (
+                        <div style={{ background: '#ffffff', borderRadius: '16px', padding: '20px', border: '1px solid #e2e8f0', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.03)' }}>
+                            <h4 style={{ margin: '0 0 4px 0', fontSize: '1rem', fontWeight: 800, color: '#0f172a' }}>Revenue Collection Velocity</h4>
+                            <div style={{ fontSize: '0.78rem', color: '#64748b', marginBottom: '16px' }}>Billed vs Collected Cash vs Outstanding AR</div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '20px', flexWrap: 'wrap' }}>
+                                <div style={{
+                                    width: '108px', height: '108px', borderRadius: '50%', flexShrink: 0,
+                                    background: `conic-gradient(#10b981 0% ${collPct}%, #f43f5e ${collPct}% 100%)`,
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                    boxShadow: 'inset 0 2px 6px rgba(0,0,0,0.12), 0 6px 14px rgba(16,185,129,0.18)'
+                                }}>
+                                    <div style={{ width: '74px', height: '74px', borderRadius: '50%', background: '#ffffff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+                                        <span style={{ fontSize: '1.1rem', fontWeight: 900, color: '#0f172a' }}>{collPct}%</span>
+                                        <span style={{ fontSize: '0.62rem', fontWeight: 700, color: '#64748b' }}>COLLECTED</span>
+                                    </div>
+                                </div>
+                                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '0.82rem' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                        <span style={{ color: '#64748b' }}>Total Billed:</span>
+                                        <strong style={{ color: '#0f172a' }}>₨ {billed.toLocaleString()}</strong>
+                                    </div>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                        <span style={{ color: '#059669', fontWeight: 700 }}>● Collected:</span>
+                                        <strong style={{ color: '#059669' }}>₨ {collected.toLocaleString()}</strong>
+                                    </div>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                        <span style={{ color: '#e11d48', fontWeight: 700 }}>● Pending AR:</span>
+                                        <strong style={{ color: '#e11d48' }}>₨ {ar.toLocaleString()}</strong>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    );
+                })()}
+
+                {/* Chart B: Payroll Cost Mix (Regular Duty vs Overtime Leakage) */}
+                {(() => {
+                    const totalPay = Math.max(kpis.total_guard_payroll, 0);
+                    const otPay = Math.max(kpis.overtime_cost, 0);
+                    const regPay = Math.max(0, totalPay - otPay);
+                    const otPct = totalPay > 0 ? Math.min(100, Math.round((otPay / totalPay) * 100)) : 0;
+                    const regPct = 100 - otPct;
+                    return (
+                        <div style={{ background: '#ffffff', borderRadius: '16px', padding: '20px', border: '1px solid #e2e8f0', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.03)' }}>
+                            <h4 style={{ margin: '0 0 4px 0', fontSize: '1rem', fontWeight: 800, color: '#0f172a' }}>Payroll Cost Structure</h4>
+                            <div style={{ fontSize: '0.78rem', color: '#64748b', marginBottom: '16px' }}>Regular Duty Wages vs Overtime / Dozing OT</div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                                <div style={{ height: '24px', borderRadius: '12px', overflow: 'hidden', display: 'flex', background: '#f1f5f9', boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.1)' }}>
+                                    <div style={{ width: `${regPct}%`, background: 'linear-gradient(90deg, #2563eb, #3b82f6)' }} title={`Regular: ${regPct}%`} />
+                                    <div style={{ width: `${otPct}%`, background: 'linear-gradient(90deg, #f59e0b, #d97706)' }} title={`Overtime: ${otPct}%`} />
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}>
+                                    <div>
+                                        <div style={{ color: '#2563eb', fontWeight: 800 }}>● Regular Duty ({regPct}%)</div>
+                                        <div style={{ fontWeight: 800, color: '#0f172a' }}>₨ {regPay.toLocaleString()}</div>
+                                    </div>
+                                    <div style={{ textAlign: 'right' }}>
+                                        <div style={{ color: '#d97706', fontWeight: 800 }}>● Overtime ({otPct}%)</div>
+                                        <div style={{ fontWeight: 800, color: '#0f172a' }}>₨ {otPay.toLocaleString()}</div>
+                                    </div>
+                                </div>
+                                <div style={{ fontSize: '0.75rem', color: '#64748b', paddingTop: '6px', borderTop: '1px solid #f1f5f9' }}>
+                                    Revenue / Guard: <strong style={{ color: '#0f172a' }}>₨ {kpis.revenue_per_guard.toLocaleString()}</strong> • Vacancies: <strong style={{ color: kpis.vacancies_count > 0 ? '#dc2626' : '#059669' }}>{kpis.vacancies_count}</strong>
+                                </div>
+                            </div>
+                        </div>
+                    );
+                })()}
+
+                {/* Chart C: Top 5 Client Contracts by Revenue */}
+                {(() => {
+                    const top5 = (data.contracts_profitability || []).slice(0, 5);
+                    const topMax = Math.max(...top5.map(c => Math.max(c.billed_amount, c.payroll_cost)), 1);
+                    return (
+                        <div style={{ background: '#ffffff', borderRadius: '16px', padding: '20px', border: '1px solid #e2e8f0', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.03)' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                                <h4 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: '#0f172a' }}>Top 5 Client Contracts</h4>
+                                <button type="button" onClick={() => onSwitchTab('financial')} style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>
+                                    View All ({data.contracts_profitability.length}) →
+                                </button>
+                            </div>
+                            <div style={{ fontSize: '0.78rem', color: '#64748b', marginBottom: '12px' }}>Billed Revenue vs Payroll Cost</div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
+                                {top5.length === 0 ? (
+                                    <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>No contract billing data for this period.</div>
+                                ) : top5.map((c) => (
+                                    <div key={c.contract_id} style={{ fontSize: '0.78rem' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
+                                            <span style={{ fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '62%' }}>{c.client_name}</span>
+                                            <span style={{ fontWeight: 800, color: c.margin_pct >= 20 ? '#059669' : '#d97706' }}>₨ {c.billed_amount.toLocaleString()} ({c.margin_pct}%)</span>
+                                        </div>
+                                        <div style={{ height: '7px', background: '#f1f5f9', borderRadius: '4px', overflow: 'hidden' }}>
+                                            <div style={{ width: `${Math.min(100, (c.billed_amount / topMax) * 100)}%`, height: '100%', background: 'linear-gradient(90deg, #092453, #2563eb)', borderRadius: '4px' }} />
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    );
+                })()}
+            </div>
+
+            {/* Bottom Row: AI Growth Highlights & Approvals Preview */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '20px' }}>
                 {/* AI Growth Teaser Card */}
                 <div style={{

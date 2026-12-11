@@ -54,7 +54,7 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [activeSubTab, setActiveSubTab] = useState<'SALARY_SHEETS' | 'STAFF_SALARIES' | 'LIVE_SALARIES' | 'HOLD_SALARIES' | 'INTEGRATIONS' | 'BATCHES'>('SALARY_SHEETS');
+  const [activeSubTab, setActiveSubTab] = useState<'SALARY_SHEETS' | 'STAFF_SALARIES' | 'LIVE_SALARIES' | 'INTEGRATIONS' | 'BATCHES'>('SALARY_SHEETS');
   const skipNextMonthEffectRef = useRef(false);
   const initialLoadedRef = useRef(false);
 
@@ -679,22 +679,6 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
         </button>
 
         <button
-          onClick={() => setActiveSubTab('HOLD_SALARIES')}
-          style={{
-            padding: '8px 16px',
-            background: 'transparent',
-            border: 'none',
-            borderBottom: activeSubTab === 'HOLD_SALARIES' ? '2px solid #dc2626' : '2px solid transparent',
-            color: activeSubTab === 'HOLD_SALARIES' ? '#dc2626' : 'var(--color-text-muted, #64748b)',
-            fontWeight: 700,
-            fontSize: '0.9rem',
-            cursor: 'pointer',
-          }}
-        >
-          Hold Salaries ({summary?.hold_count || 0})
-        </button>
-
-        <button
           onClick={() => setActiveSubTab('INTEGRATIONS')}
           style={{
             padding: '8px 16px',
@@ -738,14 +722,6 @@ export const PayrollFinanceTab: React.FC<PayrollFinanceTabProps> = ({
       {/* Sub-tab 0B: Indirect Staff Salary Sheets (Sent from HR) */}
       {activeSubTab === 'STAFF_SALARIES' && (
         <StaffSalaryFinanceTab />
-      )}
-
-      {/* Sub-tab 1B: Dedicated Hold Salaries Register (Finance Full Control) */}
-      {activeSubTab === 'HOLD_SALARIES' && (
-        <SalaryHoldsTab
-          readOnly={false}
-          onHoldsChanged={() => loadData(selectedMonth, true)}
-        />
       )}
 
       {/* Sub-tab 1: Live Operations Attendance Salaries */}

@@ -5024,6 +5024,12 @@ class SalaryHoldViewSet(BaseFinanceViewSet):
 
     @action(detail=False, methods=['post'], url_path='release')
     def release(self, request):
+        from reports.views_executive import is_executive_user
+        if not is_executive_user(request.user):
+            return Response(
+                {'detail': 'Only Executive / CEO / Admin can unhold salaries via Executive Command BI.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         company = self.get_company()
         if not company:
             return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -5044,12 +5050,25 @@ class SalaryHoldViewSet(BaseFinanceViewSet):
         company = self.get_company()
         if not company:
             return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        from .models import SalaryHold
+        from reports.views_executive import is_executive_user
+        emp_id = request.data.get('employee_id')
+        b_month = request.data.get('billing_month')
+        if emp_id and b_month:
+            existing_hold = SalaryHold.objects.filter(
+                company=company, employee_id=emp_id, billing_month=b_month, status='ACTIVE', is_deleted=False
+            ).exists()
+            if existing_hold and not is_executive_user(request.user):
+                return Response(
+                    {'detail': 'Finance cannot unhold salaries. Please request salary unhold from Executive Command BI.'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
         try:
             res = SalaryHoldService.toggle_hold(
                 company=company,
                 user=request.user,
-                employee_id=request.data.get('employee_id'),
-                billing_month=request.data.get('billing_month'),
+                employee_id=emp_id,
+                billing_month=b_month,
                 reason=request.data.get('reason', ''),
                 held_amount=request.data.get('held_amount'),
             )

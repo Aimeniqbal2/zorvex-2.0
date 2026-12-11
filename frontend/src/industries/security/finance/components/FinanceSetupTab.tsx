@@ -98,7 +98,7 @@ export const FinanceSetupTab: React.FC = () => {
         <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: 'var(--color-text)' }}>
           ⚙️ Security Finance Posting Configuration
         </h2>
-        <p style={{ margin: '6px 0 0 0', fontSize: '13px', color: '#94a3b8' }}>
+        <p style={{ margin: '6px 0 0 0', fontSize: '13px', color: 'var(--color-text-muted, #64748b)' }}>
           Define system-wide default General Ledger control accounts used for automated billing sheet posting, vendor bill matching, payroll settlement, and cash disbursements.
         </p>
       </div>
@@ -108,10 +108,11 @@ export const FinanceSetupTab: React.FC = () => {
           style={{
             padding: '12px 16px',
             borderRadius: '8px',
-            background: saveMsg.type === 'success' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-            border: `1px solid ${saveMsg.type === 'success' ? 'rgba(34, 197, 94, 0.3)' : 'rgba(239, 68, 68, 0.3)'}`,
-            color: saveMsg.type === 'success' ? '#86efac' : '#fca5a5',
+            background: saveMsg.type === 'success' ? 'rgba(34, 197, 94, 0.12)' : 'rgba(239, 68, 68, 0.12)',
+            border: `1px solid ${saveMsg.type === 'success' ? 'rgba(34, 197, 94, 0.35)' : 'rgba(239, 68, 68, 0.35)'}`,
+            color: saveMsg.type === 'success' ? '#15803d' : '#b91c1c',
             fontSize: '13px',
+            fontWeight: 500,
           }}
         >
           {saveMsg.text}
@@ -119,7 +120,7 @@ export const FinanceSetupTab: React.FC = () => {
       )}
 
       {loading ? (
-        <div style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>Loading configuration...</div>
+        <div style={{ textAlign: 'center', padding: '40px', color: 'var(--color-text-muted, #64748b)' }}>Loading configuration...</div>
       ) : (
         <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
           {/* Section 1: Receivables & Payables Controls */}
@@ -131,12 +132,12 @@ export const FinanceSetupTab: React.FC = () => {
               border: '1px solid var(--color-border, var(--color-border))',
             }}
           >
-            <h3 style={{ margin: '0 0 16px 0', fontSize: '15px', fontWeight: 600, color: '#38bdf8' }}>
+            <h3 style={{ margin: '0 0 16px 0', fontSize: '15px', fontWeight: 600, color: '#0284c7' }}>
               1. Balance Sheet Control Accounts (AR / AP / Payroll / Tax)
             </h3>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
               <div>
-                <label style={{ fontSize: '12px', color: '#94a3b8', display: 'block', marginBottom: '6px' }}>
+                <label style={{ fontSize: '12px', color: 'var(--color-text-muted, #64748b)', display: 'block', marginBottom: '6px' }}>
                   Accounts Receivable (Trade Debtors) *
                 </label>
                 <select
