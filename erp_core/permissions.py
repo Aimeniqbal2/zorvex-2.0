@@ -29,6 +29,25 @@ class RolePermission(BasePermission):
             if '*' in (company_role.permissions or []):
                 return True
 
+        # Honor explicit CUSTOM module access granted in Django Admin before role/company_role fallback checks
+        req_module = getattr(view, 'required_module', None)
+        if req_module and getattr(request.user, 'access_mode', 'FULL_COMPANY') == 'CUSTOM':
+            allowed_codes = [req_module]
+            if req_module in ('security_ops', 'operations'):
+                allowed_codes.extend(['operations', 'security_ops', 'guards_staff'])
+                if request.method in ('GET', 'HEAD', 'OPTIONS'):
+                    allowed_codes.extend(['inventory', 'security_inventory', 'store', 'purchasing', 'vendors'])
+            elif req_module in ('finance', 'security_finance'):
+                allowed_codes.extend(['finance', 'security_finance'])
+            elif req_module in ('inventory', 'security_inventory', 'store'):
+                allowed_codes.extend(['inventory', 'security_inventory', 'store', 'security_ops', 'operations', 'purchasing', 'vendors'])
+            elif req_module in ('purchasing', 'vendors', 'vendor_management'):
+                allowed_codes.extend(['purchasing', 'vendors', 'vendor_management', 'finance', 'security_finance', 'inventory', 'security_ops', 'operations'])
+            elif req_module == 'hr' and request.method in ('GET', 'HEAD', 'OPTIONS'):
+                allowed_codes.extend(['operations', 'security_ops', 'guards_staff', 'inventory', 'security_inventory', 'store', 'purchasing', 'vendors'])
+            if request.user.custom_module_access.filter(module__code__in=allowed_codes, enabled=True).exists():
+                return True
+
         if company_role:
             perms_list = company_role.permissions or []
             if '*' in perms_list:

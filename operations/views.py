@@ -1637,6 +1637,11 @@ class ExtraDutyViewSet(BaseSecurityOpsViewSet):
 # ---------------------------------------------------------------------------
 
 class EquipmentIssueViewSet(BaseSecurityOpsViewSet):
+    required_module = 'inventory'
+    allowed_roles = ['admin', 'manager', 'armorer', 'armory_officer', 'staff']
+    allowed_reads = ['admin', 'manager', 'armorer', 'armory_officer', 'staff']
+    required_read_permissions = ['inventory.read', 'operations.read']
+    required_write_permissions = ['inventory.write', 'operations.write']
     from .models import EquipmentIssue
     queryset = EquipmentIssue.objects.select_related(
         'employee', 'employee__user', 'item', 'item_serial', 'warehouse', 'site', 'client', 'contract', 'issued_by', 'returned_by', 'resolved_by'
@@ -1825,10 +1830,12 @@ class EquipmentIncidentViewSet(BaseSecurityOpsViewSet):
 
 class SecurityInventoryViewSet(viewsets.ViewSet):
     permission_classes = [IsAuthenticated, RolePermission, ModulePermission]
-    required_module = 'security_ops'
+    required_module = 'inventory'
     allowed_roles = ['admin', 'manager', 'armorer', 'armory_officer', 'staff']
     allowed_reads = ['admin', 'manager', 'armorer', 'armory_officer', 'staff']
-    required_permissions = ['operations.read']
+    required_permissions = ['inventory.read', 'operations.read']
+    required_read_permissions = ['inventory.read', 'operations.read']
+    required_write_permissions = ['inventory.write', 'operations.write']
 
     def _resolve_company(self, request):
         from companies.models import Company
@@ -3262,12 +3269,27 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
                 return 'W'
             return 'P'
 
+        def _combine_codes(existing, new_code):
+            if not existing or existing == new_code:
+                return new_code
+            pair = {existing, new_code}
+            if pair == {'P', 'O'}:
+                return 'PO'
+            if pair == {'P', 'OD'}:
+                return 'POD'
+            if 'PO' in pair:
+                return 'PO'
+            if 'POD' in pair:
+                return 'POD'
+            return new_code
+
         att_map = {}
         for a in attendances:
             note_body = (a.notes or '').replace('Temporary Service:', '', 1).strip()
             ref_token = note_body.split(' ', 1)[0].strip()
             if ref_token:
-                att_map[(ref_token, str(a.employee_id), a.date.day)] = _status_to_code(a.status)
+                key = (ref_token, str(a.employee_id), a.date.day)
+                att_map[key] = _combine_codes(att_map.get(key), _status_to_code(a.status))
 
         from operations.models import DailyDutyPay
         grid_company_id = self._resolve_company(request)
@@ -3285,7 +3307,8 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
             note_body = (dp.notes or '').replace('Temporary Service:', '', 1).strip()
             ref_token = note_body.split(' ', 1)[0].strip()
             if ref_token:
-                temp_pay_map[(ref_token, str(dp.employee_id), dp.duty_date.day)] = _status_to_code(dp.attendance_status)
+                key = (ref_token, str(dp.employee_id), dp.duty_date.day)
+                temp_pay_map[key] = _combine_codes(temp_pay_map.get(key), _status_to_code(dp.attendance_status))
 
         services_data = []
         for ts in services_qs:
@@ -3324,7 +3347,7 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
                             code = ''
                         days_dict[str(d)] = code
                         if code in ['P', 'PO', 'POD', 'WP', '1', 'O', 'OD']:
-                            p_count += (2 if code == 'WP' else 1)
+                            p_count += (2 if code in ['WP', 'PO', 'POD'] else 1)
                         elif code in ['A', '0']:
                             a_count += 1
                         elif code in ['L', 'PL', 'SL']:
@@ -3502,21 +3525,22 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
 
                     if raw_code in ['', 'NONE', 'CLEAR', '-']:
                         # Permanently delete attendance and duty pay strictly for THIS temporary service request on this date
+                        att_del_q = Q(notes__startswith=ref_prefix) | Q(notes__icontains=ts.reference_number)
+                        pay_del_q = Q(notes__startswith=ref_prefix) | Q(notes__icontains=ts.reference_number)
+                        if ts.operational_site_id:
+                            att_del_q |= Q(site_id=ts.operational_site_id)
+                            pay_del_q |= Q(site_id=ts.operational_site_id)
                         WorkforceAttendance.objects.filter(
                             company_id=company_id,
                             employee=emp,
                             date=duty_date,
-                        ).filter(
-                            Q(notes__startswith=ref_prefix) | Q(notes__icontains=ts.reference_number)
-                        ).delete()
+                        ).filter(att_del_q).delete()
                         DailyDutyPay.objects.filter(
                             company_id=company_id,
                             employee=emp,
                             duty_date=duty_date,
                             roster__isnull=True,
-                        ).filter(
-                            Q(notes__startswith=ref_prefix) | Q(notes__icontains=ts.reference_number)
-                        ).delete()
+                        ).filter(pay_del_q).delete()
                         existing_ts_pays.delete()
                         updated_count += 1
                         continue
@@ -3539,6 +3563,9 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
                     elif raw_code in ['WP']:
                         att_status = AttendanceStatus.WORKED_WEEKLY_OFF
                         payable_amount = daily_pay * Decimal('2.00')
+                    elif raw_code in ['PO']:
+                        att_status = AttendanceStatus.PRESENT
+                        payable_amount = daily_pay
                     else:
                         att_status = AttendanceStatus.PRESENT
                         payable_amount = daily_pay
@@ -3572,20 +3599,24 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
                         if not pay_site_nullable:
                             pay_site = fallback_site
 
-                    # 1. Authoritative Cross-Location Anti-Collision Validation
+                    # 1. Authoritative Cross-Location Anti-Collision Validation (exclude THIS temporary service)
+                    self_exclusion = Q(notes__startswith=ref_prefix) | Q(notes__icontains=ts.reference_number)
+                    if ts.operational_site_id:
+                        self_exclusion |= Q(site_id=ts.operational_site_id)
+
                     other_duties = list(DailyDutyPay.objects.filter(
                         company_id=company_id,
                         employee=emp,
                         duty_date=duty_date,
                         is_deleted=False
-                    ).exclude(notes__startswith=ref_prefix).select_related('site'))
+                    ).exclude(self_exclusion).select_related('site'))
 
                     other_atts = list(WorkforceAttendance.objects.filter(
                         company_id=company_id,
                         employee=emp,
                         date=duty_date,
                         is_deleted=False
-                    ).exclude(notes__startswith=ref_prefix).select_related('site'))
+                    ).exclude(self_exclusion).select_related('site'))
 
                     other_present_site = None
                     for dp in other_duties:
@@ -3643,6 +3674,24 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
                                 'error': f"Cannot mark Overtime: Guard {emp_name} ({emp_code}) is marked Absent at '{other_absent_site}' on Day {day} ({duty_date})."
                             }, status=status.HTTP_400_BAD_REQUEST)
 
+                    elif raw_code in ['PO']:
+                        if other_present_site:
+                            return Response({
+                                'error': f"Cannot mark PO (Present + Overtime): Guard {emp_name} ({emp_code}) is already marked Present at '{other_present_site}' on Day {day} ({duty_date})."
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                        if other_ot_site:
+                            return Response({
+                                'error': f"Cannot mark PO (Present + Overtime): Guard {emp_name} ({emp_code}) already has an Overtime shift logged at '{other_ot_site}' on Day {day} ({duty_date})."
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                        if other_leave_site:
+                            return Response({
+                                'error': f"Cannot mark PO: Guard {emp_name} ({emp_code}) is on Leave at '{other_leave_site}' on Day {day} ({duty_date})."
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                        if other_absent_site:
+                            return Response({
+                                'error': f"Cannot mark PO: Guard {emp_name} ({emp_code}) is marked Absent at '{other_absent_site}' on Day {day} ({duty_date})."
+                            }, status=status.HTTP_400_BAD_REQUEST)
+
                     elif raw_code in ['WP']:
                         if other_present_site or other_ot_site:
                             return Response({
@@ -3655,26 +3704,62 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
                                 'error': f"Cannot mark {raw_code}: Guard {emp_name} ({emp_code}) already has active duty recorded at '{other_present_site or other_ot_site}' on Day {day} ({duty_date})."
                             }, status=status.HTTP_400_BAD_REQUEST)
 
-                    # 2. Safely record WorkforceAttendance strictly for THIS temporary service
+                    # 2. Safely record WorkforceAttendance & DailyDutyPay strictly for THIS temporary service
+                    self_cleanup_q = Q(notes__startswith=ref_prefix) | Q(notes__icontains=ts.reference_number)
+                    if ts.operational_site_id:
+                        self_cleanup_q |= Q(site_id=ts.operational_site_id)
+
+                    # Clear any prior attendance/duty pay records for THIS temporary service on this date before writing new state
                     WorkforceAttendance.objects.filter(
                         company_id=company_id,
                         employee=emp,
                         date=duty_date,
-                        notes__startswith=ref_prefix,
-                    ).exclude(status=att_status).delete()
-
-                    existing_ts_att = WorkforceAttendance.objects.filter(
+                    ).filter(self_cleanup_q).delete()
+                    DailyDutyPay.objects.filter(
                         company_id=company_id,
                         employee=emp,
-                        date=duty_date,
-                        notes__startswith=ref_prefix,
-                        status=att_status,
-                    ).first()
+                        duty_date=duty_date,
+                        roster__isnull=True,
+                    ).filter(self_cleanup_q).delete()
 
-                    if existing_ts_att:
-                        existing_ts_att.site = att_site
-                        existing_ts_att.is_finalized = True
-                        existing_ts_att.save(update_fields=['site', 'is_finalized', 'updated_at'])
+                    if raw_code == 'PO':
+                        # PO = Present + Active Overtime (1 Present + 1 Active Overtime = 2x daily_pay)
+                        for st, dt in [(AttendanceStatus.PRESENT, DutyType.PRIMARY), (AttendanceStatus.OVERTIME, DutyType.OVERTIME)]:
+                            existing_same = WorkforceAttendance.objects.filter(
+                                company_id=company_id,
+                                employee=emp,
+                                date=duty_date,
+                                status=st,
+                                is_deleted=False,
+                            ).first()
+                            if existing_same:
+                                existing_same.site = att_site
+                                existing_same.notes = ref_prefix
+                                existing_same.is_finalized = True
+                                existing_same.save(update_fields=['site', 'notes', 'is_finalized', 'updated_at'])
+                            else:
+                                WorkforceAttendance.objects.create(
+                                    company_id=company_id,
+                                    site=att_site,
+                                    employee=emp,
+                                    date=duty_date,
+                                    status=st,
+                                    notes=ref_prefix,
+                                    is_finalized=True,
+                                )
+                            DailyDutyPay.objects.create(
+                                company_id=company_id,
+                                employee=emp,
+                                site=pay_site,
+                                client=ts.crm_entity,
+                                duty_date=duty_date,
+                                attendance_status=st,
+                                duty_type=dt,
+                                daily_payable_rate=daily_pay,
+                                payable_amount=daily_pay,
+                                calculation_status=DailyPayCalculationStatus.CALCULATED,
+                                notes=ts_note,
+                            )
                     else:
                         existing_same = WorkforceAttendance.objects.filter(
                             company_id=company_id,
@@ -3683,7 +3768,12 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
                             status=att_status,
                             is_deleted=False,
                         ).first()
-                        if not existing_same:
+                        if existing_same:
+                            existing_same.site = att_site
+                            existing_same.notes = ref_prefix
+                            existing_same.is_finalized = True
+                            existing_same.save(update_fields=['site', 'notes', 'is_finalized', 'updated_at'])
+                        else:
                             WorkforceAttendance.objects.create(
                                 company_id=company_id,
                                 site=att_site,
@@ -3694,21 +3784,7 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
                                 is_finalized=True,
                             )
 
-                    # 3. Safely record DailyDutyPay strictly for THIS temporary service
-                    chosen_duty_type = DutyType.OVERTIME if raw_code in ['O', 'OD'] else DutyType.PRIMARY
-                    existing_ts_pay = existing_ts_pays.first()
-
-                    if existing_ts_pay:
-                        existing_ts_pay.site = pay_site
-                        existing_ts_pay.client = ts.crm_entity
-                        existing_ts_pay.attendance_status = att_status
-                        existing_ts_pay.duty_type = chosen_duty_type
-                        existing_ts_pay.daily_payable_rate = daily_pay
-                        existing_ts_pay.payable_amount = payable_amount
-                        existing_ts_pay.calculation_status = DailyPayCalculationStatus.CALCULATED
-                        existing_ts_pay.notes = ts_note
-                        existing_ts_pay.save()
-                    else:
+                        chosen_duty_type = DutyType.OVERTIME if raw_code in ['O', 'OD'] else DutyType.PRIMARY
                         DailyDutyPay.objects.create(
                             company_id=company_id,
                             employee=emp,

@@ -171,7 +171,7 @@ class StaffSalaryService:
             )
             dest = dest_by_emp.get(eid)
             acct_num = ''
-            sec_acct = emp.employee_code or emp.previous_employee_code or ''
+            sec_acct = emp.previous_employee_code or emp.employee_code or ''
             default_mode = comp.get('preferred_payment_mode') or ''
             if dest:
                 acct_num = dest.account_number or dest.iban or dest.wallet_number or ''
@@ -210,7 +210,11 @@ class StaffSalaryService:
             net_pay = gross - tot_ded
 
             mode_val = (ex_ln.mode_of_payment if ex_ln and ex_ln.mode_of_payment else default_mode)
-            sec_val = (ex_ln.secondary_account_number if ex_ln and ex_ln.secondary_account_number else sec_acct)
+            ex_sec = (ex_ln.secondary_account_number or '').strip() if ex_ln else ''
+            if ex_sec and not (emp.previous_employee_code and ex_sec == (emp.employee_code or '').strip()):
+                sec_val = ex_sec
+            else:
+                sec_val = sec_acct
 
             t_gross += gross
             t_ded += tot_ded

@@ -91,13 +91,17 @@ class ModulePermission(BasePermission):
                 codes.extend(['hr', 'finance', 'security_finance', 'security_ops', 'operations'])
             elif module_code in ('finance', 'security_finance'):
                 codes.extend(['finance', 'security_finance', 'billing', 'security_ops', 'operations'])
-            elif module_code == 'purchasing':
-                codes.extend(['finance', 'security_finance', 'inventory', 'security_ops', 'operations'])
+            elif module_code in ('purchasing', 'vendors', 'vendor_management'):
+                codes.extend(['purchasing', 'vendors', 'vendor_management', 'finance', 'security_finance', 'inventory', 'security_ops', 'operations'])
+            elif module_code in ('inventory', 'security_inventory', 'store'):
+                codes.extend(['inventory', 'security_inventory', 'store', 'security_ops', 'operations', 'purchasing', 'vendors'])
             elif module_code in ('security_ops', 'operations'):
                 codes.extend(['security_ops', 'operations', 'guards_staff'])
+                if request.method in SAFE_METHODS:
+                    codes.extend(['inventory', 'security_inventory', 'store', 'purchasing', 'vendors'])
             elif module_code == 'hr' and request.method in SAFE_METHODS:
-                # Read-only lookups (e.g. designations, workforce lists for rosters/deployments) needed by operations
-                codes.extend(['operations', 'security_ops', 'guards_staff'])
+                # Read-only lookups (e.g. designations, workforce lists for rosters/deployments/store/purchasing)
+                codes.extend(['operations', 'security_ops', 'guards_staff', 'inventory', 'security_inventory', 'store', 'purchasing', 'vendors'])
 
             has_user_access = request.user.custom_module_access.filter(
                 module__code__in=codes,

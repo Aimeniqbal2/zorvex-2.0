@@ -198,7 +198,10 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
   if (mode === 'CHEQUE') {
     if (scLines.length > 0) {
       scLines.forEach((sl) => {
-        const desc = (sl.description || 'Service Charges').replace(/\s*\(CRM Rate[^)]*\)/gi, '').trim();
+        const desc = (sl.description || 'Service Charges')
+          .replace(/\s*\(CRM Rate[^)]*\)/gi, '')
+          .replace(/\s*@\s*/g, ' (at) ')
+          .trim();
         summaryRows.push({
           desc,
           qty: String(sl.quantity ?? totalQty),
@@ -208,7 +211,7 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
       });
     } else if (showExtraSc) {
       summaryRows.push({
-        desc: `${tpl.service_charges_label || 'Service Charges'}: ${totalQty} Guards @ Rs ${sc.per_guard.toLocaleString()} = Rs ${sc.amount.toLocaleString()}`,
+        desc: `${tpl.service_charges_label || 'Service Charges'}: ${totalQty} Guards (at) Rs ${sc.per_guard.toLocaleString()} = Rs ${sc.amount.toLocaleString()}`,
         qty: String(totalQty),
         rate: fmtMoney(sc.per_guard),
         amount: fmtMoney(sc.amount),
@@ -569,13 +572,15 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
               const rawDesc = ln.description || '';
               let cleanDesc = rawDesc
                 .replace(/\s*\(CRM Rate[^)]*\)/gi, '')
+                .replace(/\s*\((?:Unarmed|Armed|Pistol|Shotgun|Rifle|SMG|With Weapon|Without Weapon|[^)]*\bHours?\b)[^)]*\)/gi, '')
                 .replace(/--\s*temporary service/gi, '')
                 .trim();
               const tempMatch = cleanDesc.match(/^Temporary Security:\s*(.*?)\s*@\s*(.*?)(?:\s*\(\d{4}-\d{2}-\d{2}\))?$/i);
               if (tempMatch) {
                 const venueClean = tempMatch[2].replace(/--\s*temporary service/gi, '').trim();
-                cleanDesc = `Security Personnel (Temporary Service) @ ${venueClean}`;
+                cleanDesc = `Security Personnel (Temporary Service) (at) ${venueClean}`;
               }
+              cleanDesc = cleanDesc.replace(/\s*@\s*/g, ' (at) ').trim();
               return (
                 <tr key={ln.id || idx}>
                   <td style={{ border: '1px solid #0f172a', padding: '7px 8px', textAlign: 'center' }}>

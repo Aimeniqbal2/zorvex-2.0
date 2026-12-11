@@ -36,7 +36,7 @@ from .services.goods_receipt_service import (
 class BasePurchasingViewSet(TenantModelViewSet):
     required_module = 'purchasing'
     permission_classes = [IsAuthenticated, RolePermission, ModulePermission]
-    allowed_roles = ['admin', 'manager', 'finance']
+    allowed_roles = ['admin', 'manager', 'finance', 'staff']
     allowed_reads = ['admin', 'manager', 'sales', 'hr', 'finance', 'staff']
     required_read_permissions = ['purchasing.read', 'finance.read', 'security_finance.read']
     required_write_permissions = ['purchasing.write', 'finance.write', 'security_finance.write']
