@@ -364,7 +364,7 @@ class ProfitabilityService:
         from billing.models import ClientInvoiceLine
         from operations.models import DailyDutyPay
         from finance.models import Expense
-        inv_l_q = Q(invoice__company=company, invoice__is_deleted=False, is_deleted=False, operational_site_id__isnull=False)
+        inv_l_q = Q(invoice__company=company, invoice__is_deleted=False, is_deleted=False, site_id__isnull=False)
         duty_s_q = Q(company=company, is_deleted=False, site_id__isnull=False)
         exp_s_q = Q(company=company, is_deleted=False, site_id__isnull=False)
         if start_date:
@@ -376,13 +376,13 @@ class ProfitabilityService:
             duty_s_q &= Q(duty_date__lte=end_date)
             exp_s_q &= Q(expense_date__lte=end_date)
         if site_id:
-            inv_l_q &= Q(operational_site_id=site_id)
+            inv_l_q &= Q(site_id=site_id)
             duty_s_q &= Q(site_id=site_id)
             exp_s_q &= Q(site_id=site_id)
 
         site_live_rev = {
-            str(r['operational_site_id']): r['t'] or Decimal('0.0000')
-            for r in ClientInvoiceLine.objects.filter(inv_l_q).values('operational_site_id').annotate(t=Sum('amount'))
+            str(r['site_id']): r['t'] or Decimal('0.0000')
+            for r in ClientInvoiceLine.objects.filter(inv_l_q).values('site_id').annotate(t=Sum('total_amount'))
         }
         site_live_reg = {
             str(r['site_id']): r['t'] or Decimal('0.0000')

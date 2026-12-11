@@ -223,13 +223,13 @@ class ExecutiveCommandAPIView(APIView):
         # Site / Location-level Profitability (ALL active operational sites)
         from billing.models import ClientInvoiceLine
         billed_by_site = {
-            row['operational_site_id']: row['total'] or Decimal('0.00')
+            row['site_id']: row['total'] or Decimal('0.00')
             for row in ClientInvoiceLine.objects.filter(
                 invoice__company=company,
                 invoice__is_deleted=False,
-                operational_site_id__isnull=False,
+                site_id__isnull=False,
                 **({'invoice__period_start__year': year} if view_mode == 'yearly' else {'invoice__period_start__year': year, 'invoice__period_start__month': month})
-            ).values('operational_site_id').annotate(total=Sum('amount'))
+            ).values('site_id').annotate(total=Sum('total_amount'))
         }
         payroll_by_site = {
             row['site_id']: row['total'] or Decimal('0.00')
