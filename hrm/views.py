@@ -420,6 +420,17 @@ class EmployeeViewSet(TenantModelViewSet):
                     Q(telephone_number__icontains=s_val) |
                     Q(caste__icontains=s_val)
                 )
+        if not (cnic_expiring and str(cnic_expiring).lower() in ('true', '1')):
+            from django.db.models import F, Value, CharField
+            from django.db.models.expressions import RawSQL
+            from django.db.models.functions import Coalesce, NullIf
+            qs = qs.annotate(
+                _code_num=RawSQL(
+                    "NULLIF(REGEXP_REPLACE(COALESCE(NULLIF(previous_employee_code, ''), employee_code, ''), '[^0-9]', '', 'g'), '')::numeric",
+                    [],
+                ),
+                _code_str=Coalesce(NullIf('previous_employee_code', Value('')), 'employee_code', Value(''), output_field=CharField()),
+            ).order_by(F('_code_num').asc(nulls_last=True), '_code_str', 'first_name', 'last_name')
         return qs
 
     def perform_create(self, serializer):

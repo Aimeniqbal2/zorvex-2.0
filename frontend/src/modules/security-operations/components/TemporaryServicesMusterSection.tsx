@@ -14,6 +14,7 @@ import type {
     TemporaryMusterGuard,
     TemporaryMusterGridResponse
 } from '../types';
+import { FloatingMusterSearch } from './FloatingMusterSearch';
 
 interface TemporaryServicesMusterSectionProps {
     year: number;
@@ -628,6 +629,14 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
 
     return (
         <div ref={sectionRef} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            {/* Floating Sticky Toggleable Search Bar */}
+            <FloatingMusterSearch
+                value={searchQuery}
+                onChange={setSearchQuery}
+                placeholder="Filter Event, Client, Guard..."
+                getScrollPos={getScrollPos}
+                restoreScrollPos={(top) => restoreScrollPos(top)}
+            />
 
             {/* Dedicated Temporary Services Muster Top Header Bar */}
             <div style={{
@@ -822,36 +831,6 @@ export const TemporaryServicesMusterSection: React.FC<TemporaryServicesMusterSec
                         <option value="IN_PROGRESS">In Progress</option>
                         <option value="COMPLETED">Completed</option>
                     </select>
-
-                    {/* Search Input */}
-                    <div style={{ position: 'relative', minWidth: '220px' }}>
-                        <i className='bx bx-search' style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }}></i>
-                        <input
-                            type="text"
-                            placeholder="Filter Event, Client, Guard..."
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            style={{
-                                width: '100%',
-                                padding: '8px 12px 8px 34px',
-                                borderRadius: '8px',
-                                background: 'var(--color-surface, #ffffff)',
-                                border: '1px solid var(--color-border, #cbd5e1)',
-                                color: 'var(--color-text, #0f172a)',
-                                fontSize: '0.88rem',
-                                boxSizing: 'border-box'
-                            }}
-                        />
-                        {searchQuery && (
-                            <button
-                                type="button"
-                                onClick={() => setSearchQuery('')}
-                                style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '0.9rem' }}
-                            >
-                                ✕
-                            </button>
-                        )}
-                    </div>
 
                     {/* Export CSV */}
                     <button

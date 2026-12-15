@@ -361,19 +361,19 @@ class InvoiceGeneratorService:
                     except Exception:
                         pass
                 if ts_start == ts_end:
-                    period_display = ts_start.strftime("%B %d, %Y")
+                    period_display = f"From {ts_start.strftime('%B %d, %Y')}"
                 else:
-                    period_display = f"{ts_start.strftime('%B %d, %Y')} to {ts_end.strftime('%B %d, %Y')}"
+                    period_display = f"From {ts_start.strftime('%B %d, %Y')} To {ts_end.strftime('%B %d, %Y')}"
             elif invoice.period_start and invoice.period_end:
                 if invoice.period_start == invoice.period_end:
-                    period_display = invoice.period_start.strftime("%B %d, %Y")
+                    period_display = f"From {invoice.period_start.strftime('%B %d, %Y')}"
                 else:
-                    period_display = f"{invoice.period_start.strftime('%B %d, %Y')} to {invoice.period_end.strftime('%B %d, %Y')}"
+                    period_display = f"From {invoice.period_start.strftime('%B %d, %Y')} To {invoice.period_end.strftime('%B %d, %Y')}"
         elif invoice.period_start and invoice.period_end:
             if invoice.period_start == invoice.period_end:
-                period_display = invoice.period_start.strftime("%B %d, %Y")
+                period_display = f"From {invoice.period_start.strftime('%B %d, %Y')}"
             else:
-                period_display = f"{invoice.period_start.strftime('%B %d, %Y')} to {invoice.period_end.strftime('%B %d, %Y')}"
+                period_display = f"From {invoice.period_start.strftime('%B %d, %Y')} To {invoice.period_end.strftime('%B %d, %Y')}"
 
         # 1. Expand Temporary Service lines into individual staff designations
         if is_temporary_service:
@@ -551,6 +551,24 @@ class InvoiceGeneratorService:
                 sales_tax_basis = str(getattr(prop_ver, 'sales_tax_basis', 'MANUAL') or 'MANUAL').upper()
                 nominal_tax_rate = Decimal(str(getattr(prop_ver, 'tax_rate', 0) or 0))
                 sc_per_guard = Decimal(str(getattr(prop_ver, 'service_charges_per_guard', 0) or 0))
+            if client and primary_site:
+                try:
+                    from security_crm.models import LocationEffectiveRevision
+                    eff_target = invoice.period_end or invoice.period_start
+                    if eff_target:
+                        norm_ps = ' '.join((primary_site.name or '').lower().replace('-', ' ').split())
+                        revs = LocationEffectiveRevision.objects.filter(
+                            company=company, customer=client, is_deleted=False, effective_from__lte=eff_target
+                        ).select_related('location').order_by('-effective_from', '-revision_number', '-created_at')
+                        for r_item in revs:
+                            if r_item.location and ' '.join((r_item.location.name or '').lower().replace('-', ' ').split()) == norm_ps:
+                                sales_tax_basis = str(getattr(r_item, 'sales_tax_basis', sales_tax_basis) or sales_tax_basis).upper()
+                                nominal_tax_rate = Decimal(str(getattr(r_item, 'tax_rate', nominal_tax_rate) or nominal_tax_rate))
+                                sc_per_guard = Decimal(str(getattr(r_item, 'service_charges_per_guard', sc_per_guard) or sc_per_guard))
+                                break
+                except Exception:
+                    pass
+            if prop_ver:
 
                 # If invoice only has a single generic retainer line, expand into detailed CRM proposal service lines
                 if len(flat_lines) <= 1 or any(kw in (flat_lines[0].get('description') or '') for kw in ['Retainer', 'Security Services', 'Security Staff', 'Security Guards']):
@@ -677,6 +695,8 @@ class InvoiceGeneratorService:
         else:
             if sc_per_guard > 0 and total_guard_qty > 0:
                 total_service_charges = (sc_per_guard * total_guard_qty).quantize(Decimal('0.01'))
+            elif Decimal(str(getattr(invoice, 'service_charges_amount', 0) or 0)) > Decimal('0.00'):
+                total_service_charges = Decimal(str(invoice.service_charges_amount)).quantize(Decimal('0.01'))
 
             # Calculate exact tax rate applied to Service Charges (e.g. 8.00% nominal SRB/PRA)
             sc_tax_rate = nominal_tax_rate
@@ -687,46 +707,7 @@ class InvoiceGeneratorService:
 
             final_display_tax_rate = sc_tax_rate if (total_service_charges > 0) else (nominal_tax_rate if nominal_tax_rate > 0 else effective_tax_rate)
 
-            # Ensure Service Charges line is represented in flat_lines for CHEQUE
-            has_sc_line = any(l.get('line_type') == 'SERVICE_CHARGES' or 'service charges' in (l.get('description') or '').lower() for l in flat_lines)
-            if not has_sc_line and total_service_charges > 0:
-                sc_tax_val = tax_amt_dec if sales_tax_basis == 'SERVICE_CHARGES' else Decimal('0.00')
-                sc_eff_r = sc_tax_rate if sales_tax_basis == 'SERVICE_CHARGES' else Decimal('0.00')
-                sc_dict = {
-                    'id': f"sc-{invoice.id}",
-                    'line_type': 'SERVICE_CHARGES',
-                    'line_type_display': 'Service Charges',
-                    'description': f"Service Charges: {int(total_guard_qty)} Guards @ Rs {sc_per_guard:,.0f} = Rs {total_service_charges:,.0f}",
-                    'site_name': primary_site.name if primary_site else 'General Site',
-                    'designation': None,
-                    'billing_unit': 'MONTHLY',
-                    'quantity': float(total_guard_qty),
-                    'unit_price': float(sc_per_guard),
-                    'unit_rate': float(sc_per_guard),
-                    'line_subtotal': float(total_service_charges),
-                    'subtotal': float(total_service_charges),
-                    'tax_rate': float(sc_eff_r),
-                    'tax_amount': float(sc_tax_val),
-                    'total_amount': float(total_service_charges + sc_tax_val),
-                }
-                flat_lines.append(sc_dict)
-                if invoice.status == ClientInvoiceStatus.DRAFT:
-                    try:
-                        ClientInvoiceLine.objects.create(
-                            company=company,
-                            invoice=invoice,
-                            line_type='SERVICE_CHARGES',
-                            description=sc_dict['description'],
-                            site=primary_site,
-                            quantity=Decimal(str(total_guard_qty)),
-                            unit_rate=sc_per_guard,
-                            line_subtotal=total_service_charges,
-                            tax_rate=sc_eff_r,
-                            tax_amount=sc_tax_val,
-                            total_amount=total_service_charges + sc_tax_val,
-                        )
-                    except Exception:
-                        pass
+            # Service Charges are display-only in context.service_charges and MUST NOT be added into invoice subtotal/grand_total.
 
         # Ensure Food Allowance (strength * food_per_guard) is accurately represented in flat_lines
         existing_food_line = next(
@@ -803,7 +784,10 @@ class InvoiceGeneratorService:
         if food_allowance <= 0 and existing_food_line:
             food_allowance = Decimal(str(existing_food_line.get('line_subtotal') or 0)).quantize(Decimal('0.01'))
 
-        calc_subtotal = sum(Decimal(str(l['line_subtotal'])) for l in flat_lines).quantize(Decimal('0.01'))
+        calc_subtotal = sum(
+            Decimal(str(l['line_subtotal'])) for l in flat_lines
+            if l.get('line_type') != 'SERVICE_CHARGES' and 'service charges' not in (l.get('description') or '').lower()
+        ).quantize(Decimal('0.01'))
         calc_tax = Decimal('0.00') if is_cash_mode else Decimal(str(invoice.tax_amount or 0)).quantize(Decimal('0.01'))
         calc_grand = (calc_subtotal + calc_tax).quantize(Decimal('0.01'))
 
@@ -821,7 +805,7 @@ class InvoiceGeneratorService:
         subtotal_dec = calc_subtotal
         tax_amt_dec = calc_tax
         grand_total_dec = calc_grand
-        guards_subtotal = (subtotal_dec - total_service_charges - food_allowance).quantize(Decimal('0.01'))
+        guards_subtotal = (subtotal_dec - food_allowance).quantize(Decimal('0.01'))
 
         site_groups = []
         for s_name, data in site_breakdown.items():
@@ -869,6 +853,7 @@ class InvoiceGeneratorService:
             'balance_due': float(grand_total_dec - Decimal(str(invoice.paid_amount or 0))),
             'template_mode': template_mode,
             'calculation_mode': calculation_mode,
+            'grouping_mode': getattr(invoice, 'grouping_mode', 'PER_LOCATION') or 'PER_LOCATION',
         }
 
         raw_client_name = client.name if client else (getattr(contract, 'client_name', '') or 'Unknown Client')

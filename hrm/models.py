@@ -698,6 +698,9 @@ class AttendanceStatus(models.TextChoices):
     OVERTIME_DOZING = 'OVERTIME_DOZING', 'Overtime Dozing'
     WORKED_WEEKLY_OFF = 'WORKED_WEEKLY_OFF', 'Worked Weekly Off'
     DOUBLE_SHIFT = 'DOUBLE_SHIFT', 'Double Shift'
+    GAZETTED_G0 = 'GAZETTED_G0', 'Gazetted Holiday (G0)'
+    GAZETTED_G1 = 'GAZETTED_G1', 'Gazetted Holiday + 1 Duty (G1)'
+    GAZETTED_G2 = 'GAZETTED_G2', 'Gazetted Holiday + 2 Duties (G2)'
     # Backward compatibility choices
     LATE = 'LATE', 'Late'
     ON_LEAVE = 'ON_LEAVE', 'On Leave'

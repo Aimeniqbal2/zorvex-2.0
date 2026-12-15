@@ -175,6 +175,20 @@ class MonthlyMusterService:
                 ddp.daily_payable_rate = daily_rate
                 ddp.payable_amount = wp_total
                 ddp.notes = f"Muster: Worked on Week Off (Double Pay: Base {daily_rate} + Base {daily_rate}) at {site.name}"
+            elif ddp.attendance_status == AttendanceStatus.GAZETTED_G0:
+                ddp.daily_payable_rate = daily_rate
+                ddp.payable_amount = daily_rate
+                ddp.notes = f"Muster: Gazetted Holiday G0 (1x Day Pay: {daily_rate}) at {site.name}"
+            elif ddp.attendance_status == AttendanceStatus.GAZETTED_G1:
+                g1_total = (daily_rate * Decimal('2.00')).quantize(Decimal('0.01'))
+                ddp.daily_payable_rate = daily_rate
+                ddp.payable_amount = g1_total
+                ddp.notes = f"Muster: Gazetted Holiday + 1 Duty G1 (2x Pay: Holiday {daily_rate} + Duty {daily_rate}) at {site.name}"
+            elif ddp.attendance_status == AttendanceStatus.GAZETTED_G2:
+                g2_total = (daily_rate * Decimal('3.00')).quantize(Decimal('0.01'))
+                ddp.daily_payable_rate = daily_rate
+                ddp.payable_amount = g2_total
+                ddp.notes = f"Muster: Gazetted Holiday + 2 Duties G2 (3x Pay: Holiday {daily_rate} + 2 Duties {daily_rate * 2}) at {site.name}"
             elif ddp.attendance_status == AttendanceStatus.PRESENT:
                 ddp.daily_payable_rate = daily_rate
                 ddp.payable_amount = daily_rate
@@ -849,6 +863,9 @@ class MonthlyMusterService:
                 count_pod = 0
                 count_wo = 0
                 count_wp = 0
+                count_g0 = 0
+                count_g1 = 0
+                count_g2 = 0
                 count_a = 0
                 count_l = 0
 
@@ -891,6 +908,19 @@ class MonthlyMusterService:
                                 code = 'WP'
                                 count_wp += 1
                                 daily_totals[d] += 2
+                            elif prim_st in [AttendanceStatus.GAZETTED_G0, 'GAZETTED_G0', 'G0']:
+                                code = 'G0'
+                                count_g0 += 1
+                                daily_totals[d] += 1
+                                daily_vacations[d] += 1
+                            elif prim_st in [AttendanceStatus.GAZETTED_G1, 'GAZETTED_G1', 'G1']:
+                                code = 'G1'
+                                count_g1 += 1
+                                daily_totals[d] += 2
+                            elif prim_st in [AttendanceStatus.GAZETTED_G2, 'GAZETTED_G2', 'G2']:
+                                code = 'G2'
+                                count_g2 += 1
+                                daily_totals[d] += 3
                             elif prim_st in [AttendanceStatus.PRESENT, 'PRESENT', 'P']:
                                 code = 'P'
                                 count_p += 1
@@ -937,11 +967,14 @@ class MonthlyMusterService:
                     'total_wo': count_wo,
                     'total_wp': count_wp,
                     'total_ds': count_wp,
+                    'total_g0': count_g0,
+                    'total_g1': count_g1,
+                    'total_g2': count_g2,
                     'total_po': count_po,
                     'total_pod': count_pod,
                     'total_absent': count_a,
                     'total_leave': count_l,
-                    'payable_days': count_p + count_po + count_pod + count_wo + (count_wp * 2),
+                    'payable_days': count_p + count_po + count_pod + count_wo + (count_wp * 2) + count_g0 + (count_g1 * 2) + (count_g2 * 3),
                 })
 
             eff_dt = site_eff_date_map.get(site_id_str) or getattr(site, 'inactive_effective_date', None)
@@ -1801,6 +1834,61 @@ class MonthlyMusterService:
                             'payable_amount': Decimal('0.00'),
                             'calculation_status': DailyPayCalculationStatus.CALCULATED,
                             'notes': f'Muster: Unpaid Leave at {site.name}'
+                        }
+                    )
+                    DailyDutyPay.objects.filter(
+                        company=company, employee=emp, duty_date=target_date, site=site, duty_type=DutyType.OVERTIME
+                    ).delete()
+                    WorkforceAttendance.objects.filter(
+                        company=company, employee=emp, date=target_date, site=site, status__in=[AttendanceStatus.OVERTIME, AttendanceStatus.OVERTIME_DOZING]
+                    ).delete()
+
+                elif code in ('G0', 'G1', 'G2'):
+                    if code == 'G0':
+                        g_status = AttendanceStatus.GAZETTED_G0
+                        g_mult = Decimal('1.00')
+                        g_pct = Decimal('100.00')
+                        g_note = f'Muster: Gazetted Holiday G0 (1x Day Pay: {daily_rate}) at {site.name}'
+                    elif code == 'G1':
+                        g_status = AttendanceStatus.GAZETTED_G1
+                        g_mult = Decimal('2.00')
+                        g_pct = Decimal('200.00')
+                        g_note = f'Muster: Gazetted Holiday + 1 Duty G1 (2x Pay: Holiday {daily_rate} + Duty {daily_rate}) at {site.name}'
+                    else:
+                        g_status = AttendanceStatus.GAZETTED_G2
+                        g_mult = Decimal('3.00')
+                        g_pct = Decimal('300.00')
+                        g_note = f'Muster: Gazetted Holiday + 2 Duties G2 (3x Pay: Holiday {daily_rate} + 2 Duties {daily_rate * 2}) at {site.name}'
+
+                    g_total_pay = (daily_rate * g_mult).quantize(Decimal('0.01'))
+                    WorkforceAttendance.objects.update_or_create(
+                        company=company,
+                        employee=emp,
+                        date=target_date,
+                        status=g_status,
+                        defaults={
+                            'site': site,
+                            'is_finalized': True,
+                            'recorded_by': user if (user and user.is_authenticated) else None,
+                            'notes': g_note
+                        }
+                    )
+                    DailyDutyPay.objects.update_or_create(
+                        company=company,
+                        employee=emp,
+                        duty_date=target_date,
+                        duty_type=DutyType.PRIMARY,
+                        roster=None,
+                        defaults={
+                            'site': site,
+                            'attendance_status': g_status,
+                            'rate_source': DailyPayRateSource.POST_RATE,
+                            'client': site.crm_entity,
+                            'daily_payable_rate': daily_rate,
+                            'payable_percentage': g_pct,
+                            'payable_amount': g_total_pay,
+                            'calculation_status': DailyPayCalculationStatus.CALCULATED,
+                            'notes': g_note
                         }
                     )
                     DailyDutyPay.objects.filter(

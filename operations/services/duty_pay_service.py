@@ -272,6 +272,12 @@ def resolve_daily_rate_and_attribution(company_id, employee, duty_date, roster=N
         payable_percentage = policy['weekly_off_pay_percentage']
     elif att_st in [AttendanceStatus.WORKED_WEEKLY_OFF, 'WORKED_WEEKLY_OFF', 'WP', AttendanceStatus.DOUBLE_SHIFT, 'DOUBLE_SHIFT']:
         payable_percentage = Decimal('200.00')
+    elif att_st in [AttendanceStatus.GAZETTED_G0, 'GAZETTED_G0', 'G0']:
+        payable_percentage = Decimal('100.00')
+    elif att_st in [AttendanceStatus.GAZETTED_G1, 'GAZETTED_G1', 'G1']:
+        payable_percentage = Decimal('200.00')
+    elif att_st in [AttendanceStatus.GAZETTED_G2, 'GAZETTED_G2', 'G2']:
+        payable_percentage = Decimal('300.00')
     else:
         payable_percentage = Decimal('0.00')
 

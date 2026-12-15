@@ -16,6 +16,7 @@ import {
 import type { AutoAttendanceConfig } from '../api';
 import { useToastStore } from '../../../stores/toastStore';
 import { TemporaryServicesMusterSection } from './TemporaryServicesMusterSection';
+import { FloatingMusterSearch } from './FloatingMusterSearch';
 
 interface GuardRow {
     employee_id: string;
@@ -707,6 +708,22 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
         const raw = rawValue.trim().toUpperCase();
         let val = '';
 
+        // Intermediate Gazetted Holiday prefix ('G') while user is typing G0 / G1 / G2
+        if (raw === 'G' || raw === 'GH' || raw.endsWith('G')) {
+            setSitesData(prev => prev.map(site => {
+                if (site.site_id !== siteId) return site;
+                return {
+                    ...site,
+                    guards: site.guards.map(guard =>
+                        guard.employee_id === employeeId
+                            ? { ...guard, days: { ...guard.days, [String(day)]: 'G' } }
+                            : guard
+                    ),
+                };
+            }));
+            return;
+        }
+
         // Single letter mapping and aliases
         if (['P', '1'].includes(raw)) val = 'P';
         else if (['O', 'OT'].includes(raw)) val = 'O';
@@ -714,6 +731,10 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
         else if (['PO', 'P+O', 'P+OT', 'POT'].includes(raw)) val = 'PO';
         else if (['POD', 'P+OD', 'PD', 'P+DOZ'].includes(raw)) val = 'POD';
         else if (['WP', 'WO+P', 'W+P', 'D', 'DS', 'WO+OT', '2'].includes(raw)) val = 'WP';
+        else if (['G0', 'GH0', 'G-0'].includes(raw)) val = 'G0';
+        else if (['G1', 'GH1', 'G-1'].includes(raw)) val = 'G1';
+        else if (['G2', 'GH2', 'G-2'].includes(raw)) val = 'G2';
+        else if (/^G[012]+$/.test(raw)) val = `G${raw.charAt(raw.length - 1)}`;
         else if (['W', 'WO', 'OFF'].includes(raw)) val = 'W';
         else if (['A', '0'].includes(raw)) val = 'A';
         else if (['L', 'PL', 'SL'].includes(raw)) val = 'L';
@@ -722,6 +743,9 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
             // Check fallback for quick suffix typing
             if (raw.endsWith('OD')) val = 'OD';
             else if (raw.endsWith('POD')) val = 'POD';
+            else if (raw.endsWith('G0')) val = 'G0';
+            else if (raw.endsWith('G1')) val = 'G1';
+            else if (raw.endsWith('G2')) val = 'G2';
             else {
                 const lastChar = raw.charAt(raw.length - 1);
                 if (['P', '1'].includes(lastChar)) val = 'P';
@@ -730,14 +754,14 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                 else if (lastChar === 'A') val = 'A';
                 else if (lastChar === 'L') val = 'L';
                 else {
-                    addToast('warning', `Allowed codes: P (Present), O (Active OT), OD (OT Dozing), PO (Present+OT), POD (Present+OT Dozing), WP (Worked Week Off), W (Weekly Off), A (Absent), L (Leave).`);
+                    addToast('warning', `Allowed codes: P (Present), O (Active OT), OD (OT Dozing), PO (Present+OT), POD (Present+OT Dozing), WP (Worked Week Off), W (Weekly Off), G0/G1/G2 (Gazetted Holiday), A (Absent), L (Leave).`);
                     return;
                 }
             }
         }
 
         // Anti-Cheating Cross-Location & Shift Capacity Validation:
-        if (['P', 'O', 'OD', 'PO', 'POD', 'WP', 'W', 'L', 'A'].includes(val)) {
+        if (['P', 'O', 'OD', 'PO', 'POD', 'WP', 'W', 'G0', 'G1', 'G2', 'L', 'A'].includes(val)) {
             for (const otherSite of sitesData) {
                 if (otherSite.site_id === siteId) continue;
                 const otherGuard = otherSite.guards.find(g => g.employee_id === employeeId);
@@ -787,9 +811,19 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                     return;
                 }
 
-                // Rule 6: If on Leave (L), cannot perform active duty (P, O, OD, PO, POD, WP)
-                if (['P', 'O', 'OD', 'PO', 'POD', 'WP'].includes(val) && ['L', 'PL', 'SL'].includes(otherCode)) {
+                // Rule 6: If on Leave (L), cannot perform active duty (P, O, OD, PO, POD, WP, G0, G1, G2)
+                if (['P', 'O', 'OD', 'PO', 'POD', 'WP', 'G0', 'G1', 'G2'].includes(val) && ['L', 'PL', 'SL'].includes(otherCode)) {
                     addToast('error', `⚠️ Conflict: Guard ${otherGuard.name} is on Leave (L) at "${otherSite.site_name}" on Day ${day}. Cannot mark active duty while on leave.`);
+                    return;
+                }
+
+                // Rule 7: Gazetted Holiday (G0 / G1 / G2) is exclusive per day across all sites
+                if (['G0', 'G1', 'G2'].includes(val)) {
+                    addToast('error', `⚠️ Capacity Conflict: Guard ${otherGuard.name} is already assigned at "${otherSite.site_name}" (${otherCode}) on Day ${day}. Gazetted Holiday (${val}) is exclusive for that date.`);
+                    return;
+                }
+                if (['G0', 'G1', 'G2'].includes(otherCode)) {
+                    addToast('error', `⚠️ Gazetted Holiday Conflict: Guard ${otherGuard.name} is marked ${otherCode} at "${otherSite.site_name}" on Day ${day}. No additional duty allowed!`);
                     return;
                 }
             }
@@ -803,7 +837,7 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                 const updatedDays = { ...guard.days, [String(day)]: val };
 
                 // Recompute counts for this guard
-                let p = 0, ot = 0, od = 0, po = 0, pod = 0, wo = 0, wp = 0, a = 0, l = 0;
+                let p = 0, ot = 0, od = 0, po = 0, pod = 0, wo = 0, wp = 0, g0 = 0, g1 = 0, g2 = 0, a = 0, l = 0;
                 Object.values(updatedDays).forEach(c => {
                     if (c === 'P' || c === '1') p++;
                     else if (c === 'O' || c === 'OT') ot++;
@@ -811,6 +845,9 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                     else if (c === 'PO') po++;
                     else if (c === 'POD') pod++;
                     else if (c === 'WP' || c === 'D' || c === 'WO+OT' || c === 'DS') wp++;
+                    else if (c === 'G0') g0++;
+                    else if (c === 'G1') g1++;
+                    else if (c === 'G2') g2++;
                     else if (c === 'W' || c === 'WO') wo++;
                     else if (c === 'A') a++;
                     else if (['L', 'PL', 'SL'].includes(c)) l++;
@@ -826,7 +863,7 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                     total_ds: wp,
                     total_absent: a,
                     total_leave: l,
-                    payable_days: p + po + pod + wo + (wp * 2) + l
+                    payable_days: p + po + pod + wo + (wp * 2) + g0 + (g1 * 2) + (g2 * 3)
                 };
             });
 
@@ -838,12 +875,14 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                 let dVac = 0;
                 updatedGuards.forEach(g => {
                     const c = (g.days[String(d)] || '').trim().toUpperCase();
-                    if (['PO', 'POD', 'WP', 'D', 'WO+OT', 'DS', '2'].includes(c)) {
+                    if (c === 'G2') {
+                        dTot += 3;
+                    } else if (['PO', 'POD', 'WP', 'D', 'WO+OT', 'DS', '2', 'G1'].includes(c)) {
                         dTot += 2;
-                    } else if (['P', '1', 'O', 'OT', 'OD', 'W', 'WO'].includes(c)) {
+                    } else if (['P', '1', 'O', 'OT', 'OD', 'W', 'WO', 'G0'].includes(c)) {
                         dTot += 1;
                     }
-                    if (['W', 'WO', 'L', 'PL', 'SL'].includes(c)) dVac++;
+                    if (['W', 'WO', 'G0', 'L', 'PL', 'SL'].includes(c)) dVac++;
                 });
                 newDailyTotals[String(d)] = dTot;
                 newDailyVacations[String(d)] = dVac;
@@ -1124,6 +1163,15 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                 />
             ) : (
                 <>
+                    {/* Floating Sticky Toggleable Search Bar */}
+                    <FloatingMusterSearch
+                        value={searchQuery}
+                        onChange={setSearchQuery}
+                        placeholder="Filter Guard or Site..."
+                        getScrollPos={getScrollPos}
+                        restoreScrollPos={(top) => restoreScrollPos(top)}
+                    />
+
                     {/* Full-Screen Top Header Bar (Regular Monthly Muster) */}
                     <div style={{ 
                         display: 'flex', 
@@ -1290,34 +1338,6 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                             <option key={s.site_id} value={s.site_id}>{s.site_name}</option>
                         ))}
                     </select>
-
-                    {/* Search Guard / Site */}
-                    <div style={{ position: 'relative', minWidth: '200px' }}>
-                        <i className='bx bx-search' style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }}></i>
-                        <input
-                            type="text"
-                            placeholder="Filter Guard or Site..."
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            style={{ 
-                                width: '100%', 
-                                padding: '8px 12px 8px 34px', 
-                                borderRadius: '8px', 
-                                background: 'var(--color-surface, #ffffff)', 
-                                border: '1px solid var(--color-border, #cbd5e1)', 
-                                color: 'var(--color-text, #0f172a)', 
-                                fontSize: '0.88rem' 
-                            }}
-                        />
-                        {searchQuery && (
-                            <button 
-                                onClick={() => setSearchQuery('')}
-                                style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
-                            >
-                                ✕
-                            </button>
-                        )}
-                    </div>
 
                     {/* Month Frozen Badge & Temporary Unfreeze Button */}
                     {isFrozen && (
@@ -1570,7 +1590,7 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                         📅 {daysInMonth} Days in Month
                     </span>
                     <span style={{ color: 'var(--color-text-muted, #64748b)' }}>
-                        <strong>Keystroke Shortcuts:</strong> Type <code>P</code> (Present), <code>O</code> (Active OT), <code>OD</code> (OT Dozing), <code>PO</code> (Present + Active OT), <code>POD</code> (Present + OT Dozing), <code>WP</code> (Worked Week Off), <code>W</code> (Weekly Off), <code>A</code> (Absent), <code>L</code> (Leave).
+                        <strong>Keystroke Shortcuts:</strong> Type <code>P</code> (Present), <code>O</code> (Active OT), <code>OD</code> (OT Dozing), <code>PO</code> (Present + Active OT), <code>POD</code> (Present + OT Dozing), <code>WP</code> (Worked Week Off), <code>W</code> (Weekly Off), <code>G0</code> (Gazetted Off 1x), <code>G1</code> (Gazetted + 1 Duty 2x), <code>G2</code> (Gazetted + 2 Duties 3x), <code>A</code> (Absent), <code>L</code> (Leave).
                     </span>
                 </div>
 
@@ -1595,6 +1615,15 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                     </span>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                         <span style={{ width: 12, height: 12, borderRadius: '3px', background: '#f1f5f9', border: '1px solid #94a3b8' }}></span> <strong>W</strong> Weekly Off
+                    </span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                        <span style={{ width: 12, height: 12, borderRadius: '3px', background: '#fef9c3', border: '1px solid #ca8a04' }}></span> <strong>G0</strong> Gazetted (1x)
+                    </span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                        <span style={{ width: 12, height: 12, borderRadius: '3px', background: '#ffedd5', border: '1px solid #ea580c' }}></span> <strong>G1</strong> Gazetted+1 (2x)
+                    </span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                        <span style={{ width: 12, height: 12, borderRadius: '3px', background: '#fed7aa', border: '1px solid #9a3412' }}></span> <strong>G2</strong> Gazetted+2 (3x)
                     </span>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                         <span style={{ width: 12, height: 12, borderRadius: '3px', background: '#fee2e2', border: '1px solid #dc2626' }}></span> <strong>A</strong> Absent
@@ -2570,6 +2599,15 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                                             } else if (cellVal === 'W' || cellVal === 'WO') {
                                                                 cellBg = '#f1f5f9';
                                                                 cellColor = '#64748b';
+                                                            } else if (cellVal === 'G0') {
+                                                                cellBg = '#fef9c3';
+                                                                cellColor = '#a16207';
+                                                            } else if (cellVal === 'G1') {
+                                                                cellBg = '#ffedd5';
+                                                                cellColor = '#c2410c';
+                                                            } else if (cellVal === 'G2') {
+                                                                cellBg = '#fed7aa';
+                                                                cellColor = '#9a3412';
                                                             } else if (cellVal === 'A') {
                                                                 cellBg = '#fee2e2';
                                                                 cellColor = '#b91c1c';
@@ -2612,6 +2650,12 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
                                                                         disabled={isCellLocked}
                                                                         readOnly={isCellLocked}
                                                                         onChange={(e) => handleCellChange(site.site_id, guard.employee_id, d, e.target.value)}
+                                                                        onBlur={() => {
+                                                                            if (cellVal === 'G') {
+                                                                                handleCellChange(site.site_id, guard.employee_id, d, '');
+                                                                                addToast('info', 'Incomplete Gazetted Holiday code: type G0, G1, or G2.');
+                                                                            }
+                                                                        }}
                                                                         style={{
                                                                             width: '100%',
                                                                             height: '28px',

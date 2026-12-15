@@ -125,8 +125,8 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
     context.period_display ||
     (inv.period_start && inv.period_end
       ? inv.period_start === inv.period_end
-        ? formatLongDate(inv.period_start)
-        : `${formatLongDate(inv.period_start)} to ${formatLongDate(inv.period_end)}`
+        ? `From ${formatLongDate(inv.period_start)}`
+        : `From ${formatLongDate(inv.period_start)} To ${formatLongDate(inv.period_end)}`
       : '-');
 
   const displayCustomerName = isTemporary && client.name
@@ -138,14 +138,28 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
   const isFoodLine = (l: any) =>
     l.line_type === 'FOOD_ALLOWANCE' || l.line_type === 'ALLOWANCE' || (l.description || '').toLowerCase().includes('food allowance');
 
-  const staffLines = lines.filter((l) => !isScLine(l) && !isFoodLine(l));
-  const foodLines = lines.filter((l) => isFoodLine(l));
-  const scLines = mode === 'CHEQUE' ? lines.filter((l) => isScLine(l)) : [];
+  const isZeroRetainerPlaceholder = (l: any) =>
+    /^CRM Retainer Security/i.test((l.description || '').trim()) &&
+    Number(l.unit_rate || 0) === 0 &&
+    Number(l.line_subtotal || 0) === 0;
 
+  const staffLines = lines.filter((l) => !isScLine(l) && !isFoodLine(l) && !isZeroRetainerPlaceholder(l));
+  const foodLines = lines.filter((l) => isFoodLine(l));
   const foodAllowanceVal = Number(context.food_allowance || 0);
   const foodPerGuardVal = Number(context.food_allowance_per_guard || 0);
-  const showExtraSc = mode === 'CHEQUE' && scLines.length === 0 && sc.has_breakdown && sc.amount > 0;
   const showExtraFood = foodLines.length === 0 && foodAllowanceVal > 0;
+
+  const distinctStaffSites = new Set(
+    staffLines
+      .map((l) => String(l.site_name || '').trim())
+      .filter((s) => s && s.toLowerCase() !== 'general site')
+  );
+  const groupingMode = String((inv as any).grouping_mode || '').toUpperCase();
+  const isCombinedInvoice =
+    groupingMode === 'CONSOLIDATED' ||
+    groupingMode === 'CUSTOM_GROUPS' ||
+    distinctStaffSites.size > 1 ||
+    (context.sites_breakdown?.length || 0) > 1;
 
   const totalQty =
     sc.quantity > 0
@@ -153,30 +167,25 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
       : staffLines.reduce((acc, l) => acc + Number(l.quantity || 0), 0) || 1;
 
   const effectiveTaxAmount = mode === 'CASH' ? 0 : taxAmount;
+  const scLinesSum = lines.filter((l) => isScLine(l)).reduce((acc, l) => acc + Number(l.line_subtotal || 0), 0);
   const effectiveGrandTotal =
     mode === 'CASH' && modeOverride === 'CASH' && lines.length > 0
       ? [...staffLines, ...foodLines].reduce((acc, l) => acc + Number(l.line_subtotal || 0), 0) + (showExtraFood ? foodAllowanceVal : 0)
-      : grandTotal;
+      : Math.max(0, grandTotal - scLinesSum);
 
-  let displayTaxRate =
+  const displayTaxRate =
     sc.sales_tax_rate > 0
       ? sc.sales_tax_rate
       : (taxRate > 0 ? taxRate : 0);
 
-  // If displayTaxRate was computed against the total invoice subtotal (yielding a diluted fraction like 0.88%),
-  // accurately resolve the true nominal tax rate applied to the Service Charges (e.g. 7,168 / 89,600 * 100 = 8%)
-  if (mode === 'CHEQUE' && sc.amount > 0 && effectiveTaxAmount > 0) {
-    const computedScTaxRate = Math.round((effectiveTaxAmount / sc.amount) * 10000) / 100;
-    if (displayTaxRate < 1 || Math.abs(displayTaxRate - computedScTaxRate) > 0.05) {
-      displayTaxRate = computedScTaxRate;
-    }
-  }
-
-  // Ordered post-description rows rendered WITHOUT S/No in an all-bordered summary block
+  // Ordered post-description rows rendered WITHOUT S/No in Box 2 (Food Allowance, Sales Tax)
   const summaryRows: Array<{ desc: string; qty: string; rate: string; amount: string }> = [];
   if (foodLines.length > 0) {
     foodLines.forEach((fl) => {
-      const desc = (fl.description || 'Food Allowance').replace(/\s*\(CRM Rate[^)]*\)/gi, '').trim();
+      const desc = (fl.description || 'Food Allowance')
+        .replace(/\s*\(CRM Rate[^)]*\)/gi, '')
+        .replace(/\s*@\s*/g, ' (at) ')
+        .trim();
       summaryRows.push({
         desc,
         qty: String(fl.quantity ?? 1),
@@ -196,28 +205,21 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
   }
 
   if (mode === 'CHEQUE') {
-    if (scLines.length > 0) {
-      scLines.forEach((sl) => {
-        const desc = (sl.description || 'Service Charges')
-          .replace(/\s*\(CRM Rate[^)]*\)/gi, '')
-          .replace(/\s*@\s*/g, ' (at) ')
-          .trim();
-        summaryRows.push({
-          desc,
-          qty: String(sl.quantity ?? totalQty),
-          rate: fmtMoney(sl.unit_rate),
-          amount: fmtMoney(sl.line_subtotal),
-        });
-      });
-    } else if (showExtraSc) {
+    const scLineItems = lines.filter((l) => isScLine(l));
+    const scDisplayAmt = Number(sc.amount || 0) > 0 ? Number(sc.amount) : scLinesSum;
+    if (scDisplayAmt > 0) {
+      const scQtyVal = sc.quantity > 0 ? sc.quantity : (scLineItems[0]?.quantity || totalQty);
+      const scPerHeadVal =
+        Number(sc.per_guard || 0) > 0
+          ? Number(sc.per_guard)
+          : (scLineItems[0]?.unit_rate ? Number(scLineItems[0].unit_rate) : (scQtyVal > 0 ? scDisplayAmt / scQtyVal : scDisplayAmt));
       summaryRows.push({
-        desc: `${tpl.service_charges_label || 'Service Charges'}: ${totalQty} Guards (at) Rs ${sc.per_guard.toLocaleString()} = Rs ${sc.amount.toLocaleString()}`,
-        qty: String(totalQty),
-        rate: fmtMoney(sc.per_guard),
-        amount: fmtMoney(sc.amount),
+        desc: tpl.service_charges_label || 'Service Charges',
+        qty: String(scQtyVal),
+        rate: fmtMoney(scPerHeadVal),
+        amount: fmtMoney(scDisplayAmt),
       });
     }
-
     if (effectiveTaxAmount > 0 || displayTaxRate > 0) {
       const rateLbl = displayTaxRate > 0 ? `${displayTaxRate % 1 === 0 ? displayTaxRate.toFixed(0) : displayTaxRate.toFixed(2)}%` : '';
       summaryRows.push({
@@ -520,7 +522,7 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
         )}
       </div>
 
-      {/* Main Bordered Line Items Table */}
+      {/* Box 1: Details of Security Staff Provided */}
       <table
         className="invoice-doc-table"
         style={{
@@ -528,13 +530,27 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
           borderCollapse: 'collapse',
           border: '1.5px solid #0f172a',
           fontSize: '13.5px',
+          tableLayout: 'fixed',
         }}
       >
+        <colgroup>
+          <col style={{ width: '50px' }} />
+          {isCombinedInvoice && <col style={{ width: '155px' }} />}
+          <col />
+          <col style={{ width: '60px' }} />
+          <col style={{ width: '110px' }} />
+          <col style={{ width: '125px' }} />
+        </colgroup>
         <thead>
           <tr>
             <th style={{ border: '1.5px solid #0f172a', padding: '6px 8px', width: '50px', textAlign: 'center' }}>
               {tpl.col_sno_label || 'S/No'}
             </th>
+            {isCombinedInvoice && (
+              <th style={{ border: '1.5px solid #0f172a', padding: '6px 8px', width: '155px', textAlign: 'center' }}>
+                Location
+              </th>
+            )}
             <th style={{ border: '1.5px solid #0f172a', padding: '6px 10px', textAlign: 'center' }}>
               {tpl.col_description_label || 'Detail of Security Staff Provided'}
             </th>
@@ -556,6 +572,11 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
               <td style={{ border: '1px solid #0f172a', padding: '8px', textAlign: 'center' }}>
                 <span style={NUM_FONT_STYLE}>1</span>
               </td>
+              {isCombinedInvoice && (
+                <td style={{ border: '1px solid #0f172a', padding: '8px 10px', fontWeight: 600 }}>
+                  {renderCleanNumbers((inv as any).location_group_name || '-')}
+                </td>
+              )}
               <td style={{ border: '1px solid #0f172a', padding: '8px 10px' }}>Security Personnel Services</td>
               <td style={{ border: '1px solid #0f172a', padding: '8px', textAlign: 'center' }}>
                 <span style={NUM_FONT_STYLE}>1</span>
@@ -586,6 +607,11 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
                   <td style={{ border: '1px solid #0f172a', padding: '7px 8px', textAlign: 'center' }}>
                     <span style={NUM_FONT_STYLE}>{idx + 1}</span>
                   </td>
+                  {isCombinedInvoice && (
+                    <td style={{ border: '1px solid #0f172a', padding: '7px 8px', fontWeight: 600 }}>
+                      {renderCleanNumbers(ln.site_name || '-')}
+                    </td>
+                  )}
                   <td style={{ border: '1px solid #0f172a', padding: '7px 10px' }}>{renderCleanNumbers(cleanDesc)}</td>
                   <td style={{ border: '1px solid #0f172a', padding: '7px 8px', textAlign: 'center' }}>
                     <span style={NUM_FONT_STYLE}>{ln.quantity}</span>
@@ -600,35 +626,55 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
               );
             })
           )}
+        </tbody>
+      </table>
 
-          {/* Separate All-Bordered Add-on / Tax Rows WITHOUT S/No (Food Allowance, Service Charges, Sales Tax) */}
-          {summaryRows.map((sr, sIdx) => {
-            const topBorder = sIdx === 0 ? '2px solid #0f172a' : '1px solid #0f172a';
-            return (
-              <tr key={`summary-row-${sIdx}`} className="invoice-summary-row" style={{ backgroundColor: '#f8fafc' }}>
-                <td style={{ border: '1px solid #0f172a', borderTop: topBorder, padding: '6px 8px', textAlign: 'center' }}></td>
-                <td style={{ border: '1px solid #0f172a', borderTop: topBorder, padding: '6px 10px', fontWeight: 600 }}>
-                  {renderCleanNumbers(sr.desc)}
-                </td>
-                <td style={{ border: '1px solid #0f172a', borderTop: topBorder, padding: '6px 8px', textAlign: 'center' }}>
-                  {renderCleanNumbers(sr.qty)}
-                </td>
-                <td style={{ border: '1px solid #0f172a', borderTop: topBorder, padding: '6px 10px', textAlign: 'right' }}>
-                  {renderCleanNumbers(sr.rate)}
-                </td>
-                <td style={{ border: '1px solid #0f172a', borderTop: topBorder, padding: '6px 10px', textAlign: 'right', fontWeight: 600 }}>
-                  {renderCleanNumbers(sr.amount)}
-                </td>
-              </tr>
-            );
-          })}
+      {/* Box 2: Separate Charges / Taxes (Food Allowance, Sales Tax) + Grand Total */}
+      <table
+        className="invoice-doc-table"
+        style={{
+          width: '100%',
+          borderCollapse: 'collapse',
+          border: '1.5px solid #0f172a',
+          fontSize: '13.5px',
+          marginTop: '12px',
+          tableLayout: 'fixed',
+        }}
+      >
+        <colgroup>
+          <col style={{ width: '50px' }} />
+          {isCombinedInvoice && <col style={{ width: '155px' }} />}
+          <col />
+          <col style={{ width: '60px' }} />
+          <col style={{ width: '110px' }} />
+          <col style={{ width: '125px' }} />
+        </colgroup>
+        <tbody>
+          {summaryRows.map((sr, sIdx) => (
+            <tr key={`summary-row-${sIdx}`} className="invoice-summary-row" style={{ backgroundColor: '#f8fafc' }}>
+              <td style={{ border: '1px solid #0f172a', padding: '6px 8px', textAlign: 'center' }}></td>
+              {isCombinedInvoice && <td style={{ border: '1px solid #0f172a', padding: '6px 8px' }}></td>}
+              <td style={{ border: '1px solid #0f172a', padding: '6px 10px', fontWeight: 600 }}>
+                {renderCleanNumbers(sr.desc)}
+              </td>
+              <td style={{ border: '1px solid #0f172a', padding: '6px 8px', textAlign: 'center' }}>
+                {renderCleanNumbers(sr.qty)}
+              </td>
+              <td style={{ border: '1px solid #0f172a', padding: '6px 10px', textAlign: 'right' }}>
+                {renderCleanNumbers(sr.rate)}
+              </td>
+              <td style={{ border: '1px solid #0f172a', padding: '6px 10px', textAlign: 'right', fontWeight: 600 }}>
+                {renderCleanNumbers(sr.amount)}
+              </td>
+            </tr>
+          ))}
 
-          {/* Grand Total Section with Closed Box Borders */}
+          {/* Grand Total Section inside Box 2 */}
           <tr className="invoice-total-top">
             <td
-              colSpan={4}
+              colSpan={isCombinedInvoice ? 5 : 4}
               style={{
-                borderTop: '2px solid #0f172a',
+                borderTop: summaryRows.length > 0 ? '2px solid #0f172a' : '1.5px solid #0f172a',
                 borderLeft: '1.5px solid #0f172a',
                 borderRight: '1px solid #0f172a',
                 borderBottom: 'none',
@@ -640,7 +686,7 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
             </td>
             <td
               style={{
-                borderTop: '2px solid #0f172a',
+                borderTop: summaryRows.length > 0 ? '2px solid #0f172a' : '1.5px solid #0f172a',
                 borderLeft: '1px solid #0f172a',
                 borderRight: '1.5px solid #0f172a',
                 borderBottom: 'none',
@@ -653,7 +699,7 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
           </tr>
           <tr className="invoice-total-bottom">
             <td
-              colSpan={4}
+              colSpan={isCombinedInvoice ? 5 : 4}
               style={{
                 borderTop: 'none',
                 borderBottom: '1.5px solid #0f172a',

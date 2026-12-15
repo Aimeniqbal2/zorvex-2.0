@@ -535,6 +535,9 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
         acc.basic += r.basic_salary;
         acc.foodAllowance += Number(r.food_allowance) || 0;
         acc.totalSal += r.total_salary;
+        acc.totalShifts += Number(r.total_shifts) || 0;
+        acc.paidShifts += Number(r.paid_shifts) || 0;
+        acc.otShifts += Number(r.overtime_shifts) || 0;
         acc.prorated += r.prorated_salary;
         acc.otPay += r.overtime_payable;
         acc.gross += r.gross_salary_payable;
@@ -552,6 +555,9 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
         basic: 0,
         foodAllowance: 0,
         totalSal: 0,
+        totalShifts: 0,
+        paidShifts: 0,
+        otShifts: 0,
         prorated: 0,
         otPay: 0,
         gross: 0,
@@ -1104,7 +1110,9 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                     <td style={tdBase}>{fmtInt(liveTotals.basic)}</td>
                     <td style={tdBase}>{fmtInt(liveTotals.foodAllowance)}</td>
                     <td style={tdBase}>{fmtInt(liveTotals.totalSal)}</td>
-                    <td colSpan={3} style={tdBase}></td>
+                    <td style={tdBase}>{liveTotals.totalShifts.toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
+                    <td style={{ ...tdBase, color: '#0369a1' }}>{liveTotals.paidShifts.toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
+                    <td style={{ ...tdBase, color: '#7c3aed' }}>{liveTotals.otShifts.toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
                     <td style={tdBase}>{fmtInt(liveTotals.prorated)}</td>
                     <td style={tdBase}>{fmtInt(liveTotals.otPay)}</td>
                     <td style={{ ...tdBase, color: '#1d4ed8' }}>{fmtInt(liveTotals.gross)}</td>

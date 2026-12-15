@@ -638,17 +638,73 @@ class DashboardStatsView(APIView):
         if err:
             return err
 
-        from django.db.models import Sum
+        from django.db.models import Sum, Count
         from hrm.models import Employee
         from inventory.models import Item, PurchaseOrder
-        from operations.models import Deployment, ServiceContract, EquipmentIssue
+        from operations.models import Deployment, ServiceContract, EquipmentIssue, OperationalSite
         from crm.models import CRMEntity
         from billing.models import ClientInvoice
 
+        total_emp = 0
+        active_emp = 0
+        inactive_emp = 0
+        direct_total = 0
+        direct_active = 0
+        indirect_total = 0
+        indirect_active = 0
+        osl_count = 0
+        suspended_count = 0
+        terminated_count = 0
+        resigned_count = 0
+        discharged_count = 0
+        restricted_count = 0
+
         try:
-            emp_count = Employee.objects.filter(company=company, is_deleted=False).count()
+            emp_agg = (
+                Employee.objects.filter(company=company, is_deleted=False)
+                .values('employment_status', 'classification', 'is_active', 'is_restricted')
+                .annotate(cnt=Count('id'))
+            )
+            for row in emp_agg:
+                cnt = int(row['cnt'] or 0)
+                st = str(row['employment_status'] or '').upper()
+                cls_val = str(row['classification'] or '').upper()
+                is_act = bool(row['is_active']) and st == 'ACTIVE'
+                total_emp += cnt
+                if is_act:
+                    active_emp += cnt
+                else:
+                    inactive_emp += cnt
+
+                if cls_val == 'INDIRECT':
+                    indirect_total += cnt
+                    if is_act:
+                        indirect_active += cnt
+                else:
+                    direct_total += cnt
+                    if is_act:
+                        direct_active += cnt
+
+                if 'OSL' in st:
+                    osl_count += cnt
+                elif st == 'SUSPENDED':
+                    suspended_count += cnt
+                elif st == 'TERMINATED':
+                    terminated_count += cnt
+                elif st == 'RESIGNED':
+                    resigned_count += cnt
+                elif st == 'DISCHARGED':
+                    discharged_count += cnt
+
+                if row['is_restricted'] and bool(row['is_active']):
+                    restricted_count += cnt
         except Exception:
-            emp_count = 0
+            pass
+
+        try:
+            sites_count = OperationalSite.objects.filter(company=company, is_active=True, is_deleted=False).count()
+        except Exception:
+            sites_count = 0
 
         try:
             dep_count = Deployment.objects.filter(company=company, status='ACTIVE', is_deleted=False).count()
@@ -688,7 +744,20 @@ class DashboardStatsView(APIView):
 
         return Response({
             'company_name': company.name,
-            'active_employees': emp_count,
+            'total_employees': total_emp,
+            'active_employees': active_emp,
+            'inactive_employees': inactive_emp,
+            'direct_staff_total': direct_total,
+            'direct_staff_active': direct_active,
+            'indirect_staff_total': indirect_total,
+            'indirect_staff_active': indirect_active,
+            'osl_count': osl_count,
+            'suspended_count': suspended_count,
+            'terminated_count': terminated_count,
+            'resigned_count': resigned_count,
+            'discharged_count': discharged_count,
+            'restricted_count': restricted_count,
+            'active_sites': sites_count,
             'active_deployments': dep_count,
             'active_contracts': con_count,
             'crm_clients': crm_count,

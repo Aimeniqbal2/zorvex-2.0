@@ -148,9 +148,12 @@ class SalarySheetService:
     PRESENT_PLUS_OT_STATUSES = {'PO', 'POD'}
     HALF_DAY_STATUSES = {'HALF_DAY', 'HD'}
     WORKED_WEEK_OFF_STATUSES = {'WP', 'WORKED_WEEKLY_OFF', 'WORKED_OFF'}
+    GAZETTED_G0_STATUSES = {'GAZETTED_G0', 'G0'}
+    GAZETTED_G1_STATUSES = {'GAZETTED_G1', 'G1'}
+    GAZETTED_G2_STATUSES = {'GAZETTED_G2', 'G2'}
     WEEKLY_OFF_STATUSES = {'WEEK_OFF', 'W', 'WEEKLY_OFF'}
     ABSENT_STATUSES = {'ABSENT', 'A', 'UNPAID_LEAVE', 'L', 'LEAVE'}
-    PAID_REGULAR_STATUSES = {'PRESENT', 'P', 'PO', 'POD', 'HALF_DAY', 'HD', 'WP', 'LATE', 'WEEK_OFF', 'W', 'WEEKLY_OFF'}
+    PAID_REGULAR_STATUSES = {'PRESENT', 'P', 'PO', 'POD', 'HALF_DAY', 'HD', 'WP', 'GAZETTED_G0', 'G0', 'GAZETTED_G1', 'G1', 'GAZETTED_G2', 'G2', 'LATE', 'WEEK_OFF', 'W', 'WEEKLY_OFF'}
 
     @classmethod
     def resolve_month_context(cls, company, month_param: Optional[str] = None) -> Tuple[str, str, str, List[str], date, date, int]:
@@ -420,6 +423,38 @@ class SalarySheetService:
                     st['raw_ot_earnings'] += (amt - rate)
                 else:
                     st['raw_duty_earnings'] += (amt if amt > Decimal('0') else (rate * Decimal('2.00')))
+                if rate > 0:
+                    st['daily_rates'].append(rate)
+            elif att in cls.GAZETTED_G0_STATUSES:
+                reg_inc = Decimal('1')
+                st['paid_shifts'] += Decimal('1')
+                st['raw_duty_earnings'] += (amt if amt > Decimal('0') else rate)
+                if rate > 0:
+                    st['daily_rates'].append(rate)
+            elif att in cls.GAZETTED_G1_STATUSES:
+                reg_inc = Decimal('1')
+                ot_inc = Decimal('1')
+                st['paid_shifts'] += Decimal('1')
+                st['ot_shifts'] += Decimal('1')
+                if rate > 0 and amt > rate:
+                    st['raw_duty_earnings'] += rate
+                    st['raw_ot_earnings'] += (amt - rate)
+                else:
+                    st['raw_duty_earnings'] += rate
+                    st['raw_ot_earnings'] += rate
+                if rate > 0:
+                    st['daily_rates'].append(rate)
+            elif att in cls.GAZETTED_G2_STATUSES:
+                reg_inc = Decimal('1')
+                ot_inc = Decimal('2')
+                st['paid_shifts'] += Decimal('1')
+                st['ot_shifts'] += Decimal('2')
+                if rate > 0 and amt > rate:
+                    st['raw_duty_earnings'] += rate
+                    st['raw_ot_earnings'] += (amt - rate)
+                else:
+                    st['raw_duty_earnings'] += rate
+                    st['raw_ot_earnings'] += (rate * Decimal('2.00'))
                 if rate > 0:
                     st['daily_rates'].append(rate)
             elif att in cls.WEEKLY_OFF_STATUSES:

@@ -109,6 +109,9 @@ const BADGE_STYLE_MAP: Record<string, { bg: string; fg: string; border: string }
     POD: { bg: '#7c3aed', fg: '#ffffff', border: '#6d28d9' },
     WP: { bg: '#9333ea', fg: '#ffffff', border: '#7e22ce' },
     W: { bg: '#475569', fg: '#ffffff', border: '#334155' },
+    G0: { bg: '#ca8a04', fg: '#ffffff', border: '#a16207' },
+    G1: { bg: '#ea580c', fg: '#ffffff', border: '#c2410c' },
+    G2: { bg: '#9a3412', fg: '#ffffff', border: '#7c2d12' },
     A: { bg: '#dc2626', fg: '#ffffff', border: '#b91c1c' },
     L: { bg: '#d97706', fg: '#ffffff', border: '#b45309' },
     HD: { bg: '#2563eb', fg: '#ffffff', border: '#1d4ed8' },
@@ -937,6 +940,9 @@ export const AttendanceRegisterView: React.FC<AttendanceRegisterViewProps> = ({
                             <option value="POD">Present + OD (POD)</option>
                             <option value="WP">Worked Weekly Off (WP)</option>
                             <option value="W">Weekly Off (W)</option>
+                            <option value="G0">Gazetted Holiday (G0)</option>
+                            <option value="G1">Gazetted + 1 Duty (G1)</option>
+                            <option value="G2">Gazetted + 2 Duties (G2)</option>
                             <option value="A">Absent (A)</option>
                             <option value="L">Leave (L)</option>
                             <option value="HD">Half Day (HD)</option>
@@ -1037,6 +1043,9 @@ export const AttendanceRegisterView: React.FC<AttendanceRegisterViewProps> = ({
                             { code: 'POD', label: 'P + OD' },
                             { code: 'WP', label: 'Worked Off' },
                             { code: 'W', label: 'Weekly Off' },
+                            { code: 'G0', label: 'Gazetted (1x)' },
+                            { code: 'G1', label: 'Gazetted+1 (2x)' },
+                            { code: 'G2', label: 'Gazetted+2 (3x)' },
                             { code: 'A', label: 'Absent' },
                             { code: 'L', label: 'Leave' },
                             { code: 'HD', label: 'Half Day' },

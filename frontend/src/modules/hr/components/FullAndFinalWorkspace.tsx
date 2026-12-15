@@ -1004,8 +1004,7 @@ export const FullAndFinalWorkspace: React.FC = () => {
                   >
                     {treasuryAccounts.map((acc) => (
                       <option key={acc.id} value={acc.id}>
-                        {acc.account_title} ({acc.bank_name || acc.account_type || 'Treasury'}) — Bal: PKR{' '}
-                        {Number(acc.current_balance || 0).toLocaleString()}
+                        {acc.account_title} ({acc.bank_name || acc.account_type || 'Treasury'})
                       </option>
                     ))}
                   </select>
@@ -1156,9 +1155,10 @@ export const FullAndFinalWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* Printable Full & Final Voucher Modal */}
+      {/* Printable Full & Final Voucher Modal (A4 Page Format) */}
       {printRecord && (
         <div
+          className="fnf-print-overlay"
           style={{
             position: 'fixed',
             inset: 0,
@@ -1167,20 +1167,42 @@ export const FullAndFinalWorkspace: React.FC = () => {
             alignItems: 'center',
             justifyContent: 'center',
             zIndex: 1150,
-            padding: '20px',
+            padding: '16px',
           }}
         >
+          <style>{`
+            @media print {
+              @page { size: A4 portrait; margin: 10mm; }
+              body * { visibility: hidden !important; }
+              .fnf-voucher-sheet, .fnf-voucher-sheet * { visibility: visible !important; }
+              .fnf-voucher-sheet {
+                position: fixed !important;
+                left: 0 !important;
+                top: 0 !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                max-height: none !important;
+                overflow: visible !important;
+                box-shadow: none !important;
+                border-radius: 0 !important;
+                padding: 8mm 10mm !important;
+              }
+              .fnf-no-print { display: none !important; }
+            }
+          `}</style>
           <div
+            className="fnf-voucher-sheet"
             style={{
               width: '100%',
-              maxWidth: '720px',
+              maxWidth: '820px',
               background: '#ffffff',
               color: '#0f172a',
               borderRadius: '10px',
-              padding: '24px',
+              padding: '24px 28px',
               boxShadow: '0 20px 50px rgba(0,0,0,0.35)',
-              maxHeight: '90vh',
+              maxHeight: '92vh',
               overflowY: 'auto',
+              fontSize: '0.84rem',
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #0f172a', paddingBottom: '10px', marginBottom: '14px' }}>
@@ -1190,7 +1212,7 @@ export const FullAndFinalWorkspace: React.FC = () => {
                   Settlement #: {printRecord.settlement_number} • Date of Discharge: {printRecord.date_of_discharge}
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: '8px' }}>
+              <div className="fnf-no-print" style={{ display: 'flex', gap: '8px' }}>
                 <button
                   type="button"
                   onClick={() => window.print()}
@@ -1271,12 +1293,104 @@ export const FullAndFinalWorkspace: React.FC = () => {
               </tbody>
             </table>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', background: '#f1f5f9', borderRadius: '6px', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', background: '#f1f5f9', borderRadius: '6px', marginBottom: '16px', border: '1px solid #cbd5e1' }}>
               <div>
                 <strong>Reason For Discharge:</strong> {printRecord.reason_for_discharge}
               </div>
               <div style={{ fontSize: '1.1rem', fontWeight: 900 }}>
                 NET SALARY: PKR {fmtNum(printRecord.net_salary)}
+              </div>
+            </div>
+
+            {/* Departmental Clearance & Approval Certificate (Full A4 Page) */}
+            <div style={{ borderTop: '1.5px solid #0f172a', paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '0.82rem' }}>
+              {[
+                { num: '1.', title: 'Site / Supervisor Incharge:', desig: '' },
+                { num: '2.', title: 'Operation Department:', desig: 'Ops Officer / Asst Ops Officer' },
+                { num: '3.', title: 'Store Department:', desig: 'Store Incharge' },
+                { num: '4.', title: 'HR Dept:', desig: 'HR Officer' },
+                { num: '5.', title: 'Administration Dept:', desig: 'Admin/Office Manager' },
+              ].map((dept) => (
+                <div key={dept.num} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <div style={{ fontWeight: 800, textDecoration: 'underline' }}>
+                    {dept.num}&nbsp;&nbsp;&nbsp;{dept.title}
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', paddingLeft: '18px' }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-end', gap: '6px' }}>
+                      <span>Name:</span>
+                      <span style={{ flex: 1, borderBottom: '1px solid #0f172a', minHeight: '15px' }}></span>
+                    </div>
+                    <div></div>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', paddingLeft: '18px' }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-end', gap: '6px' }}>
+                      <span>Designation:</span>
+                      {dept.desig ? (
+                        <span style={{ fontWeight: 600 }}>{dept.desig}</span>
+                      ) : (
+                        <span style={{ flex: 1, borderBottom: '1px solid #0f172a', minHeight: '15px' }}></span>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'flex-end', gap: '6px' }}>
+                      <span>Signature:</span>
+                      <span style={{ flex: 1, borderBottom: '1px solid #0f172a', minHeight: '15px' }}></span>
+                    </div>
+                  </div>
+                  <div style={{ marginLeft: '18px', border: '1px solid #475569', padding: '5px 8px', minHeight: '26px' }}>
+                    Remarks:
+                  </div>
+                </div>
+              ))}
+
+              {/* MD / COO / Account Sign-off Lines */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '10px', paddingTop: '6px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: '20px' }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: '6px' }}>
+                    <strong style={{ minWidth: '64px' }}>MD:</strong>
+                    <span style={{ flex: 1, borderBottom: '1px solid #0f172a', minHeight: '16px' }}></span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: '6px' }}>
+                    <span>Remarks:</span>
+                    <span style={{ flex: 1, borderBottom: '1px solid #0f172a', minHeight: '16px' }}></span>
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: '20px' }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: '6px' }}>
+                    <strong style={{ minWidth: '64px', letterSpacing: '1.5px' }}>COO</strong>
+                    <span style={{ flex: 1, borderBottom: '1px solid #0f172a', minHeight: '16px' }}></span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: '6px' }}>
+                    <span>Remarks</span>
+                    <span style={{ flex: 1, borderBottom: '1px solid #0f172a', minHeight: '16px' }}></span>
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: '20px' }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: '6px' }}>
+                    <strong style={{ minWidth: '64px' }}>Account</strong>
+                    <span style={{ flex: 1, borderBottom: '1px solid #0f172a', minHeight: '16px' }}></span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: '6px' }}>
+                    <span>Remarks</span>
+                    <span style={{ flex: 1, borderBottom: '1px solid #0f172a', minHeight: '16px' }}></span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Note & Employee Signature */}
+              <div style={{ marginTop: '10px', fontSize: '0.78rem', lineHeight: 1.45 }}>
+                <div style={{ fontWeight: 800, marginBottom: '4px' }}>Note: -</div>
+                <ul style={{ margin: 0, paddingLeft: '18px' }}>
+                  <li>This certificate is required to be processed from the date of discharge of the employee.</li>
+                  <li>Departmental Head is only authorized to give certificate.</li>
+                  <li>Settlement will have to be made to the leaver only after obtaining this certificate duly approved by all concerned.</li>
+                </ul>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '28px', paddingBottom: '6px' }}>
+                <div style={{ width: '210px', textAlign: 'center' }}>
+                  <div style={{ borderBottom: '1px solid #0f172a', marginBottom: '4px', minHeight: '22px' }}></div>
+                  <div style={{ fontWeight: 800 }}>Signature of Employee</div>
+                </div>
               </div>
             </div>
           </div>

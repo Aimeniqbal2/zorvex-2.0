@@ -21,7 +21,7 @@ from hrm.models import Employee, AttendanceStatus, WorkforceAttendance
 from operations.models import DailyDutyPay, DutyType, OperationalSite
 
 
-CANONICAL_CODES = {'P', 'O', 'OD', 'PO', 'POD', 'WP', 'W', 'A', 'L', ''}
+CANONICAL_CODES = {'P', 'O', 'OD', 'PO', 'POD', 'WP', 'W', 'G0', 'G1', 'G2', 'A', 'L', ''}
 
 
 def normalize_attendance_code(raw_val: str) -> str:
@@ -57,6 +57,12 @@ def normalize_attendance_code(raw_val: str) -> str:
         return 'O'
     if c in ('WP', 'WO+P', 'W+P', 'D', 'DS', 'WO+OT', '2'):
         return 'WP'
+    if c in ('G0', 'GH0', 'G-0'):
+        return 'G0'
+    if c in ('G1', 'GH1', 'G-1'):
+        return 'G1'
+    if c in ('G2', 'GH2', 'G-2'):
+        return 'G2'
     if c in ('W', 'WO', 'OFF'):
         return 'W'
     if c in ('A', '0'):
@@ -116,7 +122,8 @@ class AttendanceValidationService:
             if code not in CANONICAL_CODES:
                 raise ValidationError(
                     f"Invalid attendance code '{raw_code}'. Allowed codes: P (Present), O (Overtime), "
-                    f"PO (Present + Overtime), WP (Worked Week Off), W (Week Off), A (Absent), L (Leave)."
+                    f"OD (OT Dozing), PO (Present + OT), POD (Present + OT Dozing), WP (Worked Week Off), "
+                    f"W (Week Off), G0/G1/G2 (Gazetted Holiday), A (Absent), L (Leave)."
                 )
 
             normalized_updates.append({
@@ -181,6 +188,12 @@ class AttendanceValidationService:
                     code = 'O'
                 elif dp.attendance_status == AttendanceStatus.WORKED_WEEKLY_OFF:
                     code = 'WP'
+                elif dp.attendance_status == AttendanceStatus.GAZETTED_G0:
+                    code = 'G0'
+                elif dp.attendance_status == AttendanceStatus.GAZETTED_G1:
+                    code = 'G1'
+                elif dp.attendance_status == AttendanceStatus.GAZETTED_G2:
+                    code = 'G2'
                 elif dp.attendance_status == AttendanceStatus.WEEKLY_OFF:
                     code = 'W'
                 elif dp.attendance_status == AttendanceStatus.ABSENT:
@@ -331,9 +344,26 @@ class AttendanceValidationService:
             # RULE 7: Leave (L) exclusivity
             # -------------------------------------------------------------
             l_sites = [s for s, c in active_duties.items() if c == 'L']
-            if len(l_sites) >= 1 and any(c in ('P', 'O', 'OD', 'PO', 'POD', 'WP') for c in active_codes):
+            if len(l_sites) >= 1 and any(c in ('P', 'O', 'OD', 'PO', 'POD', 'WP', 'G0', 'G1', 'G2') for c in active_codes):
                 raise ValidationError(
-                    f"Guard {emp_name} is on Leave (L) on Day {day}. Cannot assign active duty (P/O/OD/PO/POD/WP) while on leave."
+                    f"Guard {emp_name} is on Leave (L) on Day {day}. Cannot assign active duty (P/O/OD/PO/POD/WP/G0/G1/G2) while on leave."
+                )
+
+            # -------------------------------------------------------------
+            # RULE 8: Gazetted Holiday (G0 / G1 / G2) exclusivity
+            # -------------------------------------------------------------
+            g_sites = [s for s, c in active_duties.items() if c in ('G0', 'G1', 'G2')]
+            if len(g_sites) > 1:
+                raise ValidationError(
+                    f"Guard {emp_name} cannot be marked Gazetted Holiday (G0/G1/G2) at multiple locations on Day {day}."
+                )
+            if len(g_sites) == 1 and len(active_duties) > 1:
+                g_site_name = get_site_display(g_sites[0])
+                g_code = active_duties[g_sites[0]]
+                other_sites = [get_site_display(s) for s in active_duties.keys() if s != g_sites[0]]
+                raise ValidationError(
+                    f"Guard {emp_name} is marked Gazetted Holiday ({g_code}) at '{g_site_name}' on Day {day}, which is exclusive for that date. "
+                    f"No additional duties can be marked at {', '.join(other_sites)}."
                 )
 
         return {'normalized_updates': normalized_updates}

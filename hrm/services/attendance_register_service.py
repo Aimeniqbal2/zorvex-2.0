@@ -47,6 +47,12 @@ def _canonical_code_from_raw(raw_status, duty_type='PRIMARY'):
         return 'O'
     if s in ('WORKED_WEEKLY_OFF', 'WORKED_OFF', 'WP', 'WO+P', 'W+P'):
         return 'WP'
+    if s in ('GAZETTED_G0', 'G0', 'GH0'):
+        return 'G0'
+    if s in ('GAZETTED_G1', 'G1', 'GH1'):
+        return 'G1'
+    if s in ('GAZETTED_G2', 'G2', 'GH2'):
+        return 'G2'
     if s in ('WEEKLY_OFF', 'OFF_DAY', 'W', 'WO', 'OFF'):
         return 'W'
     if s in ('ABSENT', 'A', '0'):
@@ -69,6 +75,9 @@ def _display_label_for_code(code):
         'POD': 'Present + OT Dozing',
         'WP': 'Worked Weekly Off',
         'W': 'Weekly Off',
+        'G0': 'Gazetted Holiday (1x)',
+        'G1': 'Gazetted + 1 Duty (2x)',
+        'G2': 'Gazetted + 2 Duties (3x)',
         'A': 'Absent',
         'L': 'Leave',
         'HD': 'Half Day',
@@ -80,11 +89,13 @@ def _display_label_for_code(code):
 def _shift_weight_for_code(code):
     """
     Worked shift contribution to 'Tots':
-      P=1, O=1, OD=1, W=1, PO=2, POD=2, WP=2, HD=0.5, others (A, L, JUMP, '')=0
+      P=1, O=1, OD=1, W=1, G0=1, PO=2, POD=2, WP=2, G1=2, G2=3, HD=0.5, others (A, L, JUMP, '')=0
     """
-    if code in ('PO', 'POD', 'WP'):
+    if code == 'G2':
+        return 3.0
+    if code in ('PO', 'POD', 'WP', 'G1'):
         return 2.0
-    if code in ('P', 'O', 'OD', 'W'):
+    if code in ('P', 'O', 'OD', 'W', 'G0'):
         return 1.0
     if code == 'HD':
         return 0.5
@@ -548,6 +559,12 @@ class AttendanceRegisterService:
                         emp_totals['od'] += 1
                     elif c == 'WP':
                         emp_totals['worked_off'] += 1
+                    elif c == 'G0':
+                        emp_totals['weekly_off'] += 1
+                    elif c == 'G1':
+                        emp_totals['present'] += 1
+                    elif c == 'G2':
+                        emp_totals['present'] += 2
                     elif c == 'W':
                         emp_totals['weekly_off'] += 1
                     elif c == 'A':

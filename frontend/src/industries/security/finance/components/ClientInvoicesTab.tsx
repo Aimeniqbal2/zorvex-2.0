@@ -374,26 +374,6 @@ export const ClientInvoicesTab: React.FC = () => {
             <span>Edit Templates</span>
           </button>
           <button
-            onClick={() => handleSyncCRMMonth('CONTRACT_RATE')}
-            disabled={syncingCRM}
-            style={{
-              padding: '8px 14px',
-              borderRadius: '6px',
-              border: '1px solid #0284c7',
-              background: 'rgba(2, 132, 199, 0.1)',
-              color: '#0284c7',
-              cursor: 'pointer',
-              fontSize: '13px',
-              fontWeight: 600,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px'
-            }}
-          >
-            <i className={`bx ${syncingCRM ? 'bx-loader-alt bx-spin' : 'bx-sync'}`}></i>
-            <span>{syncingCRM ? 'Syncing CRM...' : 'Sync CRM & Operations Drafts'}</span>
-          </button>
-          <button
             onClick={() => setIsCRMModalOpen(true)}
             style={{
               padding: '8px 16px',

@@ -1679,7 +1679,8 @@ class LifecycleService:
         )
         # Check worked DailyDutyPay entries AFTER date_of_discharge for notification + exclusion
         OT_STATUSES = {'OVERTIME', 'O', 'OVERTIME_DOZING', 'OD'}
-        PRESENT_PLUS_OT = {'PO', 'POD', 'WP', 'WORKED_WEEKLY_OFF', 'WORKED_OFF'}
+        PRESENT_PLUS_OT = {'PO', 'POD', 'WP', 'WORKED_WEEKLY_OFF', 'WORKED_OFF', 'GAZETTED_G1', 'G1'}
+        GAZETTED_G2_STATUSES = {'GAZETTED_G2', 'G2'}
         HALF_STATUSES = {'HALF_DAY', 'HD'}
         ABSENT_STATUSES = {'ABSENT', 'A', 'UNPAID_LEAVE', 'L', 'LEAVE'}
 
@@ -1766,7 +1767,8 @@ class LifecycleService:
         unpaid_months_breakdown = []
 
         OT_STATUSES = {'OVERTIME', 'O', 'OVERTIME_DOZING', 'OD'}
-        PRESENT_PLUS_OT = {'PO', 'POD', 'WP', 'WORKED_WEEKLY_OFF', 'WORKED_OFF'}
+        PRESENT_PLUS_OT = {'PO', 'POD', 'WP', 'WORKED_WEEKLY_OFF', 'WORKED_OFF', 'GAZETTED_G1', 'G1'}
+        GAZETTED_G2_STATUSES = {'GAZETTED_G2', 'G2'}
         HALF_STATUSES = {'HALF_DAY', 'HD'}
         ABSENT_STATUSES = {'ABSENT', 'A', 'UNPAID_LEAVE', 'L', 'LEAVE'}
 
@@ -1862,6 +1864,17 @@ class LifecycleService:
                             ot_amt += (amt - drate)
                         else:
                             calc_sal += amt
+                    elif att in GAZETTED_G2_STATUSES:
+                        p_days += Decimal('1.00')
+                        ot_sh += Decimal('2.00')
+                        reg_inc = Decimal('1.00')
+                        ot_inc = Decimal('2.00')
+                        if drate > 0 and amt > drate:
+                            calc_sal += drate
+                            ot_amt += (amt - drate)
+                        else:
+                            calc_sal += drate
+                            ot_amt += (drate * Decimal('2.00'))
                     elif att in HALF_STATUSES:
                         p_days += Decimal('0.50')
                         reg_inc = Decimal('0.50')

@@ -900,50 +900,78 @@ export const RecoveryCollectionsTab: React.FC = () => {
               background: 'var(--color-surface, #ffffff)',
               color: 'var(--color-text)',
               borderRadius: '16px',
-              width: '100%',
-              maxWidth: '520px',
-              padding: '24px',
+              width: '95vw',
+              maxWidth: '940px',
+              maxHeight: '90vh',
+              display: 'flex',
+              flexDirection: 'column',
+              padding: '28px',
               border: '1px solid var(--color-border)',
               boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)'
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <i className="bx bx-check-shield" style={{ fontSize: '24px', color: '#16a34a' }}></i>
-                <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 700 }}>Record Payment Receipt</h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', paddingBottom: '12px', borderBottom: '1px solid var(--color-border, #e2e8f0)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <i className="bx bx-check-shield" style={{ fontSize: '26px', color: '#16a34a' }}></i>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '19px', fontWeight: 700 }}>Record Payment Receipt</h3>
+                  <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginTop: '2px' }}>
+                    Client: <strong>{selectedInvoice.client_name}</strong> • Invoice <strong>#{selectedInvoice.invoice_number}</strong> ({selectedInvoice.billing_month})
+                  </div>
+                </div>
               </div>
-              <button
-                onClick={() => setPaymentModalOpen(false)}
-                style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer' }}
-              >
-                <i className="bx bx-x"></i>
-              </button>
-            </div>
-
-            <div style={{ padding: '12px', background: 'var(--color-surface-secondary, #f8fafc)', borderRadius: '8px', marginBottom: '14px', fontSize: '12.5px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>Client: <strong>{selectedInvoice.client_name}</strong></span>
-                <span style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 700, background: isCashInvoice(selectedInvoice) ? '#fef3c7' : '#dbeafe', color: isCashInvoice(selectedInvoice) ? '#92400e' : '#1e40af' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <span style={{ padding: '4px 10px', borderRadius: '6px', fontSize: '11.5px', fontWeight: 700, background: isCashInvoice(selectedInvoice) ? '#fef3c7' : '#dbeafe', color: isCashInvoice(selectedInvoice) ? '#92400e' : '#1e40af' }}>
                   {isCashInvoice(selectedInvoice) ? 'CASH INVOICE (No Tax / WHT)' : 'CHEQUE / SALES TAX INVOICE'}
                 </span>
+                <button
+                  onClick={() => setPaymentModalOpen(false)}
+                  style={{ background: 'none', border: 'none', fontSize: '22px', cursor: 'pointer', color: 'var(--color-text-muted)' }}
+                >
+                  <i className="bx bx-x"></i>
+                </button>
               </div>
-              <div>Invoice: <strong>#{selectedInvoice.invoice_number}</strong> ({selectedInvoice.billing_month})</div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px', padding: '14px 16px', background: 'var(--color-surface-secondary, #f8fafc)', borderRadius: '10px', border: '1px solid var(--color-border, #e2e8f0)', marginBottom: '18px', fontSize: '12.5px' }}>
               <div>
-                Total: <strong>Rs {Number(selectedInvoice.grand_total).toLocaleString()}</strong> |{' '}
-                Cash Paid: <strong>Rs {Number(selectedInvoice.paid_amount).toLocaleString()}</strong> |{' '}
-                Remaining Balance: <strong style={{ color: '#ef4444' }}>Rs {getRemainingBalance(selectedInvoice).toLocaleString()}</strong>
+                <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', fontWeight: 600 }}>INVOICE TOTAL</div>
+                <div style={{ fontSize: '15px', fontWeight: 700, marginTop: '2px' }}>Rs {Number(selectedInvoice.grand_total).toLocaleString()}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', fontWeight: 600 }}>CASH PAID</div>
+                <div style={{ fontSize: '15px', fontWeight: 700, color: '#16a34a', marginTop: '2px' }}>Rs {Number(selectedInvoice.paid_amount).toLocaleString()}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', fontWeight: 600 }}>REMAINING BALANCE</div>
+                <div style={{ fontSize: '15px', fontWeight: 800, color: '#ef4444', marginTop: '2px' }}>Rs {getRemainingBalance(selectedInvoice).toLocaleString()}</div>
               </div>
               {!isCashInvoice(selectedInvoice) && (
-                <div style={{ fontSize: '11.5px', color: 'var(--color-text-muted)', borderTop: '1px dashed var(--color-border)', paddingTop: '4px', marginTop: '2px' }}>
-                  Pre-Tax Base: Rs {Number(selectedInvoice.subtotal || 0).toLocaleString()} |{' '}
-                  Sales Tax: Rs {Number(selectedInvoice.tax_amount || 0).toLocaleString()} (Client {Number(selectedInvoice.client_st_share_pct ?? 20).toFixed(0)}%: Rs {Number(selectedInvoice.client_st_amount || 0).toLocaleString()} / Co {Number(selectedInvoice.company_st_share_pct ?? 80).toFixed(0)}%: Rs {Number(selectedInvoice.company_st_amount || 0).toLocaleString()})
-                </div>
+                <>
+                  <div>
+                    <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', fontWeight: 600 }}>PRE-TAX BASE</div>
+                    <div style={{ fontSize: '14px', fontWeight: 600, marginTop: '2px' }}>Rs {Number(selectedInvoice.subtotal || 0).toLocaleString()}</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', fontWeight: 600 }}>SALES TAX ({Number(selectedInvoice.client_st_share_pct ?? 20).toFixed(0)}% / {Number(selectedInvoice.company_st_share_pct ?? 80).toFixed(0)}%)</div>
+                    <div style={{ fontSize: '13px', fontWeight: 600, marginTop: '2px' }}>
+                      Rs {Number(selectedInvoice.tax_amount || 0).toLocaleString()}
+                      <span style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginLeft: '4px' }}>
+                        ({Number(selectedInvoice.client_st_amount || 0).toLocaleString()} / {Number(selectedInvoice.company_st_amount || 0).toLocaleString()})
+                      </span>
+                    </div>
+                  </div>
+                </>
               )}
             </div>
 
-            <form onSubmit={handleSubmitPayment} style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '72vh', overflowY: 'auto', paddingRight: '4px' }}>
-              {!isCashInvoice(selectedInvoice) && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <form onSubmit={handleSubmitPayment} style={{ display: 'flex', flexDirection: 'column', gap: '16px', overflowY: 'auto', paddingRight: '4px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: isCashInvoice(selectedInvoice) ? '1fr' : 'repeat(auto-fit, minmax(360px, 1fr))', gap: '20px', alignItems: 'start' }}>
+                {!isCashInvoice(selectedInvoice) && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '16px', borderRadius: '10px', border: '1px solid var(--color-border, #e2e8f0)', background: 'var(--color-surface-secondary, #f8fafc)' }}>
+                    <div style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--color-text-muted)' }}>
+                      Tax &amp; Withholding Adjustments
+                    </div>
                   {/* 1. Client Withholding Tax (CRM Snapshot — Never Recalculated) */}
                   <div style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--color-border)', background: whtDeducted ? 'rgba(245, 158, 11, 0.08)' : 'transparent' }}>
                     {selectedInvoice.wht_deducted ? (
@@ -1132,172 +1160,178 @@ export const RecoveryCollectionsTab: React.FC = () => {
                       </div>
                     </div>
                   )}
-                </div>
-              )}
+                  </div>
+                )}
 
-              <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
-                  Net Cash / Bank Amount Received (PKR) <span style={{ color: '#ef4444' }}>*</span>
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  min="0"
-                  value={paymentAmount}
-                  onChange={(e) => setPaymentAmount(e.target.value)}
-                  required
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    border: '1px solid var(--color-border, #cbd5e1)',
-                    background: 'var(--color-surface)',
-                    color: 'var(--color-text)',
-                    fontSize: '13px',
-                    fontWeight: 600,
-                  }}
-                />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '16px', borderRadius: '10px', border: '1px solid var(--color-border, #e2e8f0)', background: 'var(--color-surface, #ffffff)' }}>
+                  <div style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--color-text-muted)' }}>
+                    Payment &amp; Treasury Details
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                      Net Cash / Bank Amount Received (PKR) <span style={{ color: '#ef4444' }}>*</span>
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={paymentAmount}
+                      onChange={(e) => setPaymentAmount(e.target.value)}
+                      required
+                      style={{
+                        width: '100%',
+                        padding: '9px 12px',
+                        borderRadius: '6px',
+                        border: '1px solid var(--color-border, #cbd5e1)',
+                        background: 'var(--color-surface)',
+                        color: 'var(--color-text)',
+                        fontSize: '14px',
+                        fontWeight: 700,
+                      }}
+                    />
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                        Payment Method
+                      </label>
+                      <select
+                        value={paymentMethod}
+                        onChange={(e) => setPaymentMethod(e.target.value)}
+                        style={{
+                          width: '100%',
+                          padding: '8px 12px',
+                          borderRadius: '6px',
+                          border: '1px solid var(--color-border, #cbd5e1)',
+                          background: 'var(--color-surface)',
+                          color: 'var(--color-text)',
+                          fontSize: '13px'
+                        }}
+                      >
+                        <option value="BANK_TRANSFER">Bank Transfer</option>
+                        <option value="CHEQUE">Cheque</option>
+                        <option value="CASH">Cash</option>
+                        <option value="ONLINE">Online / Raast</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                        Payment Date
+                      </label>
+                      <input
+                        type="date"
+                        value={paymentDate}
+                        onChange={(e) => setPaymentDate(e.target.value)}
+                        required
+                        style={{
+                          width: '100%',
+                          padding: '8px 12px',
+                          borderRadius: '6px',
+                          border: '1px solid var(--color-border, #cbd5e1)',
+                          background: 'var(--color-surface)',
+                          color: 'var(--color-text)',
+                          fontSize: '13px'
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                      Deposit Into Treasury Bank Account
+                    </label>
+                    <select
+                      value={selectedBankAccountId}
+                      onChange={(e) => setSelectedBankAccountId(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '8px 12px',
+                        borderRadius: '6px',
+                        border: '1px solid var(--color-border, #cbd5e1)',
+                        background: 'var(--color-surface)',
+                        color: 'var(--color-text)',
+                        fontSize: '13px'
+                      }}
+                    >
+                      {bankAccounts.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.bank_name} - {b.account_title} ({b.account_number})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                        Reference / Transaction #
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. TXN-9841"
+                        value={refNumber}
+                        onChange={(e) => setRefNumber(e.target.value)}
+                        style={{
+                          width: '100%',
+                          padding: '8px 12px',
+                          borderRadius: '6px',
+                          border: '1px solid var(--color-border, #cbd5e1)',
+                          background: 'var(--color-surface)',
+                          color: 'var(--color-text)',
+                          fontSize: '13px'
+                        }}
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                        Cheque # (If applicable)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. CHQ-0412"
+                        value={chequeNumber}
+                        onChange={(e) => setChequeNumber(e.target.value)}
+                        style={{
+                          width: '100%',
+                          padding: '8px 12px',
+                          borderRadius: '6px',
+                          border: '1px solid var(--color-border, #cbd5e1)',
+                          background: 'var(--color-surface)',
+                          color: 'var(--color-text)',
+                          fontSize: '13px'
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                      Notes / Narration
+                    </label>
+                    <textarea
+                      rows={2}
+                      placeholder="Recovery receipt remarks..."
+                      value={paymentNotes}
+                      onChange={(e) => setPaymentNotes(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '8px 12px',
+                        borderRadius: '6px',
+                        border: '1px solid var(--color-border, #cbd5e1)',
+                        background: 'var(--color-surface)',
+                        color: 'var(--color-text)',
+                        fontSize: '13px',
+                        resize: 'none'
+                      }}
+                    />
+                  </div>
+                </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
-                    Payment Method
-                  </label>
-                  <select
-                    value={paymentMethod}
-                    onChange={(e) => setPaymentMethod(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid var(--color-border, #cbd5e1)',
-                      background: 'var(--color-surface)',
-                      color: 'var(--color-text)',
-                      fontSize: '13px'
-                    }}
-                  >
-                    <option value="BANK_TRANSFER">Bank Transfer</option>
-                    <option value="CHEQUE">Cheque</option>
-                    <option value="CASH">Cash</option>
-                    <option value="ONLINE">Online / Raast</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
-                    Payment Date
-                  </label>
-                  <input
-                    type="date"
-                    value={paymentDate}
-                    onChange={(e) => setPaymentDate(e.target.value)}
-                    required
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid var(--color-border, #cbd5e1)',
-                      background: 'var(--color-surface)',
-                      color: 'var(--color-text)',
-                      fontSize: '13px'
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
-                  Deposit Into Treasury Bank Account
-                </label>
-                <select
-                  value={selectedBankAccountId}
-                  onChange={(e) => setSelectedBankAccountId(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    border: '1px solid var(--color-border, #cbd5e1)',
-                    background: 'var(--color-surface)',
-                    color: 'var(--color-text)',
-                    fontSize: '13px'
-                  }}
-                >
-                  {bankAccounts.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.bank_name} - {b.account_title} ({b.account_number})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
-                    Reference / Transaction #
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. TXN-9841"
-                    value={refNumber}
-                    onChange={(e) => setRefNumber(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid var(--color-border, #cbd5e1)',
-                      background: 'var(--color-surface)',
-                      color: 'var(--color-text)',
-                      fontSize: '13px'
-                    }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
-                    Cheque # (If applicable)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. CHQ-0412"
-                    value={chequeNumber}
-                    onChange={(e) => setChequeNumber(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid var(--color-border, #cbd5e1)',
-                      background: 'var(--color-surface)',
-                      color: 'var(--color-text)',
-                      fontSize: '13px'
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
-                  Notes / Narration
-                </label>
-                <textarea
-                  rows={2}
-                  placeholder="Recovery receipt remarks..."
-                  value={paymentNotes}
-                  onChange={(e) => setPaymentNotes(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    border: '1px solid var(--color-border, #cbd5e1)',
-                    background: 'var(--color-surface)',
-                    color: 'var(--color-text)',
-                    fontSize: '13px',
-                    resize: 'none'
-                  }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '12px', borderTop: '1px solid var(--color-border, #e2e8f0)' }}>
                 <button
                   type="button"
                   onClick={() => setPaymentModalOpen(false)}

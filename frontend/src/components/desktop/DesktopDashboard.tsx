@@ -76,26 +76,22 @@ const KpiCard: React.FC<KpiCardProps> = ({ icon, label, value, sub, color, trend
     </div>
 );
 
-// ─── Quick Action Button ─────────────────────────────────────────────
-interface QuickActionProps {
-    icon: string;
-    label: string;
-    color: string;
-    onClick: () => void;
-}
-
-const QuickAction: React.FC<QuickActionProps> = ({ icon, label, color, onClick }) => (
-    <button className="dd-quick-action" onClick={onClick}>
-        <div className="dd-qa-icon" style={{ background: color }}>
-            <i className={`bx ${icon}`}></i>
-        </div>
-        <span>{label}</span>
-    </button>
-);
-
 interface DashboardStats {
     company_name: string;
+    total_employees?: number;
     active_employees: number;
+    inactive_employees?: number;
+    direct_staff_total?: number;
+    direct_staff_active?: number;
+    indirect_staff_total?: number;
+    indirect_staff_active?: number;
+    osl_count?: number;
+    suspended_count?: number;
+    terminated_count?: number;
+    resigned_count?: number;
+    discharged_count?: number;
+    restricted_count?: number;
+    active_sites?: number;
     active_deployments: number;
     active_contracts: number;
     crm_clients: number;
@@ -347,25 +343,65 @@ export const DesktopDashboard: React.FC = () => {
                 <AppLauncher />
             </div>
 
-            {/* Live Operational Metrics (Dynamic KPI Cards) */}
+            {/* Live Operational Metrics (Dynamic Real-Time KPI Cards) */}
             <div className="dd-section" style={{ marginBottom: '32px' }}>
                 <div className="dd-section-title">
                     <i className="bx bx-pulse"></i> Live Operational Metrics
                 </div>
-                <div className="dd-kpi-row">
+                <div className="dd-kpi-row" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
                     <KpiCard
                         icon="bx-group"
-                        label={isSecurityIndustry ? "Active Workforce" : "Active Employees"}
-                        value={loadingStats ? '...' : (stats?.active_employees ?? 0)}
-                        sub={isSecurityIndustry ? "Guards & Operations Staff" : "Total Active Team"}
+                        label={isSecurityIndustry ? "Total Workforce" : "Total Employees"}
+                        value={loadingStats ? '...' : (stats?.total_employees ?? stats?.active_employees ?? 0)}
+                        sub={loadingStats ? '...' : `Active: ${stats?.active_employees ?? 0} • Inactive: ${stats?.inactive_employees ?? 0}`}
                         color="#092453"
                         trend="up"
+                    />
+                    <KpiCard
+                        icon="bx-user-check"
+                        label="Active Employees"
+                        value={loadingStats ? '...' : (stats?.active_employees ?? 0)}
+                        sub={loadingStats ? '...' : `Inactive: ${stats?.inactive_employees ?? 0} • Restricted: ${stats?.restricted_count ?? 0}`}
+                        color="#059669"
+                        trend="up"
+                    />
+                    <KpiCard
+                        icon="bx-shield-alt-2"
+                        label="Direct Staff (Guards)"
+                        value={loadingStats ? '...' : (stats?.direct_staff_total ?? 0)}
+                        sub={loadingStats ? '...' : `Active Direct: ${stats?.direct_staff_active ?? 0}`}
+                        color="#1d4ed8"
+                        trend="neutral"
+                    />
+                    <KpiCard
+                        icon="bx-id-card"
+                        label="Indirect Staff"
+                        value={loadingStats ? '...' : (stats?.indirect_staff_total ?? 0)}
+                        sub={loadingStats ? '...' : `Active Indirect: ${stats?.indirect_staff_active ?? 0}`}
+                        color="#0284c7"
+                        trend="neutral"
+                    />
+                    <KpiCard
+                        icon="bx-user-x"
+                        label="OSL & Suspended"
+                        value={loadingStats ? '...' : ((stats?.osl_count ?? 0) + (stats?.suspended_count ?? 0))}
+                        sub={loadingStats ? '...' : `OSL: ${stats?.osl_count ?? 0} • Suspended: ${stats?.suspended_count ?? 0}`}
+                        color="#d97706"
+                        trend="neutral"
+                    />
+                    <KpiCard
+                        icon="bx-user-minus"
+                        label="Discharged & Terminated"
+                        value={loadingStats ? '...' : ((stats?.discharged_count ?? 0) + (stats?.terminated_count ?? 0) + (stats?.resigned_count ?? 0))}
+                        sub={loadingStats ? '...' : `Discharged: ${stats?.discharged_count ?? 0} • Terminated: ${stats?.terminated_count ?? 0} • Resigned: ${stats?.resigned_count ?? 0}`}
+                        color="#dc2626"
+                        trend="neutral"
                     />
                     <KpiCard
                         icon="bx-shield-quarter"
                         label="Active Deployments"
                         value={loadingStats ? '...' : (stats?.active_deployments ?? 0)}
-                        sub="Live Guarded Client Posts"
+                        sub={loadingStats ? '...' : `Active Sites: ${stats?.active_sites ?? 0}`}
                         color="#2563eb"
                         trend="neutral"
                     />
@@ -382,61 +418,8 @@ export const DesktopDashboard: React.FC = () => {
                         label="Equipment in Custody"
                         value={loadingStats ? '...' : (stats?.equipment_in_custody ?? 0)}
                         sub={loadingStats ? '...' : `${stats?.inventory_items ?? 0} Tracked Items in Store`}
-                        color="#059669"
+                        color="#0f766e"
                         trend="neutral"
-                    />
-                </div>
-            </div>
-
-            {/* Quick Actions */}
-            <div className="dd-section">
-                <div className="dd-section-title">
-                    <i className="bx bx-zap"></i> Quick Actions
-                </div>
-                <div className="dd-quick-actions-row">
-                    <QuickAction
-                        icon="bx-user-plus"
-                        label={isSecurityIndustry ? "Guards & Staff" : "Human Resources"}
-                        color="#092453"
-                        onClick={() => openModule('hr')}
-                    />
-                    {isSecurityIndustry && (
-                        <QuickAction
-                            icon="bx-calendar-check"
-                            label="Attendance Registry"
-                            color="#0284c7"
-                            onClick={() => openModule('attendance_registry')}
-                        />
-                    )}
-                    <QuickAction
-                        icon="bx-shield-plus"
-                        label="New Deployment"
-                        color="#2563eb"
-                        onClick={() => openModule('operations')}
-                    />
-                    <QuickAction
-                        icon="bx-box"
-                        label="Store & Equipment"
-                        color="#059669"
-                        onClick={() => openModule('store_equipment')}
-                    />
-                    <QuickAction
-                        icon="bx-calculator"
-                        label="Billing & Finance"
-                        color="#10b981"
-                        onClick={() => openModule('finance')}
-                    />
-                    <QuickAction
-                        icon="bx-user-check"
-                        label="Clients & Contracts"
-                        color="#7c3aed"
-                        onClick={() => openModule('clients_contracts')}
-                    />
-                    <QuickAction
-                        icon="bx-pie-chart-alt-2"
-                        label="Reports & BI"
-                        color="#ec4899"
-                        onClick={() => openModule('reports')}
                     />
                 </div>
             </div>

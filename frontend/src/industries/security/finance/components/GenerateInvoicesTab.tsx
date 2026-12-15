@@ -45,8 +45,11 @@ export const GenerateInvoicesTab: React.FC<GenerateInvoicesTabProps> = ({ onGene
 
   const [preview, setPreview] = useState<CRMBillingPreviewResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [calculatingRange, setCalculatingRange] = useState<boolean>(false);
   const [generating, setGenerating] = useState<boolean>(false);
   const [selectedKeys, setSelectedKeys] = useState<Record<string, boolean>>({});
+  const [rowSiteOverrides, setRowSiteOverrides] = useState<Record<string, CRMBillingPreviewSite[]>>({});
+  const [rowDateRanges, setRowDateRanges] = useState<Record<string, { start: string; end: string }>>({});
   const [resultMsg, setResultMsg] = useState<string | null>(null);
 
   const loadPreview = async (monthParam?: string, sDate?: string, eDate?: string) => {
@@ -55,6 +58,8 @@ export const GenerateInvoicesTab: React.FC<GenerateInvoicesTabProps> = ({ onGene
     try {
       const data = await fetchCRMBillingPreview(monthParam || undefined, sDate || undefined, eDate || undefined);
       setPreview(data);
+      setRowSiteOverrides({});
+      setRowDateRanges({});
       if (data.billing_month && (!monthParam || !sDate)) setBillingMonth(data.billing_month);
       if (!sDate && data.period_start) setStartDate(data.period_start);
       if (!eDate && data.period_end) setEndDate(data.period_end);
@@ -83,13 +88,14 @@ export const GenerateInvoicesTab: React.FC<GenerateInvoicesTabProps> = ({ onGene
       rowKey: string,
       clientName: string,
       label: string,
-      sites: CRMBillingPreviewSite[],
+      rawSites: CRMBillingPreviewSite[],
       method: 'CONTRACT_RATE' | 'ATTENDANCE_RATE',
       mode: 'CHEQUE' | 'CASH',
       grouping: 'PER_LOCATION' | 'CONSOLIDATED' | 'CUSTOM_GROUPS',
       terms: string,
       termsDays: number
     ): PreviewInvoiceRow | null => {
+      const sites = rowSiteOverrides[rowKey] || rawSites;
       const isAtt = method === 'ATTENDANCE_RATE';
       const isCash = mode === 'CASH';
       let baseAmount = 0;
@@ -112,7 +118,7 @@ export const GenerateInvoicesTab: React.FC<GenerateInvoicesTabProps> = ({ onGene
         }
       }
 
-      const subtotal = baseAmount + serviceCharges + foodAllowance;
+      const subtotal = baseAmount + foodAllowance;
       if (subtotal <= 0 && shifts <= 0) return null;
 
       const grandTotal = subtotal + salesTax;
@@ -201,7 +207,7 @@ export const GenerateInvoicesTab: React.FC<GenerateInvoicesTabProps> = ({ onGene
     }
 
     return output.sort((a, b) => a.client_name.localeCompare(b.client_name) || a.label.localeCompare(b.label));
-  }, [preview]);
+  }, [preview, rowSiteOverrides]);
 
   const filteredRows = rows.filter((r) => {
     if (methodFilter !== 'ALL' && r.billing_method !== methodFilter) return false;
@@ -239,20 +245,25 @@ export const GenerateInvoicesTab: React.FC<GenerateInvoicesTabProps> = ({ onGene
     setGenerating(true);
     setResultMsg(null);
     try {
-      const batches: ConfiguredInvoiceBatchItem[] = selectedRows.map((r) => ({
-        client_id: r.client_id,
-        billing_month: billingMonth || preview?.billing_month,
-        period_start: r.billing_method === 'ATTENDANCE_RATE' ? startDate : undefined,
-        period_end: r.billing_method === 'ATTENDANCE_RATE' ? endDate : undefined,
-        billing_method: r.billing_method,
-        invoice_mode: r.invoice_mode,
-        grouping_mode: r.grouping_mode,
-        location_group_name: r.label,
-        site_ids: r.site_ids,
-        initial_status: initialStatus,
-        payment_terms: r.paymentTerms,
-        payment_terms_days: r.paymentTermsDays,
-      }));
+      const batches: ConfiguredInvoiceBatchItem[] = selectedRows.map((r) => {
+        const customRange = rowDateRanges[r.rowKey];
+        const effStart = customRange?.start || (r.billing_method === 'ATTENDANCE_RATE' ? startDate : undefined);
+        const effEnd = customRange?.end || (r.billing_method === 'ATTENDANCE_RATE' ? endDate : undefined);
+        return {
+          client_id: r.client_id,
+          billing_month: (effEnd ? effEnd.slice(0, 7) : '') || billingMonth || preview?.billing_month,
+          period_start: effStart,
+          period_end: effEnd,
+          billing_method: r.billing_method,
+          invoice_mode: r.invoice_mode,
+          grouping_mode: r.grouping_mode,
+          location_group_name: r.label,
+          site_ids: r.site_ids,
+          initial_status: initialStatus,
+          payment_terms: r.paymentTerms,
+          payment_terms_days: r.paymentTermsDays,
+        };
+      });
       const res = await generateConfiguredInvoices({
         batches,
         billing_month: billingMonth || preview?.billing_month,
@@ -402,12 +413,48 @@ export const GenerateInvoicesTab: React.FC<GenerateInvoicesTabProps> = ({ onGene
 
           <button
             type="button"
-            onClick={() => {
-              const targetMonth = endDate ? endDate.slice(0, 7) : billingMonth;
-              if (targetMonth && targetMonth !== billingMonth) {
-                setBillingMonth(targetMonth);
+            disabled={calculatingRange}
+            onClick={async () => {
+              if (!startDate || !endDate) {
+                alert('Please choose both Attendance Start Date and Attendance End Date.');
+                return;
               }
-              loadPreview(targetMonth, startDate, endDate);
+              if (selectedRows.length === 0) {
+                alert('Please tick/select at least one client or location row first, then click Calculate Date Range.');
+                return;
+              }
+              setCalculatingRange(true);
+              setResultMsg(null);
+              try {
+                const targetMonth = endDate.slice(0, 7) || billingMonth;
+                const data = await fetchCRMBillingPreview(targetMonth || undefined, startDate, endDate);
+                const siteMap = new Map<string, CRMBillingPreviewSite>();
+                for (const s of data.permanent_services || []) {
+                  siteMap.set(s.site_id, s);
+                }
+                setRowSiteOverrides((prev) => {
+                  const next = { ...prev };
+                  for (const r of selectedRows) {
+                    const updatedSites = r.site_ids.map((sid) => siteMap.get(sid)).filter(Boolean) as CRMBillingPreviewSite[];
+                    if (updatedSites.length > 0) {
+                      next[r.rowKey] = updatedSites;
+                    }
+                  }
+                  return next;
+                });
+                setRowDateRanges((prev) => {
+                  const next = { ...prev };
+                  for (const r of selectedRows) {
+                    next[r.rowKey] = { start: startDate, end: endDate };
+                  }
+                  return next;
+                });
+                setResultMsg(`Calculated date range (${startDate} → ${endDate}) for ${selectedRows.length} selected client/location row(s). All other rows remain unchanged.`);
+              } catch (err: any) {
+                alert(err?.response?.data?.error || err.message || 'Failed to calculate date range.');
+              } finally {
+                setCalculatingRange(false);
+              }
             }}
             style={{
               padding: '7px 12px',
@@ -417,10 +464,11 @@ export const GenerateInvoicesTab: React.FC<GenerateInvoicesTabProps> = ({ onGene
               color: '#ffffff',
               fontSize: '12.5px',
               fontWeight: 600,
-              cursor: 'pointer',
+              cursor: calculatingRange ? 'wait' : 'pointer',
+              opacity: calculatingRange ? 0.7 : 1,
             }}
           >
-            Calculate Date Range
+            {calculatingRange ? 'Calculating...' : `Calculate Date Range (${selectedRows.length} Selected)`}
           </button>
 
           <input
@@ -499,6 +547,11 @@ export const GenerateInvoicesTab: React.FC<GenerateInvoicesTabProps> = ({ onGene
                       <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
                         Heads: {r.heads} | Shifts in range: {r.shifts}
                       </div>
+                      {rowDateRanges[r.rowKey] && (
+                        <div style={{ marginTop: '3px', display: 'inline-block', padding: '2px 7px', borderRadius: '4px', fontSize: '10.5px', fontWeight: 600, background: '#e0f2fe', color: '#0369a1' }}>
+                          Date Range: {rowDateRanges[r.rowKey].start} → {rowDateRanges[r.rowKey].end}
+                        </div>
+                      )}
                     </td>
                     <td style={{ padding: '10px 12px', textAlign: 'center' }}>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'center' }}>
