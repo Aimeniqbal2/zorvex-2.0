@@ -1152,6 +1152,20 @@ export async function approveAllDraftInvoices(data?: {
   return resp.data;
 }
 
+export async function bulkDeleteDraftInvoices(invoiceIds: string[]): Promise<{
+  success: boolean;
+  deleted_count: number;
+  skipped_count: number;
+  deleted_ids: string[];
+}> {
+  const resp = await axios.post(
+    `${BILLING_API_BASE}/client-invoices/bulk-delete-drafts/`,
+    { invoice_ids: invoiceIds },
+    getAuthHeaders()
+  );
+  return resp.data;
+}
+
 export async function generateClientInvoiceFromCRM(data: GenerateFromCRMPayload): Promise<{
   success: boolean;
   count: number;

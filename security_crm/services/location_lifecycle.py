@@ -1,15 +1,25 @@
 import logging
+from django.core.cache import cache
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
 
-def sync_scheduled_location_inactivations(company=None):
+def sync_scheduled_location_inactivations(company=None, force=False):
     """
     Automatically activates scheduled inactivations whose inactive_effective_date <= today.
     Locations with a future inactive_effective_date (> today) remain active until that date arrives.
-    Safe and idempotent; performs minimal DB queries when nothing is due.
+    Safe and idempotent; throttled via per-company 60s cache unless force=True.
     """
+    company_key = getattr(company, 'id', company) or 'all'
+    cache_key = f"loc_lifecycle_sync_{company_key}"
+    if not force:
+        try:
+            if cache.get(cache_key):
+                return
+        except Exception:
+            pass
+
     from security_crm.models import ClientLocation
     from operations.models import OperationalSite
 
@@ -51,6 +61,11 @@ def sync_scheduled_location_inactivations(company=None):
         sync_due_location_revisions(company=company)
     except Exception as exc:
         logger.warning("Failed syncing due location revisions: %s", exc)
+
+    try:
+        cache.set(cache_key, 1, 60)
+    except Exception:
+        pass
 
 
 def is_site_visible_for_month(is_active: bool, inactive_effective_date, year: int, month: int) -> bool:

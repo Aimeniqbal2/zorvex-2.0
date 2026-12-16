@@ -210,6 +210,11 @@ class Employee(BaseModel):
 
     class Meta:
         ordering = ['first_name', 'last_name']
+        indexes = [
+            models.Index(fields=['company', 'is_deleted', 'is_active', 'employment_status'], name='hrm_emp_comp_act_st_idx'),
+            models.Index(fields=['company', 'is_deleted', 'city'], name='hrm_emp_comp_city_idx'),
+            models.Index(fields=['company', 'is_deleted', 'classification'], name='hrm_emp_comp_cls_idx'),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=['company', 'employee_code'],

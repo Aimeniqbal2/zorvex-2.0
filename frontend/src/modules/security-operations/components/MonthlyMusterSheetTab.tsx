@@ -544,10 +544,7 @@ export const MonthlyMusterSheetTab: React.FC<MonthlyMusterSheetTabProps> = ({ on
         }
     };
 
-    useEffect(() => {
-        loadAllEmployees();
-    }, []);
-
+    // Lazy-load all active employees when the "+ Add Guard" modal opens
     useEffect(() => {
         if (activeAddSiteId && allEmployees.length === 0 && !loadingEmployees) {
             loadAllEmployees();

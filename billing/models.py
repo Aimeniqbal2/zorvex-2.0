@@ -922,6 +922,12 @@ class ClientInvoice(BaseModel):
         self.clean()
         super().save(*args, **kwargs)
 
+    class Meta(BaseModel.Meta):
+        indexes = [
+            models.Index(fields=['company', 'is_deleted', 'billing_month', 'status'], name='bil_inv_comp_mo_st_idx'),
+            models.Index(fields=['company', 'client', 'is_deleted'], name='bil_inv_comp_cli_idx'),
+        ]
+
     def __str__(self):
         return f"{self.invoice_number} - {self.client.name} (PKR {self.grand_total})"
 

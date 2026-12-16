@@ -2218,6 +2218,18 @@ class CostingGridView(APIView):
 
                 data.append(row)
 
+        # Preload latest (proposal, version) per customer in a single query to avoid N+1 queries below
+        latest_prop_ver_by_cust = {}
+        for v in ProposalVersion.objects.filter(
+            company=company,
+            is_deleted=False,
+            proposal__is_deleted=False,
+            proposal__customer__isnull=False,
+        ).select_related('proposal').order_by('-proposal__created_at', '-version_number'):
+            cid_key = str(v.proposal.customer_id)
+            if cid_key not in latest_prop_ver_by_cust:
+                latest_prop_ver_by_cust[cid_key] = (v.proposal, v)
+
         # Include any registered ClientLocations for active customers that don't yet have service lines
         # so newly added clients and locations appear with empty requirements in the Fast Costing Grid
         all_locations = ClientLocation.objects.filter(
@@ -2238,8 +2250,7 @@ class CostingGridView(APIView):
             seen_customer_locations.add(loc_key_name)
             seen_customer_locations.add(loc_key_id)
 
-            prop = SecurityProposal.objects.filter(company=company, customer=cust).order_by('-created_at').first()
-            ver = prop.versions.order_by('-version_number').first() if prop else None
+            prop, ver = latest_prop_ver_by_cust.get(str(cust.id), (None, None))
 
             row = {
                 "proposal_version_id": str(ver.id) if ver else None,
@@ -2292,8 +2303,7 @@ class CostingGridView(APIView):
             cust_seen = any(c_id == str(cust.id) for (c_id, _) in seen_customer_locations)
             if not cust_seen:
                 seen_customer_locations.add((str(cust.id), 'default'))
-                prop = SecurityProposal.objects.filter(company=company, customer=cust).order_by('-created_at').first()
-                ver = prop.versions.order_by('-version_number').first() if prop else None
+                prop, ver = latest_prop_ver_by_cust.get(str(cust.id), (None, None))
 
                 row = {
                     "proposal_version_id": str(ver.id) if ver else None,

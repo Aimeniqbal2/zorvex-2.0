@@ -514,6 +514,10 @@ class Deployment(BaseModel):
 
     class Meta:
         ordering = ['-start_date']
+        indexes = [
+            models.Index(fields=['company', 'is_deleted', 'status', 'start_date'], name='ops_dep_comp_st_dt_idx'),
+            models.Index(fields=['site', 'status', 'is_deleted'], name='ops_dep_site_st_idx'),
+        ]
 
 
 class PostShiftRequirement(BaseModel):

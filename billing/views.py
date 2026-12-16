@@ -2490,6 +2490,58 @@ class ClientInvoiceViewSet(TenantModelViewSet):
             'invoices': ClientInvoiceSerializer(issued, many=True).data
         }, status=status.HTTP_200_OK)
 
+    @action(detail=False, methods=['post'], url_path='bulk-delete-drafts')
+    def bulk_delete_drafts(self, request):
+        """
+        POST /api/billing/client-invoices/bulk-delete-drafts/
+        Deletes selected DRAFT invoices (soft-deletes lines/invoices and releases linked BillingSheets).
+        """
+        from decimal import Decimal
+        from django.db import transaction
+        from billing.models import BillingSheetStatus, ReceiptStatus
+
+        company_id = self._get_company_id(request)
+        invoice_ids = request.data.get('invoice_ids')
+        if not invoice_ids or not isinstance(invoice_ids, list):
+            return Response({'error': 'invoice_ids list is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        qs = ClientInvoice.objects.filter(
+            company_id=company_id,
+            id__in=invoice_ids,
+            status=ClientInvoiceStatus.DRAFT,
+            is_deleted=False,
+        ).select_related('billing_sheet')
+
+        deleted_ids = []
+        skipped_count = 0
+        with transaction.atomic():
+            for inv in qs:
+                has_receipt = Decimal(str(inv.paid_amount or 0)) > Decimal('0.00') or inv.receipt_allocations.filter(
+                    is_deleted=False, receipt__is_deleted=False
+                ).exclude(receipt__status=ReceiptStatus.REVERSED).exists()
+                if has_receipt:
+                    skipped_count += 1
+                    continue
+
+                if inv.billing_sheet_id:
+                    bs = inv.billing_sheet
+                    inv.billing_sheet = None
+                    if bs and bs.status == BillingSheetStatus.INVOICED:
+                        bs.status = BillingSheetStatus.APPROVED
+                        bs.save(update_fields=['status', 'updated_at'])
+
+                inv.lines.filter(is_deleted=False).update(is_deleted=True)
+                inv.is_deleted = True
+                inv.save(update_fields=['is_deleted', 'billing_sheet', 'updated_at'])
+                deleted_ids.append(str(inv.id))
+
+        return Response({
+            'success': True,
+            'deleted_count': len(deleted_ids),
+            'skipped_count': skipped_count,
+            'deleted_ids': deleted_ids,
+        }, status=status.HTTP_200_OK)
+
     @action(detail=False, methods=['post'], url_path='generate-from-crm')
     def generate_from_crm(self, request):
         """

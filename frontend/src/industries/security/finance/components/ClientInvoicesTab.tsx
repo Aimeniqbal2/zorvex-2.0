@@ -14,8 +14,8 @@ import {
   fetchClientInvoicePreviewContext,
   fetchCRMBillingPreview,
   autoSyncCRMInvoices,
-  switchInvoiceCalculationMode,
   approveAllDraftInvoices,
+  bulkDeleteDraftInvoices,
   setInvoiceTemplateMode
 } from '../api';
 import { CRMInvoicingModal } from './CRMInvoicingModal';
@@ -37,8 +37,9 @@ export const ClientInvoicesTab: React.FC = () => {
   const [isCRMModalOpen, setIsCRMModalOpen] = useState<boolean>(false);
   const [isTemplateEditorOpen, setIsTemplateEditorOpen] = useState<boolean>(false);
 
-  // Action Loading
+  // Action Loading & Multi-select Quick Actions
   const [actionLoading, setActionLoading] = useState<boolean>(false);
+  const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<Set<string>>(new Set());
 
   // Preview / Print Modal
   const [previewInvoiceId, setPreviewInvoiceId] = useState<string | null>(null);
@@ -203,28 +204,89 @@ export const ClientInvoicesTab: React.FC = () => {
     }
   };
 
-  const handleSwitchMode = async (inv: ClientInvoice, nextMode: 'CONTRACT_RATE' | 'ATTENDANCE_RATE') => {
-    setActionLoading(true);
-    try {
-      await switchInvoiceCalculationMode(inv.id, { calculation_mode: nextMode });
-      await loadInvoices(false);
-    } catch (err: any) {
-      alert(err?.response?.data?.error || err.message || 'Failed to recalculate invoice calculation mode.');
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
   const handleApproveAllDrafts = async () => {
     const draftIds = filteredInvoices.filter((i) => i.status === 'DRAFT').map((i) => i.id);
     if (draftIds.length === 0) return;
     setActionLoading(true);
     try {
       const res = await approveAllDraftInvoices({ invoice_ids: draftIds });
+      setSelectedInvoiceIds(new Set());
       await loadInvoices(false);
       alert(`Approved & Issued ${res.issued_count} invoice(s) into Accounts Receivable.`);
     } catch (err: any) {
       alert(err?.response?.data?.error || err.message || 'Failed to approve draft invoices.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const toggleSelectInvoice = (id: string) => {
+    setSelectedInvoiceIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllFiltered = () => {
+    const visibleIds = filteredInvoices.map((i) => i.id);
+    const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedInvoiceIds.has(id));
+    setSelectedInvoiceIds((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        visibleIds.forEach((id) => next.delete(id));
+      } else {
+        visibleIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const handleQuickApproveSelected = async () => {
+    const selectedDraftIds = filteredInvoices
+      .filter((i) => selectedInvoiceIds.has(i.id) && i.status === 'DRAFT')
+      .map((i) => i.id);
+    if (selectedDraftIds.length === 0) {
+      alert('Please select at least one DRAFT invoice to approve & issue.');
+      return;
+    }
+    setActionLoading(true);
+    try {
+      const res = await approveAllDraftInvoices({ invoice_ids: selectedDraftIds });
+      setSelectedInvoiceIds(new Set());
+      await loadInvoices(false);
+      alert(`Approved & Issued ${res.issued_count} selected invoice(s) into Accounts Receivable.`);
+    } catch (err: any) {
+      alert(err?.response?.data?.error || err.message || 'Failed to approve selected invoices.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleQuickDeleteSelected = async () => {
+    const selectedDraftIds = filteredInvoices
+      .filter((i) => selectedInvoiceIds.has(i.id) && i.status === 'DRAFT')
+      .map((i) => i.id);
+    if (selectedDraftIds.length === 0) {
+      alert('Only DRAFT invoices can be deleted. Please select at least one DRAFT invoice.');
+      return;
+    }
+    if (!window.confirm(`Delete ${selectedDraftIds.length} selected draft invoice(s)? This cannot be undone.`)) {
+      return;
+    }
+    setActionLoading(true);
+    try {
+      const res = await bulkDeleteDraftInvoices(selectedDraftIds);
+      setSelectedInvoiceIds(new Set());
+      if (previewInvoiceId && selectedDraftIds.includes(previewInvoiceId)) {
+        setPreviewInvoiceId(null);
+        setPreviewContext(null);
+      }
+      await loadInvoices(false);
+      alert(`Deleted ${res.deleted_count} draft invoice(s).${res.skipped_count > 0 ? ` (${res.skipped_count} skipped)` : ''}`);
+    } catch (err: any) {
+      alert(err?.response?.data?.error || err.message || 'Failed to delete selected invoices.');
     } finally {
       setActionLoading(false);
     }
@@ -540,6 +602,86 @@ export const ClientInvoicesTab: React.FC = () => {
         </div>
       </div>
 
+      {/* Quick Actions Bar (Bulk Select Approve & Delete) */}
+      {selectedInvoiceIds.size > 0 && (() => {
+        const selectedVisible = filteredInvoices.filter((i) => selectedInvoiceIds.has(i.id));
+        const selectedDraftCount = selectedVisible.filter((i) => i.status === 'DRAFT').length;
+        return (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '10px',
+              padding: '10px 14px',
+              borderRadius: '8px',
+              background: '#eff6ff',
+              border: '1px solid #bfdbfe',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 700, color: '#1e3a8a' }}>
+              <span>Quick Actions:</span>
+              <span style={{ padding: '2px 8px', borderRadius: '999px', background: '#dbeafe', color: '#1d4ed8', fontSize: '12px' }}>
+                {selectedVisible.length} selected ({selectedDraftCount} Draft)
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                disabled={actionLoading || selectedDraftCount === 0}
+                onClick={handleQuickApproveSelected}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  background: selectedDraftCount > 0 ? '#16a34a' : '#94a3b8',
+                  color: '#ffffff',
+                  cursor: actionLoading || selectedDraftCount === 0 ? 'not-allowed' : 'pointer',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                }}
+              >
+                Approve &amp; Issue ({selectedDraftCount})
+              </button>
+              <button
+                type="button"
+                disabled={actionLoading || selectedDraftCount === 0}
+                onClick={handleQuickDeleteSelected}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: '6px',
+                  border: '1px solid #fecaca',
+                  background: selectedDraftCount > 0 ? '#dc2626' : '#f1f5f9',
+                  color: selectedDraftCount > 0 ? '#ffffff' : '#94a3b8',
+                  cursor: actionLoading || selectedDraftCount === 0 ? 'not-allowed' : 'pointer',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                }}
+              >
+                Delete Selected ({selectedDraftCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedInvoiceIds(new Set())}
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: '6px',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  color: '#334155',
+                  cursor: 'pointer',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                }}
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Invoices List Table */}
       <div
         style={{
@@ -563,6 +705,15 @@ export const ClientInvoicesTab: React.FC = () => {
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
             <thead>
               <tr style={{ background: 'var(--color-surface-secondary))', borderBottom: '1px solid var(--color-border)' }}>
+                <th style={{ padding: '12px 10px 12px 14px', width: '36px', textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    checked={filteredInvoices.length > 0 && filteredInvoices.every((i) => selectedInvoiceIds.has(i.id))}
+                    onChange={toggleSelectAllFiltered}
+                    title="Select / Deselect all visible invoices"
+                    style={{ cursor: 'pointer' }}
+                  />
+                </th>
                 <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-muted)' }}>Invoice #</th>
                 <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-muted)' }}>Client</th>
                 <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-muted)' }}>Contract</th>
@@ -576,7 +727,15 @@ export const ClientInvoicesTab: React.FC = () => {
             </thead>
             <tbody>
               {filteredInvoices.map((inv) => (
-                <tr key={inv.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
+                <tr key={inv.id} style={{ borderBottom: '1px solid var(--color-border)', background: selectedInvoiceIds.has(inv.id) ? 'rgba(59, 130, 246, 0.05)' : undefined }}>
+                  <td style={{ padding: '14px 10px 14px 14px', textAlign: 'center' }}>
+                    <input
+                      type="checkbox"
+                      checked={selectedInvoiceIds.has(inv.id)}
+                      onChange={() => toggleSelectInvoice(inv.id)}
+                      style={{ cursor: 'pointer' }}
+                    />
+                  </td>
                   <td style={{ padding: '14px 16px' }}>
                     <div style={{ fontWeight: 600, color: 'var(--color-primary, #0284c7)' }}>{inv.invoice_number}</div>
                     {inv.lines && inv.lines[0]?.site_name && (
@@ -657,31 +816,6 @@ export const ClientInvoicesTab: React.FC = () => {
                       >
                         Preview / Print
                       </button>
-
-                      {inv.status === 'DRAFT' && inv.notes && inv.notes.includes('[SITE:') && (
-                        <button
-                          disabled={actionLoading}
-                          onClick={() =>
-                            handleSwitchMode(
-                              inv,
-                              inv.notes?.includes('[MODE:ATTENDANCE_RATE]') ? 'CONTRACT_RATE' : 'ATTENDANCE_RATE'
-                            )
-                          }
-                          style={{
-                            padding: '4px 10px',
-                            borderRadius: '4px',
-                            border: '1px solid #7c3aed',
-                            background: 'rgba(124, 58, 237, 0.1)',
-                            color: '#7c3aed',
-                            cursor: 'pointer',
-                            fontSize: '11.5px',
-                            fontWeight: 600
-                          }}
-                          title="Switch between CRM Monthly Contract Rate and Attendance-Delivered Client Rate"
-                        >
-                          {inv.notes?.includes('[MODE:ATTENDANCE_RATE]') ? 'Use CRM Rate' : 'Use Attendance Rate'}
-                        </button>
-                      )}
 
                       {inv.status === 'DRAFT' && (
                         <>

@@ -2403,6 +2403,7 @@ class MonthlyMusterService:
         if today's target date has not been processed yet.
         Safe to call frequently (e.g. on muster view requests, Celery beat, or startup).
         """
+        from django.core.cache import cache
         from operations.models import AutoAttendanceConfig
         from django.utils import timezone
         from datetime import timedelta
@@ -2410,17 +2411,33 @@ class MonthlyMusterService:
         if not company:
             return False
 
+        today = timezone.now().date()
+        comp_id = getattr(company, 'id', company)
+        cache_key = f"auto_att_checked_{comp_id}_{today.isoformat()}"
+        try:
+            if cache.get(cache_key):
+                return False
+        except Exception:
+            pass
+
         config = AutoAttendanceConfig.get_for_company(company)
         if not config or not config.is_enabled:
+            try:
+                cache.set(cache_key, 1, 120)
+            except Exception:
+                pass
             return False
 
-        today = timezone.now().date()
         delay = config.delay_days if config.delay_days is not None else 2
         target_date = today - timedelta(days=delay)
 
         # Check if already completed today
         if config.last_run_date and config.last_run_date >= target_date:
             if config.last_run_at and config.last_run_at.date() == today:
+                try:
+                    cache.set(cache_key, 1, 300)
+                except Exception:
+                    pass
                 return False
 
         # Execute auto attendance strictly for target_date (2-day lag), NEVER re-evaluating or modifying past dates

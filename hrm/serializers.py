@@ -147,12 +147,24 @@ class EmployeeSerializer(BaseTenantSerializer):
 
     def get_active_compensation(self, obj):
         try:
-            comp = EmployeeSalaryAssignment.objects.filter(
-                company_id=obj.company_id,
-                employee=obj,
-                status='ACTIVE',
-                is_deleted=False,
-            ).order_by('-effective_from', '-created_at').first()
+            prefetched = getattr(obj, '_prefetched_objects_cache', {})
+            if 'salary_assignments' in prefetched:
+                active_comps = [
+                    c for c in obj.salary_assignments.all()
+                    if getattr(c, 'status', None) == 'ACTIVE' and not getattr(c, 'is_deleted', False)
+                ]
+                active_comps.sort(
+                    key=lambda c: (c.effective_from or date.min, c.created_at),
+                    reverse=True,
+                )
+                comp = active_comps[0] if active_comps else None
+            else:
+                comp = EmployeeSalaryAssignment.objects.filter(
+                    company_id=obj.company_id,
+                    employee=obj,
+                    status='ACTIVE',
+                    is_deleted=False,
+                ).order_by('-effective_from', '-created_at').first()
             if not comp:
                 return None
             return {
