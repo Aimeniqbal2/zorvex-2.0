@@ -344,6 +344,15 @@ export const TemporaryServiceModal: React.FC<TemporaryServiceModalProps> = ({
     const [status, setStatus] = useState<TemporaryServiceStatus>('DRAFT');
     const [notes, setNotes] = useState('');
 
+    // Commercial Summary: Service Charges, Sales Tax & WHT (Fast Costing Grid parity)
+    const [serviceChargesPerGuard, setServiceChargesPerGuard] = useState<number>(0);
+    const [salesTaxBasis, setSalesTaxBasis] = useState<'TOTAL_SALE' | 'SERVICE_CHARGES' | 'MANUAL'>('TOTAL_SALE');
+    const [salesTaxRate, setSalesTaxRate] = useState<number>(8);
+    const [salesTaxOverride, setSalesTaxOverride] = useState<string>('');
+    const [withholdingTaxBasis, setWithholdingTaxBasis] = useState<'INVOICE_AMOUNT' | 'SERVICE_CHARGES' | 'MANUAL'>('INVOICE_AMOUNT');
+    const [withholdingTaxRate, setWithholdingTaxRate] = useState<number>(7);
+    const [withholdingTaxOverride, setWithholdingTaxOverride] = useState<string>('');
+
     // Lines & Guards
     const [lines, setLines] = useState<Partial<TemporaryServiceLine>[]>([]);
     const [assignedGuards, setAssignedGuards] = useState<Partial<TemporaryServiceAssignment>[]>([]);
@@ -423,6 +432,22 @@ export const TemporaryServiceModal: React.FC<TemporaryServiceModalProps> = ({
             setEndDatetime(service.end_datetime ? service.end_datetime.slice(0, 16) : '');
             setStatus(service.status || 'DRAFT');
             setNotes(service.notes || '');
+            setServiceChargesPerGuard(Number((service as any).service_charges_per_guard || 0));
+            const rawStBasis = ((service as any).sales_tax_basis || 'TOTAL_SALE') as any;
+            setSalesTaxBasis(rawStBasis === 'INVOICE_AMOUNT' ? 'TOTAL_SALE' : rawStBasis);
+            setSalesTaxRate(Number((service as any).sales_tax_rate ?? 0));
+            setSalesTaxOverride(
+                (service as any).sales_tax_override !== null && (service as any).sales_tax_override !== undefined
+                    ? String((service as any).sales_tax_override)
+                    : ''
+            );
+            setWithholdingTaxBasis(((service as any).withholding_tax_basis || 'INVOICE_AMOUNT') as any);
+            setWithholdingTaxRate(Number((service as any).withholding_tax_rate ?? 0));
+            setWithholdingTaxOverride(
+                (service as any).withholding_tax_override !== null && (service as any).withholding_tax_override !== undefined
+                    ? String((service as any).withholding_tax_override)
+                    : ''
+            );
 
             if (service.lines && service.lines.length > 0) {
                 setLines(service.lines.map(l => ({
@@ -603,12 +628,25 @@ export const TemporaryServiceModal: React.FC<TemporaryServiceModalProps> = ({
         }
     };
 
-    // Calculate totals
+    // Reset commercial tax defaults for new service
+    useEffect(() => {
+        if (!isOpen || service) return;
+        setServiceChargesPerGuard(0);
+        setSalesTaxBasis('TOTAL_SALE');
+        setSalesTaxRate(0);
+        setSalesTaxOverride('');
+        setWithholdingTaxBasis('INVOICE_AMOUNT');
+        setWithholdingTaxRate(0);
+        setWithholdingTaxOverride('');
+    }, [isOpen, service]);
+
+    // Calculate totals (matching Fast Costing Grid formulas)
     const financialSummary = useMemo(() => {
         let manpowerBilled = 0;
         let manpowerGuardPayLiability = 0;
+        let manpowerHeadcount = 0;
         let equipmentBilledSubtotal = 0;
-        let taxSubtotal = 0;
+        let equipmentTaxSubtotal = 0;
 
         lines.forEach(l => {
             const qty = Number(l.required_headcount) || 1;
@@ -616,6 +654,7 @@ export const TemporaryServiceModal: React.FC<TemporaryServiceModalProps> = ({
             if (l.line_type === 'MANPOWER') {
                 const bRate = Number(l.billing_rate) || 0;
                 const pRate = Number(l.pay_rate) || 0;
+                manpowerHeadcount += qty;
                 manpowerBilled += qty * days * bRate;
                 manpowerGuardPayLiability += qty * days * pRate;
             } else {
@@ -624,24 +663,59 @@ export const TemporaryServiceModal: React.FC<TemporaryServiceModalProps> = ({
                 const base = qty * days * dRate;
                 const tax = base * (taxPct / 100);
                 equipmentBilledSubtotal += base;
-                taxSubtotal += tax;
+                equipmentTaxSubtotal += tax;
             }
         });
 
-        const grandTotal = manpowerBilled + equipmentBilledSubtotal + taxSubtotal;
-        const estimatedMargin = grandTotal - taxSubtotal - manpowerGuardPayLiability;
-        const marginPct = (grandTotal - taxSubtotal) > 0 ? (estimatedMargin / (grandTotal - taxSubtotal)) * 100 : 0;
+        // Total Service Charges = Manpower Headcount ONLY * manual service charges per guard
+        const totalServiceCharges = manpowerHeadcount * (Number(serviceChargesPerGuard) || 0);
+        const baseSale = manpowerBilled + equipmentBilledSubtotal;
+
+        // Sales Tax Engine (same as Fast Costing Grid)
+        let salesTaxAmount = 0;
+        if (salesTaxBasis === 'MANUAL') {
+            salesTaxAmount = Number(salesTaxOverride) || 0;
+        } else if (salesTaxBasis === 'SERVICE_CHARGES') {
+            salesTaxAmount = totalServiceCharges * ((Number(salesTaxRate) || 0) / 100);
+        } else {
+            salesTaxAmount = (Number(salesTaxRate) || 0) > 0
+                ? baseSale * ((Number(salesTaxRate) || 0) / 100)
+                : equipmentTaxSubtotal;
+        }
+        salesTaxAmount = Math.round(salesTaxAmount * 100) / 100;
+
+        // Cheque Invoice Formula: Base Sale + Sales Tax (Service Charges NOT added to Invoice Amount)
+        const grandTotal = Math.round((baseSale + salesTaxAmount) * 100) / 100;
+
+        // Withholding Tax (WHT) Engine (same as Fast Costing Grid)
+        let whtAmount = 0;
+        if (withholdingTaxBasis === 'MANUAL') {
+            whtAmount = Number(withholdingTaxOverride) || 0;
+        } else if (withholdingTaxBasis === 'SERVICE_CHARGES') {
+            whtAmount = totalServiceCharges * ((Number(withholdingTaxRate) || 0) / 100);
+        } else {
+            whtAmount = grandTotal * ((Number(withholdingTaxRate) || 0) / 100);
+        }
+        whtAmount = Math.round(whtAmount * 100) / 100;
+
+        const grossRevenue = baseSale + totalServiceCharges;
+        const estimatedMargin = grossRevenue - manpowerGuardPayLiability - whtAmount;
+        const marginPct = grossRevenue > 0 ? (estimatedMargin / grossRevenue) * 100 : 0;
 
         return {
+            manpowerHeadcount,
             manpowerBilled,
             manpowerGuardPayLiability,
             equipmentBilledSubtotal,
-            taxSubtotal,
+            totalServiceCharges,
+            taxSubtotal: salesTaxAmount,
+            whtAmount,
             grandTotal,
+            grossRevenue,
             estimatedMargin,
             marginPct
         };
-    }, [lines, daysSpan]);
+    }, [lines, daysSpan, serviceChargesPerGuard, salesTaxBasis, salesTaxRate, salesTaxOverride, withholdingTaxBasis, withholdingTaxRate, withholdingTaxOverride]);
 
     // Add manpower line
     const addManpowerLine = () => {
@@ -799,6 +873,15 @@ export const TemporaryServiceModal: React.FC<TemporaryServiceModalProps> = ({
             end_datetime: endDatetime ? endDatetime : null,
             status,
             notes,
+            service_charges_per_guard: Number(serviceChargesPerGuard) || 0,
+            total_service_charges: financialSummary.totalServiceCharges,
+            sales_tax_basis: salesTaxBasis,
+            sales_tax_rate: Number(salesTaxRate) || 0,
+            sales_tax_override: salesTaxBasis === 'MANUAL' ? (Number(salesTaxOverride) || 0) : null,
+            withholding_tax_basis: withholdingTaxBasis,
+            withholding_tax_rate: Number(withholdingTaxRate) || 0,
+            withholding_tax_override: withholdingTaxBasis === 'MANUAL' ? (Number(withholdingTaxOverride) || 0) : null,
+            wht_amount: financialSummary.whtAmount,
             lines: lines.map(l => ({
                 line_type: l.line_type || 'MANPOWER',
                 designation: l.line_type === 'MANPOWER' ? (l.designation || null) : null,
@@ -1870,13 +1953,137 @@ export const TemporaryServiceModal: React.FC<TemporaryServiceModalProps> = ({
                                 backgroundColor: 'rgba(37, 99, 235, 0.08)',
                                 border: '1px solid rgba(37, 99, 235, 0.3)'
                             }}>
-                                <span style={{ fontSize: '12px', color: 'var(--color-primary, #2563eb)', fontWeight: 600 }}>Commercial Grand Total</span>
+                                <span style={{ fontSize: '12px', color: 'var(--color-primary, #2563eb)', fontWeight: 600 }}>Cheque Invoice Total</span>
                                 <h3 style={{ margin: '4px 0 0 0', fontSize: '20px', fontWeight: 800, color: 'var(--color-primary, #2563eb)' }}>
                                     ₨ {financialSummary.grandTotal.toLocaleString()}
                                 </h3>
                                 <span style={{ fontSize: '11px', color: 'var(--color-primary, #2563eb)' }}>
-                                    Mode: {billingType === 'STANDALONE' ? 'Standalone' : 'Consolidated'}
+                                    Base Sale + Sales Tax
                                 </span>
+                            </div>
+                        </div>
+
+                        {/* Service Charges, Sales Tax & WHT Engine (Fast Costing Grid Parity) */}
+                        <div style={{
+                            padding: '16px',
+                            borderRadius: '8px',
+                            border: '1px solid var(--color-border, #e2e8f0)',
+                            backgroundColor: 'var(--color-surface, #ffffff)'
+                        }}>
+                            <h4 style={{ margin: '0 0 12px 0', fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
+                                Service Charges, Sales Tax &amp; WHT Configuration
+                            </h4>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '14px', marginBottom: '12px' }}>
+                                {/* Service Charges (Manpower Qty Only) */}
+                                <div style={{ padding: '12px', borderRadius: '6px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                                    <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#0284c7', marginBottom: '6px' }}>
+                                        SERVICE CHARGES (PER MANPOWER)
+                                    </label>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        step="any"
+                                        className="input-base"
+                                        style={{ width: '100%', padding: '6px 8px', fontSize: '13px', fontWeight: 600 }}
+                                        value={serviceChargesPerGuard}
+                                        onChange={e => setServiceChargesPerGuard(parseFloat(e.target.value) || 0)}
+                                    />
+                                    <div style={{ marginTop: '6px', fontSize: '11.5px', color: '#475569' }}>
+                                        Manpower Qty: <strong>{financialSummary.manpowerHeadcount}</strong> &times; ₨ {(Number(serviceChargesPerGuard) || 0).toLocaleString()} = <strong style={{ color: '#0284c7' }}>₨ {financialSummary.totalServiceCharges.toLocaleString()}</strong>
+                                    </div>
+                                </div>
+
+                                {/* Sales Tax Formula & Rate */}
+                                <div style={{ padding: '12px', borderRadius: '6px', backgroundColor: '#fffbeb', border: '1px solid #fde68a' }}>
+                                    <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#d97706', marginBottom: '6px' }}>
+                                        ST FORMULA &amp; %
+                                    </label>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 78px', gap: '6px' }}>
+                                        <select
+                                            className="input-base"
+                                            style={{ padding: '6px 6px', fontSize: '12px' }}
+                                            value={salesTaxBasis}
+                                            onChange={e => setSalesTaxBasis(e.target.value as any)}
+                                        >
+                                            <option value="TOTAL_SALE">Total Sale &times; %</option>
+                                            <option value="SERVICE_CHARGES">Total Count &times; Service Charges &times; %</option>
+                                            <option value="MANUAL">Manual</option>
+                                        </select>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            step="0.01"
+                                            className="input-base"
+                                            disabled={salesTaxBasis === 'MANUAL'}
+                                            style={{ padding: '6px 6px', fontSize: '12px', textAlign: 'right', fontWeight: 600, opacity: salesTaxBasis === 'MANUAL' ? 0.5 : 1 }}
+                                            value={salesTaxRate}
+                                            onChange={e => setSalesTaxRate(parseFloat(e.target.value) || 0)}
+                                        />
+                                    </div>
+                                    <div style={{ marginTop: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                        <span style={{ fontSize: '11.5px', color: '#92400e', fontWeight: 600 }}>Sales Tax (PKR):</span>
+                                        {salesTaxBasis === 'MANUAL' ? (
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="any"
+                                                className="input-base"
+                                                style={{ width: '115px', padding: '4px 6px', fontSize: '12px', textAlign: 'right', fontWeight: 700 }}
+                                                value={salesTaxOverride}
+                                                onChange={e => setSalesTaxOverride(e.target.value)}
+                                                placeholder="0"
+                                            />
+                                        ) : (
+                                            <strong style={{ fontSize: '13px', color: '#b45309' }}>₨ {financialSummary.taxSubtotal.toLocaleString()}</strong>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {/* WHT Formula & Rate */}
+                                <div style={{ padding: '12px', borderRadius: '6px', backgroundColor: '#faf5ff', border: '1px solid #e9d5ff' }}>
+                                    <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: '#7c3aed', marginBottom: '6px' }}>
+                                        WHT FORMULA &amp; %
+                                    </label>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 78px', gap: '6px' }}>
+                                        <select
+                                            className="input-base"
+                                            style={{ padding: '6px 6px', fontSize: '12px' }}
+                                            value={withholdingTaxBasis}
+                                            onChange={e => setWithholdingTaxBasis(e.target.value as any)}
+                                        >
+                                            <option value="INVOICE_AMOUNT">Invoice Amount &times; %</option>
+                                            <option value="SERVICE_CHARGES">Total Count &times; SC &times; %</option>
+                                            <option value="MANUAL">Manual</option>
+                                        </select>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            step="0.01"
+                                            className="input-base"
+                                            disabled={withholdingTaxBasis === 'MANUAL'}
+                                            style={{ padding: '6px 6px', fontSize: '12px', textAlign: 'right', fontWeight: 600, opacity: withholdingTaxBasis === 'MANUAL' ? 0.5 : 1 }}
+                                            value={withholdingTaxRate}
+                                            onChange={e => setWithholdingTaxRate(parseFloat(e.target.value) || 0)}
+                                        />
+                                    </div>
+                                    <div style={{ marginTop: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                        <span style={{ fontSize: '11.5px', color: '#6b21a8', fontWeight: 600 }}>WHT Tax (PKR):</span>
+                                        {withholdingTaxBasis === 'MANUAL' ? (
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="any"
+                                                className="input-base"
+                                                style={{ width: '115px', padding: '4px 6px', fontSize: '12px', textAlign: 'right', fontWeight: 700 }}
+                                                value={withholdingTaxOverride}
+                                                onChange={e => setWithholdingTaxOverride(e.target.value)}
+                                                placeholder="0"
+                                            />
+                                        ) : (
+                                            <strong style={{ fontSize: '13px', color: '#7c3aed' }}>₨ {financialSummary.whtAmount.toLocaleString()}</strong>
+                                        )}
+                                    </div>
+                                </div>
                             </div>
                         </div>
 
@@ -1901,12 +2108,12 @@ export const TemporaryServiceModal: React.FC<TemporaryServiceModalProps> = ({
                                     </span>
                                 </div>
                                 <div>
-                                    <span style={{ color: 'var(--color-text-muted, #64748b)' }}>Net Service Revenue:</span>
+                                    <span style={{ color: 'var(--color-text-muted, #64748b)' }}>Net Service Revenue (incl. SC):</span>
                                     <div style={{ fontWeight: 600, marginTop: '2px' }}>
-                                        ₨ {(financialSummary.grandTotal - financialSummary.taxSubtotal).toLocaleString()}
+                                        ₨ {financialSummary.grossRevenue.toLocaleString()}
                                     </div>
                                     <span style={{ fontSize: '11px', color: 'var(--color-text-muted, #64748b)' }}>
-                                        (Excluding government taxes)
+                                        (Base Sale + Service Charges, excl. ST)
                                     </span>
                                 </div>
                                 <div>

@@ -402,7 +402,7 @@ class InvoiceGeneratorService:
                 for t_idx, tl in enumerate(ts_lines):
                     desig_name = tl.designation.name if tl.designation else (tl.item_name or tl.get_line_type_display())
                     days_str = f" ({tl.days_count} Days)" if (tl.days_count and tl.days_count > 1) else ""
-                    line_desc = f"{desig_name} @ {clean_venue}{days_str}" if clean_venue else f"{desig_name}{days_str}"
+                    line_desc = f"{desig_name} (at) {clean_venue}{days_str}" if clean_venue else f"{desig_name}{days_str}"
 
                     headcount = Decimal(str(tl.required_headcount or 1))
                     running_qty += headcount
@@ -635,6 +635,12 @@ class InvoiceGeneratorService:
         except Exception:
             pass
 
+        if is_temporary_service and ts_obj:
+            sales_tax_basis = str(getattr(ts_obj, 'sales_tax_basis', 'TOTAL_SALE') or 'TOTAL_SALE').upper()
+            nominal_tax_rate = Decimal(str(getattr(ts_obj, 'sales_tax_rate', 0) or 0))
+            sc_per_guard = Decimal(str(getattr(ts_obj, 'service_charges_per_guard', 0) or 0))
+            total_service_charges = Decimal(str(getattr(ts_obj, 'total_service_charges', 0) or 0))
+
         subtotal_dec = Decimal(str(invoice.subtotal or 0)).quantize(Decimal('0.01'))
         tax_amt_dec = Decimal(str(invoice.tax_amount or 0)).quantize(Decimal('0.01'))
         grand_total_dec = Decimal(str(invoice.grand_total or 0)).quantize(Decimal('0.01'))
@@ -669,6 +675,12 @@ class InvoiceGeneratorService:
                 food_per_guard = Decimal(str(cloc.food_allowance or 0)).quantize(Decimal('0.01'))
         except Exception:
             pass
+
+        if is_temporary_service and ts_obj:
+            sales_tax_basis = str(getattr(ts_obj, 'sales_tax_basis', 'TOTAL_SALE') or 'TOTAL_SALE').upper()
+            nominal_tax_rate = Decimal(str(getattr(ts_obj, 'sales_tax_rate', 0) or 0))
+            sc_per_guard = Decimal(str(getattr(ts_obj, 'service_charges_per_guard', 0) or 0))
+            total_service_charges = Decimal(str(getattr(ts_obj, 'total_service_charges', 0) or 0))
 
         if food_per_guard > 0 and total_guard_qty > 0:
             food_allowance = (food_per_guard * total_guard_qty).quantize(Decimal('0.01'))
@@ -1302,9 +1314,129 @@ class InvoiceGeneratorService:
         logger.info("Sent ClientInvoice %s to %s via OutboundEmail %s", invoice.invoice_number, target_email, outbound.id)
         return outbound
 
+    @classmethod
+    @transaction.atomic
+    def ensure_temporary_service_invoice(cls, ts, user=None) -> Optional[ClientInvoice]:
+        """
+        Idempotently auto-generates a ClientInvoice (DRAFT) in Finance for a
+        COMPLETED TemporaryServiceRequest in the billing month of its service dates.
+        Never creates a duplicate if a non-cancelled/non-credited invoice already exists.
+        """
+        if not ts or getattr(ts, 'is_deleted', False):
+            return None
+        if getattr(ts, 'status', None) != 'COMPLETED' or not getattr(ts, 'crm_entity_id', None):
+            return None
+
+        existing_inv = (
+            ClientInvoice.objects.filter(
+                company=ts.company,
+                is_deleted=False,
+                notes__contains=f"[TSR:{ts.id}]",
+            )
+            .exclude(status__in=[ClientInvoiceStatus.CANCELLED, ClientInvoiceStatus.CREDITED])
+            .order_by('-created_at')
+            .first()
+        )
+        if existing_inv:
+            return existing_inv
+
+        t_sub = (
+            Decimal(str(getattr(ts, 'total_manpower_cost', 0) or 0))
+            + Decimal(str(getattr(ts, 'total_equipment_cost', 0) or 0))
+        ).quantize(Decimal('0.01'))
+        t_tax = Decimal(str(getattr(ts, 'tax_amount', 0) or 0)).quantize(Decimal('0.01'))
+        t_total = Decimal(str(getattr(ts, 'grand_total', 0) or 0)).quantize(Decimal('0.01'))
+
+        if t_sub <= Decimal('0.00') and t_total > Decimal('0.00'):
+            t_sub = (t_total - t_tax).quantize(Decimal('0.01'))
+        if t_total <= Decimal('0.00'):
+            t_total = (t_sub + t_tax).quantize(Decimal('0.01'))
+        if t_total <= Decimal('0.00'):
+            return None
+
+        t_sc_total = Decimal(str(getattr(ts, 'total_service_charges', 0) or 0)).quantize(Decimal('0.01'))
+        t_wht_rate = Decimal(str(getattr(ts, 'withholding_tax_rate', 0) or 0)).quantize(Decimal('0.01'))
+        t_wht_basis = str(getattr(ts, 'withholding_tax_basis', 'INVOICE_AMOUNT') or 'INVOICE_AMOUNT').upper()
+        t_wht_amt = Decimal(str(getattr(ts, 'wht_amount', 0) or 0)).quantize(Decimal('0.01'))
+        st_basis_val = str(getattr(ts, 'sales_tax_basis', 'TOTAL_SALE') or 'TOTAL_SALE').upper()
+        st_rate_val = Decimal(str(getattr(ts, 'sales_tax_rate', 0) or 0)).quantize(Decimal('0.01'))
+        t_rate = (
+            st_rate_val
+            if (st_basis_val != 'MANUAL' and st_rate_val > Decimal('0.00'))
+            else (
+                ((t_tax / t_sub) * Decimal('100.00')).quantize(Decimal('0.01'))
+                if (t_sub > Decimal('0.00') and t_tax > Decimal('0.00'))
+                else Decimal('0.00')
+            )
+        )
+
+        inv_date = timezone.now().date()
+        due_date = inv_date + timedelta(days=15)
+        ts_start_d = ts.start_datetime.date() if getattr(ts, 'start_datetime', None) else inv_date
+        ts_end_d = ts.end_datetime.date() if getattr(ts, 'end_datetime', None) else ts_start_d
+        billing_month = ts_start_d.strftime('%Y-%m')
+
+        from finance.services.period_service import ensure_open_period_and_foundation
+        ensure_open_period_and_foundation(ts.company, inv_date)
+
+        fin_cfg = SecurityFinanceConfiguration.objects.filter(
+            company=ts.company, is_active=True, is_deleted=False
+        ).first()
+        currency = fin_cfg.default_currency if fin_cfg else None
+
+        raw_venue = getattr(ts, 'site_name', '') or (
+            ts.operational_site.name if getattr(ts, 'operational_site', None) else 'Temporary Event Venue'
+        )
+        clean_title = re.sub(r'--\s*temporary service.*$', '', getattr(ts, 'title', '') or '', flags=re.IGNORECASE).strip()
+        clean_venue = re.sub(r'--\s*temporary service.*$', '', raw_venue, flags=re.IGNORECASE).strip()
+        fmt_mode = 'CHEQUE' if t_tax > Decimal('0.00') else 'CASH'
+        fmt_tag = f"[FMT:{fmt_mode}]"
+
+        inv = ClientInvoice.objects.create(
+            company=ts.company,
+            invoice_number=ClientInvoice.generate_next_invoice_number(ts.company),
+            client=ts.crm_entity,
+            billing_month=billing_month,
+            period_start=ts_start_d,
+            period_end=ts_end_d,
+            invoice_date=inv_date,
+            due_date=due_date,
+            currency=currency,
+            payment_terms='NET_15',
+            invoice_mode=fmt_mode,
+            billing_method='TEMPORARY',
+            base_service_amount=t_sub,
+            service_charges_amount=t_sc_total,
+            crm_wht_rate=t_wht_rate,
+            crm_wht_basis=t_wht_basis,
+            crm_wht_amount=t_wht_amt,
+            subtotal=t_sub,
+            tax_amount=t_tax,
+            grand_total=t_total,
+            paid_amount=Decimal('0.00'),
+            status=ClientInvoiceStatus.DRAFT,
+            notes=f"Temporary Event Service: {clean_title} ({clean_venue}) [TSR:{ts.id}] [TEMPORARY_SERVICE] {fmt_tag}",
+        )
+
+        from billing.views import ClientInvoiceViewSet
+        ClientInvoiceViewSet._write_temporary_invoice_lines(
+            company=ts.company,
+            invoice=inv,
+            ts_obj=ts,
+            t_data={'venue': clean_venue},
+            site_obj=getattr(ts, 'operational_site', None),
+            t_sub=t_sub,
+            t_tax=t_tax,
+            t_rate=t_rate,
+            t_total=t_total,
+        )
+        logger.info("Auto-generated ClientInvoice %s for completed TemporaryService %s (%s)", inv.invoice_number, ts.reference_number, billing_month)
+        return inv
+
 
 generate_client_invoice_from_sheet = InvoiceGeneratorService.generate_client_invoice_from_sheet
 issue_client_invoice = InvoiceGeneratorService.issue_client_invoice
 revert_invoice_to_draft = InvoiceGeneratorService.revert_invoice_to_draft
 render_invoice_context = InvoiceGeneratorService.render_invoice_context
 send_client_invoice_email = InvoiceGeneratorService.send_client_invoice_email
+ensure_temporary_service_invoice = InvoiceGeneratorService.ensure_temporary_service_invoice

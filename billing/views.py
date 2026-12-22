@@ -960,7 +960,7 @@ class ClientInvoiceViewSet(TenantModelViewSet):
             for l_idx, tl in enumerate(ts_lines):
                 desig_name = tl.designation.name if tl.designation else (tl.item_name or tl.get_line_type_display())
                 days_str = f" ({tl.days_count} Days)" if (tl.days_count and tl.days_count > 1) else ""
-                line_desc = f"{desig_name} @ {clean_venue}{days_str}" if clean_venue else f"{desig_name}{days_str}"
+                line_desc = f"{desig_name} (at) {clean_venue}{days_str}" if clean_venue else f"{desig_name}{days_str}"
 
                 headcount = Decimal(str(tl.required_headcount or 1))
                 l_tot = Decimal(str(tl.total_amount or 0)).quantize(Decimal('0.01'))
@@ -1298,6 +1298,18 @@ class ClientInvoiceViewSet(TenantModelViewSet):
             for m in re.finditer(r'\[SITE:([^\]]+)\]', notes_txt):
                 if m.group(1) not in inv_by_site:
                     inv_by_site[m.group(1)] = inv
+
+        # Cross-month duplicate guard for Temporary Services: if a TSR was already invoiced in any month,
+        # never treat it as unbilled in another month.
+        missing_tsr_ids = {str(t.id) for t in temp_requests if str(t.id) not in inv_by_tsr}
+        if missing_tsr_ids:
+            for inv in ClientInvoice.objects.filter(
+                company=company, is_deleted=False, notes__contains='[TSR:'
+            ).exclude(status__in=[ClientInvoiceStatus.CANCELLED, ClientInvoiceStatus.CREDITED]).order_by('-created_at'):
+                for m in re.finditer(r'\[TSR:([^\]]+)\]', inv.notes or ''):
+                    tid = m.group(1)
+                    if tid in missing_tsr_ids and tid not in inv_by_tsr:
+                        inv_by_tsr[tid] = inv
 
         posts_by_site = defaultdict(list)
         for p in SecurityPost.objects.filter(company=company, is_active=True, is_deleted=False).select_related('required_designation'):
@@ -1791,6 +1803,13 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                 'subtotal': float(sub_amt),
                 'tax_amount': float(t.tax_amount or 0),
                 'amount': float(t.grand_total or sub_amt),
+                'service_charges_per_guard': float(getattr(t, 'service_charges_per_guard', 0) or 0),
+                'total_service_charges': float(getattr(t, 'total_service_charges', 0) or 0),
+                'sales_tax_basis': getattr(t, 'sales_tax_basis', 'TOTAL_SALE') or 'TOTAL_SALE',
+                'sales_tax_rate': float(getattr(t, 'sales_tax_rate', 0) or 0),
+                'wht_basis': getattr(t, 'withholding_tax_basis', 'INVOICE_AMOUNT') or 'INVOICE_AMOUNT',
+                'wht_rate': float(getattr(t, 'withholding_tax_rate', 0) or 0),
+                'wht_amount': float(getattr(t, 'wht_amount', 0) or 0),
                 'existing_invoice_id': str(existing_inv.id) if existing_inv else None,
                 'existing_invoice_number': existing_inv.invoice_number if existing_inv else None,
                 'existing_invoice_status': existing_inv.status if existing_inv else None,
@@ -2299,6 +2318,13 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                         due_date=due_date,
                         currency=currency,
                         payment_terms='NET_15',
+                        invoice_mode='CHEQUE' if t_tax > 0 else 'CASH',
+                        billing_method='TEMPORARY',
+                        base_service_amount=t_sub,
+                        service_charges_amount=Decimal(str(t.get('total_service_charges') or 0)).quantize(Decimal('0.01')),
+                        crm_wht_rate=Decimal(str(t.get('wht_rate') or 0)).quantize(Decimal('0.01')),
+                        crm_wht_basis=str(t.get('wht_basis') or 'INVOICE_AMOUNT').upper(),
+                        crm_wht_amount=Decimal(str(t.get('wht_amount') or 0)).quantize(Decimal('0.01')),
                         subtotal=t_sub,
                         tax_amount=t_tax,
                         grand_total=t_total,
@@ -2624,6 +2650,18 @@ class ClientInvoiceViewSet(TenantModelViewSet):
         sync_scheduled_location_inactivations(client.company)
         for svc in services:
             if str(svc.get('type', 'PERMANENT')).upper() == 'TEMPORARY':
+                tsr_id = svc.get('temporary_service_id')
+                if tsr_id:
+                    dup_tsr_inv = ClientInvoice.objects.filter(
+                        company_id=company_id,
+                        is_deleted=False,
+                        notes__contains=f"[TSR:{tsr_id}]",
+                    ).exclude(status__in=[ClientInvoiceStatus.CANCELLED, ClientInvoiceStatus.CREDITED]).first()
+                    if dup_tsr_inv:
+                        return Response(
+                            {'error': f"Temporary Service is already invoiced ({dup_tsr_inv.invoice_number} — {dup_tsr_inv.status}). Duplicate invoices cannot be generated."},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
                 continue
             s_id = svc.get('site_id')
             if s_id:

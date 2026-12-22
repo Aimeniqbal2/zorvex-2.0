@@ -28,6 +28,7 @@ export interface DataTableProps<T> {
     keyExtractor: (row: T) => string;
     pagination?: DataTablePagination;
     onRowClick?: (row: T) => void;
+    getRowStyle?: (row: T) => React.CSSProperties | undefined;
 }
 
 export function DataTable<T>({ 
@@ -37,7 +38,8 @@ export function DataTable<T>({
     emptyMessage = 'No data available', 
     keyExtractor,
     pagination,
-    onRowClick
+    onRowClick,
+    getRowStyle
 }: DataTableProps<T>) {
     const getColClass = (col: Column<T>) => {
         const classes: string[] = [];
@@ -86,12 +88,15 @@ export function DataTable<T>({
                             </td>
                         </tr>
                     ) : (
-                        data.map((row) => (
+                        data.map((row) => {
+                            const customStyle = getRowStyle ? getRowStyle(row) : undefined;
+                            const rowStyle = onRowClick ? { cursor: 'pointer', ...customStyle } : customStyle;
+                            return (
                             <tr 
                                 key={keyExtractor(row)}
                                 onClick={() => onRowClick && onRowClick(row)}
                                 className={onRowClick ? 'clickable-row' : undefined}
-                                style={onRowClick ? { cursor: 'pointer' } : undefined}
+                                style={rowStyle}
                             >
                                 {columns.map(col => (
                                     <td 
@@ -103,7 +108,8 @@ export function DataTable<T>({
                                     </td>
                                 ))}
                             </tr>
-                        ))
+                            );
+                        })
                     )}
                 </tbody>
             </table>

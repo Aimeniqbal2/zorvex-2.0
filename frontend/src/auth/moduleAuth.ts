@@ -38,6 +38,20 @@ export function isModuleAuthorized(
             return true;
         }
     }
+    if (module.code === 'employee_info') {
+        if (
+            enabledModules.security_ops ||
+            enabledModules.operations ||
+            enabledModules.hr ||
+            enabledModules.guards_staff ||
+            enabledModules.inventory ||
+            enabledModules.store_equipment ||
+            enabledModules.purchasing ||
+            enabledModules.vendors_purchasing
+        ) {
+            return true;
+        }
+    }
     if (enabledModules[engineToCheck]) {
         return true;
     }

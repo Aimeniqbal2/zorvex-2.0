@@ -735,11 +735,65 @@ class TemporaryServiceRequestSerializer(BaseModelValidatorMixin, serializers.Mod
     approved_by_name = serializers.CharField(source='approved_by.get_full_name', read_only=True)
     lines = TemporaryServiceLineSerializer(many=True, read_only=True)
     assigned_guards = TemporaryServiceAssignmentSerializer(many=True, read_only=True)
+    finance_invoice_id = serializers.SerializerMethodField()
+    finance_invoice_number = serializers.SerializerMethodField()
+    finance_invoice_status = serializers.SerializerMethodField()
+    finance_status_label = serializers.SerializerMethodField()
+    is_invoiced = serializers.SerializerMethodField()
+    is_finance_approved = serializers.SerializerMethodField()
 
     class Meta:
         model = TemporaryServiceRequest
         fields = '__all__'
         read_only_fields = ('id', 'company', 'created_at', 'updated_at', 'is_deleted')
+
+    def _get_linked_invoice(self, obj):
+        inv_map = self.context.get('_tsr_invoice_map')
+        if inv_map is not None:
+            return inv_map.get(str(obj.id))
+        try:
+            from billing.models import ClientInvoice, ClientInvoiceStatus
+            return (
+                ClientInvoice.objects.filter(
+                    company_id=obj.company_id, is_deleted=False, notes__contains=f"[TSR:{obj.id}]"
+                )
+                .exclude(status__in=[ClientInvoiceStatus.CANCELLED, ClientInvoiceStatus.CREDITED])
+                .order_by('-created_at')
+                .first()
+            )
+        except Exception:
+            return None
+
+    def get_finance_invoice_id(self, obj):
+        inv = self._get_linked_invoice(obj)
+        return str(inv.id) if inv else None
+
+    def get_finance_invoice_number(self, obj):
+        inv = self._get_linked_invoice(obj)
+        return inv.invoice_number if inv else None
+
+    def get_finance_invoice_status(self, obj):
+        inv = self._get_linked_invoice(obj)
+        return inv.status if inv else None
+
+    def get_finance_status_label(self, obj):
+        inv = self._get_linked_invoice(obj)
+        if not inv:
+            return None
+        if inv.status == 'PAID':
+            return 'Completed & Paid'
+        if inv.status in ('ISSUED', 'SENT', 'PARTIALLY_PAID', 'OVERDUE'):
+            return 'Completed & Finance Approved'
+        if inv.status == 'DRAFT':
+            return 'Finance Draft Generated'
+        return inv.status
+
+    def get_is_invoiced(self, obj):
+        return self._get_linked_invoice(obj) is not None
+
+    def get_is_finance_approved(self, obj):
+        inv = self._get_linked_invoice(obj)
+        return bool(inv and inv.status in ('ISSUED', 'SENT', 'PARTIALLY_PAID', 'PAID', 'OVERDUE'))
 
 class QAChecklistItemSerializer(BaseModelValidatorMixin, serializers.ModelSerializer):
     class Meta:

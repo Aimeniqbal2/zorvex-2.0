@@ -799,7 +799,39 @@ export const ClientInvoicesTab: React.FC = () => {
                       );
                     })()}
                   </td>
-                  <td style={{ padding: '14px 16px' }}>{getStatusBadge(inv.status)}</td>
+                  <td style={{ padding: '14px 16px' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
+                      {getStatusBadge(inv.status)}
+                      {((inv.notes || '').includes('[TEMPORARY_SERVICE]') || (inv.notes || '').includes('[TSR:')) && (
+                        <span
+                          style={{
+                            padding: '2px 7px',
+                            borderRadius: '10px',
+                            fontSize: '10px',
+                            fontWeight: 700,
+                            background:
+                              inv.status === 'PAID'
+                                ? 'rgba(22, 163, 74, 0.14)'
+                                : ['ISSUED', 'SENT', 'PARTIALLY_PAID', 'OVERDUE'].includes(inv.status)
+                                ? 'rgba(5, 150, 105, 0.12)'
+                                : 'rgba(99, 102, 241, 0.12)',
+                            color:
+                              inv.status === 'PAID'
+                                ? '#15803d'
+                                : ['ISSUED', 'SENT', 'PARTIALLY_PAID', 'OVERDUE'].includes(inv.status)
+                                ? '#047857'
+                                : '#4338ca',
+                          }}
+                        >
+                          {inv.status === 'PAID'
+                            ? 'Completed & Paid'
+                            : ['ISSUED', 'SENT', 'PARTIALLY_PAID', 'OVERDUE'].includes(inv.status)
+                            ? 'Completed & Finance Approved'
+                            : 'Temp Service (Auto)'}
+                        </span>
+                      )}
+                    </div>
+                  </td>
                   <td style={{ padding: '14px 16px', textAlign: 'right' }}>
                     <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
                       <button

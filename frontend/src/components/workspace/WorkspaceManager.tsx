@@ -30,6 +30,7 @@ const SecurityInventoryWorkspace = React.lazy(() => import('../../modules/securi
 const MonthlyMusterSheetTab = React.lazy(() => import('../../modules/security-operations/components/MonthlyMusterSheetTab').then(m => ({ default: m.MonthlyMusterSheetTab })));
 const OperationsAttendanceLedgerView = React.lazy(() => import('../../modules/security-operations/components/AttendanceRegisterView').then(m => ({ default: m.AttendanceRegisterView })));
 const MasterAttendanceRegistryView = React.lazy(() => import('../../modules/hr/components/AttendanceRegisterView').then(m => ({ default: m.AttendanceRegisterView })));
+const EmployeeInfoView = React.lazy(() => import('../../modules/security-operations/components/EmployeeInfoView').then(m => ({ default: m.EmployeeInfoView })));
 const FastCostingGridTab = React.lazy(() => import('../../industries/security/crm/components/FastCostingGridTab').then(m => ({ default: m.FastCostingGridTab })));
 const SettingsWorkspace = React.lazy(() => import('../desktop/SettingsWorkspace').then(m => ({ default: m.SettingsWorkspace })));
 const ExecutiveCommandModule = React.lazy(() => import('../../modules/executive-command/ExecutiveCommandModule').then(m => ({ default: m.ExecutiveCommandModule })));
@@ -143,6 +144,10 @@ export const WorkspaceManager: React.FC = () => {
                                 isSecurityIndustry ? <SecurityCRMModule /> : <CRMModule />
                             ) : tab.moduleCode === 'security_ops' || tab.moduleCode === 'operations' ? (
                                 <SecurityOperationsModule />
+                            ) : tab.moduleCode === 'employee_info' ? (
+                                <div style={{ padding: '20px 24px', boxSizing: 'border-box' }}>
+                                    <EmployeeInfoView />
+                                </div>
                             ) : tab.moduleCode === 'monthly_muster' ? (
                                 <MonthlyMusterSheetTab onBack={() => {
                                     closeTab(tab.id);

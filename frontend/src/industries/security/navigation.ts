@@ -12,6 +12,7 @@ export const SECURITY_NAVIGATION: ERPModule[] = [
     { code: 'vendors_purchasing', name: 'Purchasing & Vendors', icon: 'bx-buildings', route: '/purchasing', minRole: 'manager', category: 'Operations', engine: 'purchasing' },
     { code: 'store_equipment', name: 'Store & Equipment', icon: 'bx-box', route: '/inventory', minRole: 'manager', category: 'Operations', engine: 'inventory' },
     { code: 'operations', name: 'Operations', icon: 'bx-shield', route: '/security-ops', minRole: 'manager', category: 'Operations', engine: 'security_ops' },
+    { code: 'employee_info', name: 'Employee Info', icon: 'bx-id-card', route: '/employee-info', minRole: 'staff', category: 'Operations', engine: 'security_ops' },
     { code: 'monthly_muster', name: 'Monthly Duty Muster', icon: 'bx-spreadsheet', route: '/monthly-muster', minRole: 'manager', category: 'Operations', engine: 'security_ops' },
     { code: 'attendance_register', name: 'Attendance Register & Ledger', icon: 'bx-history', route: '/attendance-register', minRole: 'manager', category: 'Operations', engine: 'security_ops' },
     { code: 'attendance_registry', name: 'Attendance Registry', icon: 'bx-calendar-check', route: '/attendance-registry', minRole: 'manager', category: 'Operations', engine: 'security_ops' },

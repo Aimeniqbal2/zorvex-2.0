@@ -2909,6 +2909,7 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
         ts = serializer.save(company_id=company_id, requested_by=request.user)
 
         self._save_lines_and_guards(ts, lines_data, guards_data)
+        self._auto_invoice_if_completed(ts, request.user)
 
         # Dispatch notification to Operations users
         try:
@@ -2953,13 +2954,98 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
 
         if lines_data is not None or guards_data is not None:
             self._save_lines_and_guards(ts, lines_data, guards_data)
+        self._recompute_commercial_totals(ts)
+
+        self._auto_invoice_if_completed(ts, request.user)
 
         return Response(self.get_serializer(ts).data, status=status.HTTP_200_OK)
+
+    def _recompute_commercial_totals(self, ts, equip_line_tax_fallback=None):
+        from decimal import Decimal
+        manpower_qty = sum(
+            int(ln.required_headcount or 0)
+            for ln in ts.lines.filter(is_deleted=False, line_type='MANPOWER')
+        )
+        sc_per_guard = Decimal(str(getattr(ts, 'service_charges_per_guard', 0) or 0))
+        total_sc = (Decimal(manpower_qty) * sc_per_guard).quantize(Decimal('0.01'))
+        base_sale = (
+            Decimal(str(ts.total_manpower_cost or 0))
+            + Decimal(str(ts.total_equipment_cost or 0))
+        ).quantize(Decimal('0.01'))
+
+        st_basis = str(getattr(ts, 'sales_tax_basis', 'TOTAL_SALE') or 'TOTAL_SALE').upper()
+        st_rate = Decimal(str(getattr(ts, 'sales_tax_rate', 0) or 0))
+        st_ovr = getattr(ts, 'sales_tax_override', None)
+        if st_basis == 'MANUAL':
+            tax_amt = Decimal(str(st_ovr or 0)).quantize(Decimal('0.01'))
+        elif st_basis == 'SERVICE_CHARGES':
+            tax_amt = (total_sc * (st_rate / Decimal('100.00'))).quantize(Decimal('0.01'))
+        else:
+            if st_rate > Decimal('0.00'):
+                tax_amt = (base_sale * (st_rate / Decimal('100.00'))).quantize(Decimal('0.01'))
+            elif equip_line_tax_fallback is not None:
+                tax_amt = Decimal(str(equip_line_tax_fallback)).quantize(Decimal('0.01'))
+            else:
+                equip_tax = Decimal('0.00')
+                for ln in ts.lines.filter(is_deleted=False).exclude(line_type='MANPOWER'):
+                    base_ln = Decimal(str(ln.required_headcount or 0)) * Decimal(str(ln.days_count or 1)) * Decimal(str(ln.billing_rate or 0))
+                    equip_tax += (base_ln * (Decimal(str(ln.tax_percent or 0)) / Decimal('100.00'))).quantize(Decimal('0.01'))
+                tax_amt = equip_tax.quantize(Decimal('0.01'))
+
+        grand_total = (base_sale + tax_amt).quantize(Decimal('0.01'))
+
+        wht_basis = str(getattr(ts, 'withholding_tax_basis', 'INVOICE_AMOUNT') or 'INVOICE_AMOUNT').upper()
+        wht_rate = Decimal(str(getattr(ts, 'withholding_tax_rate', 0) or 0))
+        wht_ovr = getattr(ts, 'withholding_tax_override', None)
+        if wht_basis == 'MANUAL':
+            wht_amt = Decimal(str(wht_ovr or 0)).quantize(Decimal('0.01'))
+        elif wht_basis == 'SERVICE_CHARGES':
+            wht_amt = (total_sc * (wht_rate / Decimal('100.00'))).quantize(Decimal('0.01'))
+        else:
+            wht_amt = (grand_total * (wht_rate / Decimal('100.00'))).quantize(Decimal('0.01'))
+
+        ts.total_service_charges = total_sc
+        ts.tax_amount = tax_amt
+        ts.wht_amount = wht_amt
+        ts.grand_total = grand_total
+        ts.save(update_fields=['total_service_charges', 'tax_amount', 'wht_amount', 'grand_total'])
+
+    def _auto_invoice_if_completed(self, ts, user=None):
+        if getattr(ts, 'status', None) != 'COMPLETED':
+            return None
+        try:
+            from billing.services.invoice_generator_service import ensure_temporary_service_invoice
+            return ensure_temporary_service_invoice(ts, user=user)
+        except Exception as exc:
+            logger.warning("Failed auto-generating invoice for completed TSR %s: %s", getattr(ts, 'id', ''), exc)
+            return None
+
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        if not hasattr(self, '_cached_tsr_inv_map'):
+            inv_map = {}
+            try:
+                import re
+                from billing.models import ClientInvoice, ClientInvoiceStatus
+                company_id = self._resolve_company(self.request)
+                for inv in ClientInvoice.objects.filter(
+                    company_id=company_id, is_deleted=False, notes__contains='[TSR:'
+                ).exclude(status__in=[ClientInvoiceStatus.CANCELLED, ClientInvoiceStatus.CREDITED]).order_by('-created_at'):
+                    for m in re.finditer(r'\[TSR:([^\]]+)\]', inv.notes or ''):
+                        tid = m.group(1)
+                        if tid not in inv_map:
+                            inv_map[tid] = inv
+            except Exception:
+                pass
+            self._cached_tsr_inv_map = inv_map
+        ctx['_tsr_invoice_map'] = self._cached_tsr_inv_map
+        return ctx
 
     def _save_lines_and_guards(self, ts, lines_data, guards_data):
         from decimal import Decimal
         from hrm.models import Employee, Designation
 
+        tax_total = None
         # Sync lines if provided
         if lines_data is not None:
             if isinstance(lines_data, str):
@@ -3027,6 +3113,8 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
             ts.tax_amount = tax_total
             ts.grand_total = manpower_cost + equip_cost + tax_total
             ts.save(update_fields=['total_manpower_cost', 'total_equipment_cost', 'tax_amount', 'grand_total'])
+
+        self._recompute_commercial_totals(ts, equip_line_tax_fallback=tax_total)
 
         # Sync guards if provided
         if guards_data is not None:
@@ -3114,7 +3202,13 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
         ts.status = 'COMPLETED'
         ts.completed_at = timezone.now()
         ts.save()
-        return Response({'status': 'Completed', 'id': str(ts.id)})
+        inv = self._auto_invoice_if_completed(ts, request.user)
+        return Response({
+            'status': 'Completed',
+            'id': str(ts.id),
+            'auto_invoice_id': str(inv.id) if inv else None,
+            'auto_invoice_number': inv.invoice_number if inv else None,
+        })
 
     @action(detail=True, methods=['post'], url_path='assign-guards')
     def assign_guards(self, request, pk=None):
@@ -4863,7 +4957,9 @@ class OperationsEscalationViewSet(BaseSecurityOpsViewSet):
         serializer = ResolveEscalationActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         updated = AdvancedOperationsService.resolve_escalation(
-            escalation=escalation,
+            company=escalation.company_id,
+            escalation_id=str(escalation.id),
+            user=request.user,
             resolution_notes=serializer.validated_data['resolution_notes']
         )
         return Response(self.get_serializer(updated).data)

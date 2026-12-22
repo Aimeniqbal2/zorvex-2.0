@@ -98,10 +98,10 @@ class ModulePermission(BasePermission):
             elif module_code in ('security_ops', 'operations'):
                 codes.extend(['security_ops', 'operations', 'guards_staff'])
                 if request.method in SAFE_METHODS:
-                    codes.extend(['inventory', 'security_inventory', 'store', 'purchasing', 'vendors'])
+                    codes.extend(['inventory', 'security_inventory', 'store', 'store_equipment', 'purchasing', 'vendors', 'vendors_purchasing'])
             elif module_code == 'hr' and request.method in SAFE_METHODS:
                 # Read-only lookups (e.g. designations, workforce lists for rosters/deployments/store/purchasing)
-                codes.extend(['operations', 'security_ops', 'guards_staff', 'inventory', 'security_inventory', 'store', 'purchasing', 'vendors'])
+                codes.extend(['operations', 'security_ops', 'guards_staff', 'inventory', 'security_inventory', 'store', 'store_equipment', 'purchasing', 'vendors', 'vendors_purchasing'])
 
             has_user_access = request.user.custom_module_access.filter(
                 module__code__in=codes,

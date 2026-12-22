@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { apiClient } from '../api';
 import type { Employee } from '../types';
 import { Button } from '../../../components/ui/Button';
@@ -31,6 +31,7 @@ const isCeoCooOrAdminUser = (user: any): boolean => {
 interface EmployeeListProps {
     isSecurity?: boolean;
     isReadOnly?: boolean;
+    hideOslAction?: boolean;
     title?: string;
     subtitle?: string;
 }
@@ -106,6 +107,7 @@ const EmployeePhotoAvatar: React.FC<{ employee: Employee }> = ({ employee }) => 
 export const EmployeeList: React.FC<EmployeeListProps> = ({ 
     isSecurity: propIsSecurity,
     isReadOnly = false,
+    hideOslAction = false,
     title,
     subtitle
 }) => {
@@ -157,9 +159,53 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
     const [delistTargetId, setDelistTargetId] = useState<string | null>(null);
     const [delistReason, setDelistReason] = useState('');
     const [delisting, setDelisting] = useState(false);
+    const [lastSelectedEmployeeId, setLastSelectedEmployeeId] = useState<string | null>(() => {
+        try {
+            return sessionStorage.getItem(`emp_last_selected_${isReadOnly ? 'ro' : 'rw'}`);
+        } catch {
+            return null;
+        }
+    });
+    const markSelectedEmployee = (empId: string) => {
+        const idStr = String(empId);
+        setLastSelectedEmployeeId(idStr);
+        try {
+            sessionStorage.setItem(`emp_last_selected_${isReadOnly ? 'ro' : 'rw'}`, idStr);
+        } catch {
+            // ignore
+        }
+    };
+    const rootRef = useRef<HTMLDivElement>(null);
 
-    const fetchEmployees = async (page = currentPage, size = pageSize) => {
-        setLoading(true);
+    const captureScrollPositions = () => {
+        const positions: Array<{ el: HTMLElement; top: number; left: number }> = [];
+        let node: HTMLElement | null = rootRef.current;
+        while (node) {
+            if (node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth) {
+                positions.push({ el: node, top: node.scrollTop, left: node.scrollLeft });
+            }
+            node = node.parentElement;
+        }
+        return { windowX: window.scrollX, windowY: window.scrollY, positions };
+    };
+
+    const restoreScrollPositions = (saved: ReturnType<typeof captureScrollPositions>) => {
+        requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+                saved.positions.forEach(({ el, top, left }) => {
+                    el.scrollTop = top;
+                    el.scrollLeft = left;
+                });
+                window.scrollTo(saved.windowX, saved.windowY);
+            });
+        });
+    };
+
+    const fetchEmployees = async (page = currentPage, size = pageSize, silent = false) => {
+        const savedScroll = silent ? captureScrollPositions() : null;
+        if (!silent) {
+            setLoading(true);
+        }
         try {
             const params = new URLSearchParams();
             if (filterTab === 'DEPLOYED') params.append('deployment_status', 'DEPLOYED');
@@ -195,10 +241,15 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
             }
             setError(null);
             fetchCnicAlerts();
+            if (savedScroll) {
+                restoreScrollPositions(savedScroll);
+            }
         } catch (err: any) {
             setError(err.response?.data?.detail || err.message || 'Failed to load workforce directory');
         } finally {
-            setLoading(false);
+            if (!silent) {
+                setLoading(false);
+            }
         }
     };
 
@@ -299,7 +350,7 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
                 reason: 'Guard returned to duty / reported in error'
             });
             useToastStore.getState().addToast('success', `OSL cancelled for ${emp.full_name || emp.first_name}. Guard restored to ACTIVE.`);
-            fetchEmployees(currentPage, pageSize);
+            fetchEmployees(currentPage, pageSize, true);
         } catch (err: any) {
             useToastStore.getState().addToast('error', err.response?.data?.error || 'Failed to cancel OSL');
         }
@@ -313,7 +364,7 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
                 reason: reason || 'Absent without notice / bhag gaya'
             });
             useToastStore.getState().addToast('success', `OSL confirmed for ${emp.full_name || emp.first_name}. Guard marked INACTIVE.`);
-            fetchEmployees(currentPage, pageSize);
+            fetchEmployees(currentPage, pageSize, true);
         } catch (err: any) {
             useToastStore.getState().addToast('error', err.response?.data?.error || 'Failed to confirm OSL');
         }
@@ -332,7 +383,7 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
             useToastStore.getState().addToast('success', `Guard ${oslTargetEmployee.full_name || oslTargetEmployee.first_name} reported as OSL. Placed under review.`);
             setIsOslReportModalOpen(false);
             setOslTargetEmployee(null);
-            fetchEmployees(currentPage, pageSize);
+            fetchEmployees(currentPage, pageSize, true);
         } catch (err: any) {
             const errData = err?.response?.data;
             const detailMsg = typeof errData?.detail === 'string' ? errData.detail : errData?.detail?.detail;
@@ -375,7 +426,7 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
             setDelistTargetId(null);
             setDelistReason('');
             fetchBlacklistRecords();
-            fetchEmployees(currentPage, pageSize);
+            fetchEmployees(currentPage, pageSize, true);
         } catch (err: any) {
             useToastStore.getState().addToast('error', err.response?.data?.error || err.response?.data?.detail || 'Failed to delist record');
         } finally {
@@ -822,7 +873,7 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
         });
     }
 
-    if (isReadOnly) {
+    if (isReadOnly && !hideOslAction) {
         columns.push({
             key: 'actions',
             header: 'Action',
@@ -834,6 +885,7 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
                     type="button"
                     onClick={(evt) => {
                         evt.stopPropagation();
+                        markSelectedEmployee(e.id);
                         setOslTargetEmployee(e);
                         setOslModalDate(new Date().toISOString().split('T')[0]);
                         setOslModalReason('');
@@ -865,7 +917,7 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
     const endIndex = Math.min(totalCount, currentPage * pageSize);
 
     return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div ref={rootRef} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             {/* Header with Search, Filter & Actions */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
                 <div>
@@ -877,7 +929,7 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
                     </p>
                 </div>
                 <div style={{ display: 'flex', gap: '8px' }}>
-                    <Button variant="secondary" size="sm" onClick={() => fetchEmployees(currentPage, pageSize)}>
+                    <Button variant="secondary" size="sm" onClick={() => fetchEmployees(currentPage, pageSize, true)}>
                         <i className="bx bx-refresh"></i> Refresh
                     </Button>
                     <Button variant="secondary" size="sm" onClick={handleExportCSV}>
@@ -1266,9 +1318,20 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
                         data={employees}
                         keyExtractor={(e) => e.id}
                         emptyMessage="No employees found matching the current filters."
-                        onRowClick={isReadOnly ? undefined : (e) => {
-                            setSelectedEmployee(e);
-                            setIsModalOpen(true);
+                        getRowStyle={(e) =>
+                            lastSelectedEmployeeId === String(e.id)
+                                ? {
+                                      backgroundColor: 'rgba(37, 99, 235, 0.11)',
+                                      boxShadow: 'inset 4px 0 0 #2563eb',
+                                  }
+                                : undefined
+                        }
+                        onRowClick={(e) => {
+                            markSelectedEmployee(e.id);
+                            if (!isReadOnly) {
+                                setSelectedEmployee(e);
+                                setIsModalOpen(true);
+                            }
                         }}
                     />
 
@@ -1367,7 +1430,7 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
                         isOpen={isModalOpen}
                         onClose={() => setIsModalOpen(false)}
                         employee={selectedEmployee}
-                        onSave={() => fetchEmployees(currentPage, pageSize)}
+                        onSave={() => fetchEmployees(currentPage, pageSize, true)}
                         isSecurity={isSecurity}
                     />
 
