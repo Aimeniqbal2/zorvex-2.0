@@ -10,6 +10,7 @@ import type {
   SalarySheetLineItem,
 } from '../api';
 import {
+  clearSalaryCustomDateRange,
   deleteSalarySheet,
   fetchBankAccounts,
   fetchFinancePaymentModes,
@@ -18,6 +19,7 @@ import {
   fetchSalarySheets,
   makeSalarySheet,
   paySalarySheetLines,
+  setSalaryCustomDateRange,
   toggleSalaryLineHold,
   updateSalaryDraftLine,
   updateSalarySheet,
@@ -48,6 +50,13 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
   const [loadingLive, setLoadingLive] = useState(false);
   const [creatingSheet, setCreatingSheet] = useState(false);
   const [updatingSheet, setUpdatingSheet] = useState(false);
+
+  // Builder Multi-Select & Custom Attendance Date Range Modal State
+  const [selectedBuilderEmpIds, setSelectedBuilderEmpIds] = useState<string[]>([]);
+  const [showDateRangeModal, setShowDateRangeModal] = useState(false);
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
+  const [savingDateRange, setSavingDateRange] = useState(false);
 
   const [paymentModes, setPaymentModes] = useState<FinancePaymentMode[]>([]);
   const [showPaymentModesModal, setShowPaymentModesModal] = useState(false);
@@ -136,7 +145,102 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
 
   const handleMonthChange = (newMonth: string) => {
     setSelectedMonth(newMonth);
+    setSelectedBuilderEmpIds([]);
     loadLivePreview(newMonth);
+  };
+
+  const getPrevMonth21To20Range = (ym: string): { start: string; end: string } => {
+    const parts = (ym || '').split('-');
+    if (parts.length !== 2) return { start: '', end: '' };
+    const yr = Number(parts[0]);
+    const mo = Number(parts[1]);
+    if (!Number.isFinite(yr) || !Number.isFinite(mo) || mo < 1 || mo > 12) return { start: '', end: '' };
+    const prevYr = mo === 1 ? yr - 1 : yr;
+    const prevMo = mo === 1 ? 12 : mo - 1;
+    return {
+      start: `${String(prevYr).padStart(4, '0')}-${String(prevMo).padStart(2, '0')}-21`,
+      end: `${String(yr).padStart(4, '0')}-${String(mo).padStart(2, '0')}-20`,
+    };
+  };
+
+  const formatShortRangeDate = (iso?: string | null) => {
+    if (!iso || !iso.includes('-')) return '';
+    const [y, m, d] = iso.split('-');
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return `${Number(d)} ${months[Number(m) - 1] || m} ${y.slice(-2)}`;
+  };
+
+  const openCustomDateRangeModal = () => {
+    if (!liveData) return;
+    if (selectedBuilderEmpIds.length === 0) {
+      useToastStore.getState().info('Please select one or more guards first.');
+      return;
+    }
+    const selectedRows = rows.filter((r) => selectedBuilderEmpIds.includes(r.employee_id));
+    const existingCustom = selectedRows.find((r) => r.has_custom_date_range && r.custom_period_start && r.custom_period_end);
+    if (existingCustom && existingCustom.custom_period_start && existingCustom.custom_period_end) {
+      setCustomStartDate(existingCustom.custom_period_start);
+      setCustomEndDate(existingCustom.custom_period_end);
+    } else {
+      const preset = getPrevMonth21To20Range(liveData.month);
+      setCustomStartDate(preset.start || liveData.period_start);
+      setCustomEndDate(preset.end || liveData.period_end);
+    }
+    setShowDateRangeModal(true);
+  };
+
+  const handleApplyCustomDateRange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!liveData || selectedBuilderEmpIds.length === 0) return;
+    if (!customStartDate || !customEndDate) {
+      useToastStore.getState().error('Please select both Start Date and End Date.');
+      return;
+    }
+    if (customEndDate < customStartDate) {
+      useToastStore.getState().error('End Date cannot be earlier than Start Date.');
+      return;
+    }
+    setSavingDateRange(true);
+    try {
+      const res = await setSalaryCustomDateRange({
+        month: liveData.month,
+        employee_ids: selectedBuilderEmpIds,
+        period_start: customStartDate,
+        period_end: customEndDate,
+      });
+      useToastStore.getState().success(
+        `Applied ${res.period_start} to ${res.period_end} (${res.days_in_range} days) for ${res.updated_count} guard(s).`
+        + (res.skipped_paid_count > 0 ? ` (${res.skipped_paid_count} already PAID skipped)` : '')
+      );
+      setShowDateRangeModal(false);
+      await loadLivePreview(liveData.month);
+    } catch (err: any) {
+      useToastStore.getState().error(err?.response?.data?.detail || 'Failed to apply custom date range.');
+    } finally {
+      setSavingDateRange(false);
+    }
+  };
+
+  const handleResetSelectedDateRanges = async () => {
+    if (!liveData || selectedBuilderEmpIds.length === 0) return;
+    setSavingDateRange(true);
+    try {
+      const res = await clearSalaryCustomDateRange({
+        month: liveData.month,
+        employee_ids: selectedBuilderEmpIds,
+      });
+      useToastStore.getState().success(
+        `Reset ${res.cleared_count} guard(s) back to default full month (${liveData.month}).`
+        + (res.skipped_paid_count > 0 ? ` (${res.skipped_paid_count} already PAID skipped)` : '')
+      );
+      setShowDateRangeModal(false);
+      setSelectedBuilderEmpIds([]);
+      await loadLivePreview(liveData.month);
+    } catch (err: any) {
+      useToastStore.getState().error(err?.response?.data?.detail || 'Failed to reset date ranges.');
+    } finally {
+      setSavingDateRange(false);
+    }
   };
 
   // Recomputes row client-side immediately on fine edit so totals are instant
@@ -529,6 +633,38 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
     );
   }, [rows, searchQuery]);
 
+  const selectableBuilderRows = useMemo(
+    () => filteredRows.filter((r) => !r.is_paid_in_sheet),
+    [filteredRows]
+  );
+
+  const allBuilderSelected =
+    selectableBuilderRows.length > 0 &&
+    selectableBuilderRows.every((r) => selectedBuilderEmpIds.includes(r.employee_id));
+
+  const selectedBuilderHasCustomRange = useMemo(
+    () =>
+      rows.some(
+        (r) => selectedBuilderEmpIds.includes(r.employee_id) && Boolean(r.has_custom_date_range)
+      ),
+    [rows, selectedBuilderEmpIds]
+  );
+
+  const toggleSelectAllBuilder = () => {
+    const visibleIds = selectableBuilderRows.map((r) => r.employee_id);
+    if (allBuilderSelected) {
+      setSelectedBuilderEmpIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    } else {
+      setSelectedBuilderEmpIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  };
+
+  const toggleSelectBuilderEmp = (empId: string) => {
+    setSelectedBuilderEmpIds((prev) =>
+      prev.includes(empId) ? prev.filter((id) => id !== empId) : [...prev, empId]
+    );
+  };
+
   const liveTotals = useMemo(() => {
     return filteredRows.reduce(
       (acc, r) => {
@@ -742,8 +878,23 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
               {liveData && (
                 <div style={{ fontSize: '11.5px', color: 'var(--color-text-muted)', padding: '6px 10px', borderRadius: '6px', background: 'var(--color-surface-secondary)', border: '1px solid var(--color-border)' }}>
                   <strong>{liveData.days_in_month} Days ({liveData.month})</strong>
+                  {Number(liveData.custom_date_range_count || 0) > 0 && (
+                    <span style={{ marginLeft: '8px', padding: '1px 6px', borderRadius: '99px', background: '#ccfbf1', color: '#0f766e', fontWeight: 700, fontSize: '10.5px' }}>
+                      {liveData.custom_date_range_count} Custom Range
+                    </span>
+                  )}
                 </div>
               )}
+
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={openCustomDateRangeModal}
+                disabled={loadingLive || selectedBuilderEmpIds.length === 0}
+              >
+                <i className="bx bx-calendar-edit" style={{ marginRight: '5px', color: '#0f766e' }}></i>
+                Custom Date Range{selectedBuilderEmpIds.length > 0 ? ` (${selectedBuilderEmpIds.length})` : ''}
+              </Button>
 
               {liveData?.has_generated_sheet ? (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -804,6 +955,47 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
             </div>
           )}
 
+          {/* Multi-Select Action Bar for Custom Attendance Date Ranges */}
+          {selectedBuilderEmpIds.length > 0 && (
+            <div
+              style={{
+                padding: '10px 14px',
+                borderRadius: '8px',
+                background: '#f0fdfa',
+                border: '1px solid #99f6e4',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '10px',
+              }}
+            >
+              <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f766e', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <i className="bx bx-check-square" style={{ fontSize: '16px' }}></i>
+                <span>{selectedBuilderEmpIds.length} guard(s) selected for custom attendance date range</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <Button size="sm" variant="primary" onClick={openCustomDateRangeModal}>
+                  <i className="bx bx-calendar-event" style={{ marginRight: '5px' }}></i>
+                  Set Attendance Date Range
+                </Button>
+                {selectedBuilderHasCustomRange && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={handleResetSelectedDateRanges}
+                    loading={savingDateRange}
+                  >
+                    Reset to Full Month
+                  </Button>
+                )}
+                <Button size="sm" variant="secondary" onClick={() => setSelectedBuilderEmpIds([])}>
+                  Clear Selection
+                </Button>
+              </div>
+            </div>
+          )}
+
           {/* KPI Strip */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
             <div style={{ padding: '12px 14px', borderRadius: '8px', border: '1px solid var(--color-border)', background: 'var(--color-surface)' }}>
@@ -839,6 +1031,15 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead style={{ position: 'sticky', top: 0, zIndex: 2 }}>
                   <tr>
+                    <th rowSpan={2} style={{ ...thBase, width: '34px' }}>
+                      <input
+                        type="checkbox"
+                        checked={allBuilderSelected}
+                        onChange={toggleSelectAllBuilder}
+                        title="Select / Deselect all unpaid guards visible in builder"
+                        style={{ cursor: 'pointer' }}
+                      />
+                    </th>
                     <th rowSpan={2} style={thBase}>S#</th>
                     <th rowSpan={2} style={thBase}>OSS</th>
                     <th rowSpan={2} style={{ ...thBase, textAlign: 'left', minWidth: '140px' }}>Employee&apos;s Name</th>
@@ -870,12 +1071,39 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredRows.map((row) => (
-                    <tr key={row.employee_id}>
+                  {filteredRows.map((row) => {
+                    const isBuilderChecked = selectedBuilderEmpIds.includes(row.employee_id);
+                    return (
+                    <tr
+                      key={row.employee_id}
+                      style={{
+                        background: isBuilderChecked
+                          ? 'rgba(15, 118, 110, 0.08)'
+                          : row.has_custom_date_range
+                          ? 'rgba(20, 184, 166, 0.04)'
+                          : undefined,
+                      }}
+                    >
+                      <td style={{ ...tdBase, width: '34px' }}>
+                        <input
+                          type="checkbox"
+                          disabled={Boolean(row.is_paid_in_sheet)}
+                          checked={isBuilderChecked}
+                          onChange={() => toggleSelectBuilderEmp(row.employee_id)}
+                          title={row.is_paid_in_sheet ? 'Already PAID — date range locked' : 'Select guard for custom attendance date range'}
+                          style={{ cursor: row.is_paid_in_sheet ? 'not-allowed' : 'pointer' }}
+                        />
+                      </td>
                       <td style={tdBase}>{row.serial_no}</td>
                       <td style={{ ...tdBase, fontFamily: 'monospace', fontWeight: 700 }}>{row.oss_code}</td>
                       <td style={{ ...tdBase, textAlign: 'left', fontWeight: 600 }}>
                         {row.employee_name}
+                        {row.has_custom_date_range && row.custom_period_start && row.custom_period_end && (
+                          <div style={{ fontSize: '9.5px', color: '#0f766e', fontWeight: 700, marginTop: '1px' }}>
+                            <i className="bx bx-calendar" style={{ marginRight: '2px' }}></i>
+                            {formatShortRangeDate(row.custom_period_start)} – {formatShortRangeDate(row.custom_period_end)} ({row.total_shifts}D)
+                          </div>
+                        )}
                         {row.is_fnf_settled ? (
                           <span style={{ marginLeft: '6px', padding: '1px 5px', borderRadius: '4px', fontSize: '9.5px', fontWeight: 700, background: '#dcfce7', color: '#15803d' }}>
                             PAID • F&amp;F {row.fnf_settlement_number ? `(${row.fnf_settlement_number})` : ''}
@@ -1102,11 +1330,12 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                       <td style={{ ...tdBase, fontFamily: 'monospace' }}>{row.cnic_number || '—'}</td>
                       <td style={tdBase}>{row.cnic_issue_date || '—'}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
 
                   {/* Grand Total Footer Row */}
                   <tr style={{ background: 'var(--color-surface-secondary)', fontWeight: 800 }}>
-                    <td colSpan={3} style={{ ...tdBase, textAlign: 'right' }}>TOTALS ({filteredRows.length}):</td>
+                    <td colSpan={4} style={{ ...tdBase, textAlign: 'right' }}>TOTALS ({filteredRows.length}):</td>
                     <td style={tdBase}>{fmtInt(liveTotals.basic)}</td>
                     <td style={tdBase}>{fmtInt(liveTotals.foodAllowance)}</td>
                     <td style={tdBase}>{fmtInt(liveTotals.totalSal)}</td>
@@ -1682,6 +1911,223 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                 Confirm & Disburse Salaries
               </Button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Custom Attendance Date Range Modal (Selected Guards Only) */}
+      {showDateRangeModal && liveData && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            background: 'rgba(15, 23, 42, 0.65)',
+            backdropFilter: 'blur(3px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '540px',
+              background: 'var(--color-surface, #ffffff)',
+              color: 'var(--color-text, #0f172a)',
+              borderRadius: '12px',
+              border: '1px solid var(--color-border, #e2e8f0)',
+              overflow: 'hidden',
+              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.4)',
+            }}
+          >
+            <div
+              style={{
+                padding: '14px 20px',
+                borderBottom: '1px solid var(--color-border, #e2e8f0)',
+                background: 'var(--color-surface-secondary, #f8fafc)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 800 }}>
+                  Set Custom Salary Date Range
+                </h3>
+                <p style={{ margin: '2px 0 0 0', fontSize: '11.5px', color: 'var(--color-text-muted)' }}>
+                  Payroll Month: <strong>{liveData.month}</strong> &bull; Applies ONLY to the <strong>{selectedBuilderEmpIds.length}</strong> selected guard(s).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDateRangeModal(false)}
+                style={{ border: 'none', background: 'none', fontSize: '18px', cursor: 'pointer', color: 'var(--color-text-muted)' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleApplyCustomDateRange} style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  background: '#f0fdfa',
+                  border: '1px solid #99f6e4',
+                  fontSize: '12px',
+                  color: '#115e59',
+                  lineHeight: 1.5,
+                }}
+              >
+                Only the selected guard(s) will be calculated from their shifts, attendance, overtime, additions, deductions, and advances inside this date range. All other guards remain on the default full month ({liveData.period_start} to {liveData.period_end}).
+              </div>
+
+              {/* Preview Selected Guards */}
+              <div>
+                <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: '5px', textTransform: 'uppercase' }}>
+                  Selected Guards ({selectedBuilderEmpIds.length})
+                </div>
+                <div
+                  style={{
+                    maxHeight: '92px',
+                    overflowY: 'auto',
+                    padding: '6px 8px',
+                    borderRadius: '6px',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-surface-secondary)',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '5px',
+                  }}
+                >
+                  {rows
+                    .filter((r) => selectedBuilderEmpIds.includes(r.employee_id))
+                    .map((r) => (
+                      <span
+                        key={r.employee_id}
+                        style={{
+                          padding: '2px 7px',
+                          borderRadius: '99px',
+                          background: 'var(--color-surface)',
+                          border: '1px solid var(--color-border)',
+                          fontSize: '11px',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {r.oss_code} — {r.employee_name}
+                      </span>
+                    ))}
+                </div>
+              </div>
+
+              {/* Quick Presets */}
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const p = getPrevMonth21To20Range(liveData.month);
+                    setCustomStartDate(p.start);
+                    setCustomEndDate(p.end);
+                  }}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: '6px',
+                    border: '1px solid #0f766e',
+                    background: '#f0fdfa',
+                    color: '#0f766e',
+                    fontSize: '11.5px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Preset: 21st Prev Month → 20th ({liveData.month})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomStartDate(liveData.period_start);
+                    setCustomEndDate(liveData.period_end);
+                  }}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: '6px',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-surface)',
+                    color: 'var(--color-text)',
+                    fontSize: '11.5px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Full Month ({liveData.days_in_month} Days)
+                </button>
+              </div>
+
+              {/* Start / End Dates */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>
+                    Attendance Start Date *
+                  </label>
+                  <input
+                    type="date"
+                    className="input-base"
+                    required
+                    value={customStartDate}
+                    onChange={(e) => setCustomStartDate(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>
+                    Attendance End Date *
+                  </label>
+                  <input
+                    type="date"
+                    className="input-base"
+                    required
+                    value={customEndDate}
+                    onChange={(e) => setCustomEndDate(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              {customStartDate && customEndDate && customEndDate >= customStartDate && (() => {
+                const sDt = new Date(`${customStartDate}T00:00:00`);
+                const eDt = new Date(`${customEndDate}T00:00:00`);
+                const diffDays = Math.round((eDt.getTime() - sDt.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+                return (
+                  <div style={{ fontSize: '12px', fontWeight: 700, color: '#0369a1' }}>
+                    Selected Period: {diffDays} Day(s) ({formatShortRangeDate(customStartDate)} to {formatShortRangeDate(customEndDate)})
+                  </div>
+                );
+              })()}
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '4px' }}>
+                <div>
+                  {selectedBuilderHasCustomRange && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={handleResetSelectedDateRanges}
+                      disabled={savingDateRange}
+                    >
+                      Reset to Full Month
+                    </Button>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <Button type="button" variant="secondary" onClick={() => setShowDateRangeModal(false)} disabled={savingDateRange}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" variant="primary" loading={savingDateRange}>
+                    Apply Date Range &amp; Recalculate
+                  </Button>
+                </div>
+              </div>
+            </form>
           </div>
         </div>
       )}

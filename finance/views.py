@@ -4838,6 +4838,40 @@ class SalarySheetViewSet(BaseFinanceViewSet):
         except Exception as e:
             return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @action(detail=False, methods=['post'], url_path='set-custom-date-range')
+    def set_custom_date_range(self, request):
+        company = self.get_company()
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            res = SalarySheetService.set_custom_date_range_for_employees(
+                company=company,
+                user=request.user,
+                month_param=request.data.get('month', ''),
+                employee_ids=request.data.get('employee_ids') or [],
+                period_start_str=request.data.get('period_start', ''),
+                period_end_str=request.data.get('period_end', ''),
+            )
+            return Response(res, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['post'], url_path='clear-custom-date-range')
+    def clear_custom_date_range(self, request):
+        company = self.get_company()
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            res = SalarySheetService.clear_custom_date_range_for_employees(
+                company=company,
+                user=request.user,
+                month_param=request.data.get('month', ''),
+                employee_ids=request.data.get('employee_ids') or [],
+            )
+            return Response(res, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @action(detail=False, methods=['post'], url_path='make-sheet')
     def make_sheet(self, request):
         company = self.get_company()

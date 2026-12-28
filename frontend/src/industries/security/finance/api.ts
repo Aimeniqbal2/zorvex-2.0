@@ -4031,6 +4031,9 @@ export interface LiveSalarySheetRow {
   food_allowance: number;
   total_salary: number;
   total_shifts: number;
+  has_custom_date_range?: boolean;
+  custom_period_start?: string | null;
+  custom_period_end?: string | null;
   paid_shifts: number;
   overtime_shifts: number;
   prorated_salary: number;
@@ -4119,6 +4122,7 @@ export interface LiveSalarySheetResponse {
   payment_modes: Array<{ id: string; name: string; code: string; is_default: boolean }>;
   totals: Record<string, number>;
   employee_count: number;
+  custom_date_range_count?: number;
   rows: LiveSalarySheetRow[];
 }
 
@@ -4249,6 +4253,37 @@ export async function updateSalaryDraftLine(data: {
   mode_of_payment?: string;
 }): Promise<{ success: boolean }> {
   const resp = await axios.post(`${API_BASE}/salary-sheets/update-draft/`, data, getAuthHeaders());
+  return resp.data;
+}
+
+export async function setSalaryCustomDateRange(data: {
+  month: string;
+  employee_ids: string[];
+  period_start: string;
+  period_end: string;
+}): Promise<{
+  success: boolean;
+  month: string;
+  period_start: string;
+  period_end: string;
+  days_in_range: number;
+  updated_count: number;
+  skipped_paid_count: number;
+}> {
+  const resp = await axios.post(`${API_BASE}/salary-sheets/set-custom-date-range/`, data, getAuthHeaders());
+  return resp.data;
+}
+
+export async function clearSalaryCustomDateRange(data: {
+  month: string;
+  employee_ids: string[];
+}): Promise<{
+  success: boolean;
+  month: string;
+  cleared_count: number;
+  skipped_paid_count: number;
+}> {
+  const resp = await axios.post(`${API_BASE}/salary-sheets/clear-custom-date-range/`, data, getAuthHeaders());
   return resp.data;
 }
 

@@ -290,90 +290,39 @@ class SalarySheetService:
         return loc_by_name.get(nm)
 
     @classmethod
-    def build_live_salary_sheet_preview(cls, company, month_param: Optional[str] = None) -> Dict[str, Any]:
-        from hrm.models import (
-            Employee, EmployeeSalaryAssignment, CompanyPayrollPolicy,
-            OvertimeRecord, OvertimeStatus, OvertimeType
-        )
-        from operations.models import (
-            DailyDutyPay, DutyType, Deployment,
-            PayrollAddition, PayrollAdditionFrequency,
-            PayrollDeduction, PayrollDeductionType, PayrollDeductionFrequency
-        )
-        from finance.models import (
-            FinancePaymentMode, EmployeePayrollPreference,
-            MonthlyPayrollDraftInput, SalarySheet,
-            EmployeeAdvance, AdvanceStatus, AdvanceRecoveryMethod
-        )
+    def _parse_draft_date_range(cls, notes: Optional[str]) -> Optional[Tuple[date, date]]:
+        import re
+        if not notes:
+            return None
+        m = re.search(r'\[DATE_RANGE:(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})\]', str(notes))
+        if not m:
+            return None
+        try:
+            s_dt = date.fromisoformat(m.group(1))
+            e_dt = date.fromisoformat(m.group(2))
+            if e_dt < s_dt:
+                return None
+            return (s_dt, e_dt)
+        except Exception:
+            return None
 
-        (
-            selected_month, current_month, previous_month, available_months,
-            period_start, period_end, days_in_month
-        ) = cls.resolve_month_context(company, month_param)
+    @classmethod
+    def _apply_draft_date_range_tag(
+        cls,
+        notes: Optional[str],
+        start_dt: Optional[date],
+        end_dt: Optional[date],
+    ) -> str:
+        import re
+        cleaned = re.sub(r'\s*\[DATE_RANGE:\d{4}-\d{2}-\d{2}:\d{4}-\d{2}-\d{2}\]', '', str(notes or '')).strip()
+        if start_dt and end_dt:
+            tag = f"[DATE_RANGE:{start_dt.isoformat()}:{end_dt.isoformat()}]"
+            return f"{cleaned} {tag}".strip()
+        return cleaned
 
-        crm_rules = cls.get_crm_costing_rules(company)
-        branding = cls.get_company_branding(company)
-        loc_by_key, loc_by_name = cls._build_location_lookup(company)
-        payment_modes = list(
-
-            FinancePaymentMode.objects.filter(company=company, is_active=True, is_deleted=False)
-            .order_by('-is_default', 'name')
-        )
-        default_mode_obj = next((m for m in payment_modes if m.is_default), payment_modes[0] if payment_modes else None)
-        default_mode_name = default_mode_obj.name if default_mode_obj else 'Cash'
-
-        existing_sheet = SalarySheet.objects.filter(
-            company=company, month=selected_month, is_deleted=False
-        ).first()
-        existing_sheet_lines_by_emp = {}
-        if existing_sheet:
-            for sln in SalarySheetLine.objects.filter(
-                salary_sheet=existing_sheet, is_deleted=False
-            ).values('employee_id', 'payment_status', 'is_stop_payment', 'partial_paid_days', 'partial_paid_amount', 'is_fnf_settled', 'fnf_settlement_number', 'fnf_paid_amount'):
-                existing_sheet_lines_by_emp[str(sln['employee_id'])] = sln
-
-        # Check completed Full & Final Settlements covering selected_month
-        from hrm.models import FullAndFinalSettlement
-        fnf_by_emp = {}
-        for fnf in FullAndFinalSettlement.objects.filter(
-            company=company, status='COMPLETED', is_deleted=False
-        ).order_by('-processed_at', '-created_at'):
-            feid = str(fnf.employee_id)
-            if feid in fnf_by_emp:
-                continue
-            bj = fnf.breakdown_json or {}
-            settled_months = set(bj.get('settled_months') or [])
-            if not settled_months:
-                settled_months = {
-                    m.get('month') for m in (bj.get('unpaid_months') or [])
-                    if isinstance(m, dict) and m.get('month')
-                }
-            if fnf.date_of_discharge and fnf.date_of_discharge.strftime('%Y-%m') == selected_month:
-                if selected_month in settled_months or (
-                    Decimal(str(fnf.net_salary or 0)) != Decimal('0') or Decimal(str(fnf.present_days or 0)) > 0
-                ):
-                    settled_months.add(selected_month)
-            if selected_month in settled_months:
-                fnf_by_emp[feid] = {
-                    'fnf': fnf,
-                    'settled_months': sorted(settled_months),
-                }
-
-        # 1. Gather all DailyDutyPay rows for this month
-        dp_rows = list(
-            DailyDutyPay.objects.filter(
-                company=company, duty_date__gte=period_start, duty_date__lte=period_end, is_deleted=False
-            ).values(
-                'employee_id', 'site_id', 'site__name', 'site__crm_entity_id',
-                'client_id', 'duty_type', 'attendance_status',
-                'payable_amount', 'daily_payable_rate', 'duty_date'
-            )
-        )
-
-        emp_stats: Dict[str, Dict[str, Any]] = {}
-        # emp_id -> site_key -> {'site_id', 'site_name', 'crm_entity_id', 'regular': Decimal, 'ot': Decimal}
-        emp_site_shifts: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
-
+    @classmethod
+    def _accumulate_duty_pay_rows(cls, dp_rows, emp_stats: Dict[str, Dict[str, Any]], emp_site_shifts: Dict[str, Dict[str, Dict[str, Any]]]) -> None:
+        from operations.models import DutyType
         for dp in dp_rows:
             eid = str(dp['employee_id'])
             st = emp_stats.get(eid)
@@ -495,6 +444,121 @@ class SalarySheetService:
                 s_entry['regular_shifts'] += reg_inc
                 s_entry['ot_shifts'] += ot_inc
 
+    @classmethod
+    def build_live_salary_sheet_preview(cls, company, month_param: Optional[str] = None) -> Dict[str, Any]:
+        from hrm.models import (
+            Employee, EmployeeSalaryAssignment, CompanyPayrollPolicy,
+            OvertimeRecord, OvertimeStatus, OvertimeType
+        )
+        from operations.models import (
+            DailyDutyPay, DutyType, Deployment,
+            PayrollAddition, PayrollAdditionFrequency,
+            PayrollDeduction, PayrollDeductionType, PayrollDeductionFrequency
+        )
+        from finance.models import (
+            FinancePaymentMode, EmployeePayrollPreference,
+            MonthlyPayrollDraftInput, SalarySheet,
+            EmployeeAdvance, AdvanceStatus, AdvanceRecoveryMethod
+        )
+
+        (
+            selected_month, current_month, previous_month, available_months,
+            period_start, period_end, days_in_month
+        ) = cls.resolve_month_context(company, month_param)
+
+        crm_rules = cls.get_crm_costing_rules(company)
+        branding = cls.get_company_branding(company)
+        loc_by_key, loc_by_name = cls._build_location_lookup(company)
+        payment_modes = list(
+
+            FinancePaymentMode.objects.filter(company=company, is_active=True, is_deleted=False)
+            .order_by('-is_default', 'name')
+        )
+        default_mode_obj = next((m for m in payment_modes if m.is_default), payment_modes[0] if payment_modes else None)
+        default_mode_name = default_mode_obj.name if default_mode_obj else 'Cash'
+
+        existing_sheet = SalarySheet.objects.filter(
+            company=company, month=selected_month, is_deleted=False
+        ).first()
+        existing_sheet_lines_by_emp = {}
+        if existing_sheet:
+            for sln in SalarySheetLine.objects.filter(
+                salary_sheet=existing_sheet, is_deleted=False
+            ).values('employee_id', 'payment_status', 'is_stop_payment', 'partial_paid_days', 'partial_paid_amount', 'is_fnf_settled', 'fnf_settlement_number', 'fnf_paid_amount'):
+                existing_sheet_lines_by_emp[str(sln['employee_id'])] = sln
+
+        # Check completed Full & Final Settlements covering selected_month
+        from hrm.models import FullAndFinalSettlement
+        fnf_by_emp = {}
+        for fnf in FullAndFinalSettlement.objects.filter(
+            company=company, status='COMPLETED', is_deleted=False
+        ).order_by('-processed_at', '-created_at'):
+            feid = str(fnf.employee_id)
+            if feid in fnf_by_emp:
+                continue
+            bj = fnf.breakdown_json or {}
+            settled_months = set(bj.get('settled_months') or [])
+            if not settled_months:
+                settled_months = {
+                    m.get('month') for m in (bj.get('unpaid_months') or [])
+                    if isinstance(m, dict) and m.get('month')
+                }
+            if fnf.date_of_discharge and fnf.date_of_discharge.strftime('%Y-%m') == selected_month:
+                if selected_month in settled_months or (
+                    Decimal(str(fnf.net_salary or 0)) != Decimal('0') or Decimal(str(fnf.present_days or 0)) > 0
+                ):
+                    settled_months.add(selected_month)
+            if selected_month in settled_months:
+                fnf_by_emp[feid] = {
+                    'fnf': fnf,
+                    'settled_months': sorted(settled_months),
+                }
+
+        # Pre-load any per-employee custom attendance date ranges stored on MonthlyPayrollDraftInput.notes
+        custom_ranges_by_emp: Dict[str, Tuple[date, date]] = {}
+        custom_range_groups: Dict[Tuple[date, date], List[str]] = defaultdict(list)
+        for d_eid, d_notes in MonthlyPayrollDraftInput.objects.filter(
+            company=company, month=selected_month, is_deleted=False, notes__contains='[DATE_RANGE:'
+        ).values_list('employee_id', 'notes'):
+            parsed_rng = cls._parse_draft_date_range(d_notes)
+            if parsed_rng:
+                deid_str = str(d_eid)
+                custom_ranges_by_emp[deid_str] = parsed_rng
+                custom_range_groups[parsed_rng].append(deid_str)
+
+        # 1. Gather all DailyDutyPay rows for default month (excluding employees with custom date ranges)
+        dp_qs = DailyDutyPay.objects.filter(
+            company=company, duty_date__gte=period_start, duty_date__lte=period_end, is_deleted=False
+        )
+        if custom_ranges_by_emp:
+            dp_qs = dp_qs.exclude(employee_id__in=list(custom_ranges_by_emp.keys()))
+        dp_rows = list(
+            dp_qs.values(
+                'employee_id', 'site_id', 'site__name', 'site__crm_entity_id',
+                'client_id', 'duty_type', 'attendance_status',
+                'payable_amount', 'daily_payable_rate', 'duty_date'
+            )
+        )
+
+        emp_stats: Dict[str, Dict[str, Any]] = {}
+        # emp_id -> site_key -> {'site_id', 'site_name', 'crm_entity_id', 'regular': Decimal, 'ot': Decimal}
+        emp_site_shifts: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
+        cls._accumulate_duty_pay_rows(dp_rows, emp_stats, emp_site_shifts)
+
+        # 1B. Gather DailyDutyPay strictly within each custom date range group (batched per unique range)
+        for (c_start, c_end), c_eids in custom_range_groups.items():
+            c_dp_rows = list(
+                DailyDutyPay.objects.filter(
+                    company=company, employee_id__in=c_eids,
+                    duty_date__gte=c_start, duty_date__lte=c_end, is_deleted=False
+                ).values(
+                    'employee_id', 'site_id', 'site__name', 'site__crm_entity_id',
+                    'client_id', 'duty_type', 'attendance_status',
+                    'payable_amount', 'daily_payable_rate', 'duty_date'
+                )
+            )
+            cls._accumulate_duty_pay_rows(c_dp_rows, emp_stats, emp_site_shifts)
+
         # Also check employees who have HR doc charges explicitly scheduled for this month or approved deductions/additions
         doc_charge_emp_ids = set(
             str(eid) for eid in Employee.objects.filter(
@@ -516,7 +580,7 @@ class SalarySheetService:
                     'crm_entity_id': str(d_cid or ''),
                 }
 
-        all_emp_ids = list(set(emp_stats.keys()) | doc_charge_emp_ids)
+        all_emp_ids = list(set(emp_stats.keys()) | doc_charge_emp_ids | set(custom_ranges_by_emp.keys()))
         # Monthly Salary Sheet in Finance is strictly for Direct staff (Guards).
         # Indirect staff salary sheets come exclusively from HR -> Staff Salary Sheet (Indirect).
         employees_map = {
@@ -537,7 +601,7 @@ class SalarySheetService:
             ).select_related('payment_mode')
         }
 
-        # Active Salary Assignments
+        # Active Salary Assignments (respect per-employee effective period_end for custom date range guards)
         sa_by_emp = {}
         sa_fallback = {}
         for sa in EmployeeSalaryAssignment.objects.filter(
@@ -546,55 +610,93 @@ class SalarySheetService:
             seid = str(sa.employee_id)
             if seid not in sa_fallback:
                 sa_fallback[seid] = sa
-            if sa.effective_from <= period_end and (sa.effective_to is None or sa.effective_to >= period_end):
+            eff_end = custom_ranges_by_emp[seid][1] if seid in custom_ranges_by_emp else period_end
+            if sa.effective_from <= eff_end and (sa.effective_to is None or sa.effective_to >= eff_end):
                 if seid not in sa_by_emp:
                     sa_by_emp[seid] = sa
         for seid, sa in sa_fallback.items():
             if seid not in sa_by_emp:
                 sa_by_emp[seid] = sa
 
-        # Approved OvertimeRecord + PayrollAddition
+        # Approved OvertimeRecord + PayrollAddition (batched separately for custom date ranges)
         policy = CompanyPayrollPolicy.objects.filter(company=company, is_active=True).first()
+        default_emp_ids = [eid for eid in all_emp_ids if eid not in custom_ranges_by_emp]
         overtimes_by_emp = defaultdict(list)
-        for ot in OvertimeRecord.objects.filter(
-            company=company, employee_id__in=all_emp_ids,
-            date__gte=period_start, date__lte=period_end,
-            status=OvertimeStatus.APPROVED, is_deleted=False
-        ):
-            overtimes_by_emp[str(ot.employee_id)].append(ot)
+        if default_emp_ids:
+            for ot in OvertimeRecord.objects.filter(
+                company=company, employee_id__in=default_emp_ids,
+                date__gte=period_start, date__lte=period_end,
+                status=OvertimeStatus.APPROVED, is_deleted=False
+            ):
+                overtimes_by_emp[str(ot.employee_id)].append(ot)
+        for (c_start, c_end), c_eids in custom_range_groups.items():
+            for ot in OvertimeRecord.objects.filter(
+                company=company, employee_id__in=c_eids,
+                date__gte=c_start, date__lte=c_end,
+                status=OvertimeStatus.APPROVED, is_deleted=False
+            ):
+                overtimes_by_emp[str(ot.employee_id)].append(ot)
 
         additions_by_emp = defaultdict(Decimal)
-        for add in PayrollAddition.objects.filter(
-            company=company, employee_id__in=all_emp_ids,
-            is_active=True, is_approved=True, is_deleted=False
-        ).filter(
-            (Q(frequency=PayrollAdditionFrequency.ONE_TIME) & Q(effective_date__gte=period_start) & Q(effective_date__lte=period_end)) |
-            (Q(frequency=PayrollAdditionFrequency.RECURRING) & Q(effective_from__lte=period_end) & (Q(effective_to__isnull=True) | Q(effective_to__gte=period_start)))
-        ).values('employee_id', 'amount'):
-            additions_by_emp[str(add['employee_id'])] += _q2(add['amount'])
+        if default_emp_ids:
+            for add in PayrollAddition.objects.filter(
+                company=company, employee_id__in=default_emp_ids,
+                is_active=True, is_approved=True, is_deleted=False
+            ).filter(
+                (Q(frequency=PayrollAdditionFrequency.ONE_TIME) & Q(effective_date__gte=period_start) & Q(effective_date__lte=period_end)) |
+                (Q(frequency=PayrollAdditionFrequency.RECURRING) & Q(effective_from__lte=period_end) & (Q(effective_to__isnull=True) | Q(effective_to__gte=period_start)))
+            ).values('employee_id', 'amount'):
+                additions_by_emp[str(add['employee_id'])] += _q2(add['amount'])
+        for (c_start, c_end), c_eids in custom_range_groups.items():
+            for add in PayrollAddition.objects.filter(
+                company=company, employee_id__in=c_eids,
+                is_active=True, is_approved=True, is_deleted=False
+            ).filter(
+                (Q(frequency=PayrollAdditionFrequency.ONE_TIME) & Q(effective_date__gte=c_start) & Q(effective_date__lte=c_end)) |
+                (Q(frequency=PayrollAdditionFrequency.RECURRING) & Q(effective_from__lte=c_end) & (Q(effective_to__isnull=True) | Q(effective_to__gte=c_start)))
+            ).values('employee_id', 'amount'):
+                additions_by_emp[str(add['employee_id'])] += _q2(add['amount'])
 
         # Fine & Other Deductions
         fine_ded_by_emp = defaultdict(Decimal)
         other_ded_by_emp = defaultdict(Decimal)
         adv_explicit_by_emp = defaultdict(Decimal)
-        for ded in PayrollDeduction.objects.filter(
-            company=company, employee_id__in=all_emp_ids,
-            is_active=True, is_approved=True, is_deleted=False
-        ).filter(
-            (Q(frequency=PayrollDeductionFrequency.ONE_TIME) & Q(effective_date__gte=period_start) & Q(effective_date__lte=period_end)) |
-            (Q(frequency=PayrollDeductionFrequency.RECURRING) & Q(effective_from__lte=period_end) & (Q(effective_to__isnull=True) | Q(effective_to__gte=period_start)))
-        ).values('employee_id', 'deduction_type', 'amount'):
-            deid = str(ded['employee_id'])
-            dtype = ded['deduction_type']
-            damt = _q2(ded['amount'])
-            if dtype == PayrollDeductionType.ADVANCE_RECOVERY:
-                adv_explicit_by_emp[deid] += damt
-            elif dtype == 'FINE':
-                fine_ded_by_emp[deid] += damt
-            else:
-                other_ded_by_emp[deid] += damt
+        if default_emp_ids:
+            for ded in PayrollDeduction.objects.filter(
+                company=company, employee_id__in=default_emp_ids,
+                is_active=True, is_approved=True, is_deleted=False
+            ).filter(
+                (Q(frequency=PayrollDeductionFrequency.ONE_TIME) & Q(effective_date__gte=period_start) & Q(effective_date__lte=period_end)) |
+                (Q(frequency=PayrollDeductionFrequency.RECURRING) & Q(effective_from__lte=period_end) & (Q(effective_to__isnull=True) | Q(effective_to__gte=period_start)))
+            ).values('employee_id', 'deduction_type', 'amount'):
+                deid = str(ded['employee_id'])
+                dtype = ded['deduction_type']
+                damt = _q2(ded['amount'])
+                if dtype == PayrollDeductionType.ADVANCE_RECOVERY:
+                    adv_explicit_by_emp[deid] += damt
+                elif dtype == 'FINE':
+                    fine_ded_by_emp[deid] += damt
+                else:
+                    other_ded_by_emp[deid] += damt
+        for (c_start, c_end), c_eids in custom_range_groups.items():
+            for ded in PayrollDeduction.objects.filter(
+                company=company, employee_id__in=c_eids,
+                is_active=True, is_approved=True, is_deleted=False
+            ).filter(
+                (Q(frequency=PayrollDeductionFrequency.ONE_TIME) & Q(effective_date__gte=c_start) & Q(effective_date__lte=c_end)) |
+                (Q(frequency=PayrollDeductionFrequency.RECURRING) & Q(effective_from__lte=c_end) & (Q(effective_to__isnull=True) | Q(effective_to__gte=c_start)))
+            ).values('employee_id', 'deduction_type', 'amount'):
+                deid = str(ded['employee_id'])
+                dtype = ded['deduction_type']
+                damt = _q2(ded['amount'])
+                if dtype == PayrollDeductionType.ADVANCE_RECOVERY:
+                    adv_explicit_by_emp[deid] += damt
+                elif dtype == 'FINE':
+                    fine_ded_by_emp[deid] += damt
+                else:
+                    other_ded_by_emp[deid] += damt
 
-        # Advances (Paid and due on or before period_end)
+        # Advances (Paid and due on or before employee's effective period_end)
         auto_adv_by_emp = defaultdict(Decimal)
         outstanding_adv_by_emp = defaultdict(Decimal)
         for adv in EmployeeAdvance.objects.filter(
@@ -608,10 +710,11 @@ class SalarySheetService:
             bal = _q2(adv['outstanding_balance'])
             outstanding_adv_by_emp[aeid] += bal
             due_date = adv['expected_settlement_date'] or adv['advance_date']
+            eff_end = custom_ranges_by_emp[aeid][1] if aeid in custom_ranges_by_emp else period_end
             if (
                 adv['payroll_deduction_ready']
                 and adv['recovery_method'] in (AdvanceRecoveryMethod.PAYROLL_DEDUCTION, AdvanceRecoveryMethod.MIXED)
-                and (due_date is None or due_date <= period_end)
+                and (due_date is None or due_date <= eff_end)
             ):
                 auto_adv_by_emp[aeid] += bal
 
@@ -639,12 +742,18 @@ class SalarySheetService:
             paid_shifts = st['paid_shifts']
             ot_shifts = st['ot_shifts']
 
+            custom_rng = custom_ranges_by_emp.get(eid)
+            has_custom_range = custom_rng is not None
+            emp_period_start = custom_rng[0] if custom_rng else period_start
+            emp_period_end = custom_rng[1] if custom_rng else period_end
+            emp_total_days = max(1, (emp_period_end - emp_period_start).days + 1) if custom_rng else days_in_month
+
             # Basic Salary resolution
             sa = sa_by_emp.get(eid)
             basic_salary = _round_pkr(sa.base_salary) if (sa and sa.base_salary and sa.base_salary > 0) else Decimal('0')
             if basic_salary <= 0 and st['daily_rates']:
                 avg_daily = sum(st['daily_rates']) / Decimal(len(st['daily_rates']))
-                basic_salary = _round_pkr(avg_daily * Decimal(days_in_month))
+                basic_salary = _round_pkr(avg_daily * Decimal(emp_total_days))
 
             # Locations Worked & Location-Wise Costing Rules (EOBI / Admin / Insurance / Food Allowance)
             worked_sites = list(emp_site_shifts.get(eid, {}).values())
@@ -726,13 +835,13 @@ class SalarySheetService:
             # Total Salary = Basic Salary + Food Allowance
             total_salary = basic_salary + food_allowance
 
-            # Prorated Salary = Total Salary if paid_shifts >= total_shifts, else round((Total Salary / total_shifts) * paid_shifts)
+            # Prorated Salary = Total Salary if paid_shifts == total_shifts, else round((Total Salary / total_shifts) * paid_shifts)
             if paid_shifts <= 0:
                 prorated_salary = Decimal('0')
-            elif paid_shifts == Decimal(days_in_month):
+            elif paid_shifts == Decimal(emp_total_days):
                 prorated_salary = total_salary
             else:
-                prorated_salary = _round_pkr((total_salary / Decimal(days_in_month)) * paid_shifts)
+                prorated_salary = _round_pkr((total_salary / Decimal(emp_total_days)) * paid_shifts)
 
             # Overtime Payable (Muster OT + Approved OvertimeRecord + PayrollAddition)
             ot_record_amt = Decimal('0.00')
@@ -829,7 +938,7 @@ class SalarySheetService:
             if fnf_obj and fnf_obj.date_of_discharge:
                 post_disch_days = DailyDutyPay.objects.filter(
                     company=company, employee_id=eid, is_deleted=False,
-                    duty_date__gte=period_start, duty_date__lte=period_end,
+                    duty_date__gte=emp_period_start, duty_date__lte=emp_period_end,
                     duty_date__gt=fnf_obj.date_of_discharge,
                 ).exclude(attendance_status__in=list(cls.ABSENT_STATUSES)).count()
 
@@ -844,7 +953,10 @@ class SalarySheetService:
                 'basic_salary': float(basic_salary),
                 'food_allowance': float(food_allowance),
                 'total_salary': float(total_salary),
-                'total_shifts': days_in_month,
+                'total_shifts': emp_total_days,
+                'has_custom_date_range': has_custom_range,
+                'custom_period_start': emp_period_start.isoformat() if has_custom_range else None,
+                'custom_period_end': emp_period_end.isoformat() if has_custom_range else None,
                 'paid_shifts': float(paid_shifts),
                 'overtime_shifts': float(ot_shifts),
                 'prorated_salary': float(prorated_salary),
@@ -933,7 +1045,126 @@ class SalarySheetService:
             ],
             'totals': {k: float(v) for k, v in totals.items()},
             'employee_count': len(rows),
+            'custom_date_range_count': len(custom_ranges_by_emp),
             'rows': rows,
+        }
+
+    @classmethod
+    @transaction.atomic
+    def set_custom_date_range_for_employees(
+        cls,
+        company,
+        user,
+        month_param: str,
+        employee_ids: List[str],
+        period_start_str: str,
+        period_end_str: str,
+    ) -> Dict[str, Any]:
+        """
+        Applies a custom attendance/payroll calculation date range ONLY to the selected
+        employees for a given payroll month (stored in MonthlyPayrollDraftInput.notes with
+        zero schema migrations). Already-PAID lines in an existing sheet are skipped.
+        """
+        from hrm.models import Employee
+        from finance.models import MonthlyPayrollDraftInput, SalarySheet, SalarySheetLine
+
+        month = (month_param or '').strip()
+        if not month or len(month) != 7:
+            raise ValidationError("Valid payroll month (YYYY-MM) is required.")
+        if not employee_ids or not isinstance(employee_ids, list):
+            raise ValidationError("Please select at least one employee.")
+        try:
+            start_dt = date.fromisoformat(str(period_start_str).strip()[:10])
+            end_dt = date.fromisoformat(str(period_end_str).strip()[:10])
+        except Exception:
+            raise ValidationError("Invalid start or end date. Expected YYYY-MM-DD.")
+        if end_dt < start_dt:
+            raise ValidationError("End Date cannot be earlier than Start Date.")
+
+        valid_emps = list(Employee.objects.filter(
+            company=company, id__in=[str(x) for x in employee_ids], is_deleted=False
+        ))
+        if not valid_emps:
+            raise ValidationError("No matching employees found for this company.")
+
+        existing_sheet = SalarySheet.objects.filter(company=company, month=month, is_deleted=False).first()
+        paid_eids = set()
+        if existing_sheet:
+            paid_eids = {
+                str(eid) for eid in SalarySheetLine.objects.filter(
+                    salary_sheet=existing_sheet, payment_status='PAID', is_deleted=False
+                ).values_list('employee_id', flat=True)
+            }
+
+        updated_count = 0
+        skipped_paid_count = 0
+        for emp in valid_emps:
+            if str(emp.id) in paid_eids:
+                skipped_paid_count += 1
+                continue
+            draft, _ = MonthlyPayrollDraftInput.objects.get_or_create(
+                company=company, employee=emp, month=month, defaults={'is_deleted': False}
+            )
+            draft.notes = cls._apply_draft_date_range_tag(draft.notes, start_dt, end_dt)
+            draft.save(update_fields=['notes', 'updated_at'])
+            updated_count += 1
+
+        return {
+            'success': True,
+            'month': month,
+            'period_start': start_dt.isoformat(),
+            'period_end': end_dt.isoformat(),
+            'days_in_range': (end_dt - start_dt).days + 1,
+            'updated_count': updated_count,
+            'skipped_paid_count': skipped_paid_count,
+        }
+
+    @classmethod
+    @transaction.atomic
+    def clear_custom_date_range_for_employees(
+        cls,
+        company,
+        user,
+        month_param: str,
+        employee_ids: List[str],
+    ) -> Dict[str, Any]:
+        """
+        Resets selected employees back to the default full-month calculation period.
+        """
+        from finance.models import MonthlyPayrollDraftInput, SalarySheet, SalarySheetLine
+
+        month = (month_param or '').strip()
+        if not month or not employee_ids or not isinstance(employee_ids, list):
+            raise ValidationError("month and employee_ids are required.")
+
+        existing_sheet = SalarySheet.objects.filter(company=company, month=month, is_deleted=False).first()
+        paid_eids = set()
+        if existing_sheet:
+            paid_eids = {
+                str(eid) for eid in SalarySheetLine.objects.filter(
+                    salary_sheet=existing_sheet, payment_status='PAID', is_deleted=False
+                ).values_list('employee_id', flat=True)
+            }
+
+        cleared_count = 0
+        skipped_paid_count = 0
+        for draft in MonthlyPayrollDraftInput.objects.filter(
+            company=company, month=month, employee_id__in=[str(x) for x in employee_ids], is_deleted=False
+        ):
+            if str(draft.employee_id) in paid_eids:
+                skipped_paid_count += 1
+                continue
+            new_notes = cls._apply_draft_date_range_tag(draft.notes, None, None)
+            if new_notes != (draft.notes or ''):
+                draft.notes = new_notes
+                draft.save(update_fields=['notes', 'updated_at'])
+                cleared_count += 1
+
+        return {
+            'success': True,
+            'month': month,
+            'cleared_count': cleared_count,
+            'skipped_paid_count': skipped_paid_count,
         }
 
     @classmethod
@@ -1193,6 +1424,19 @@ class SalarySheetService:
         if user:
             prepared_by_name = (user.get_full_name() or '').strip() or getattr(user, 'username', '') or getattr(user, 'email', '')
 
+        custom_date_ranges_snap = {
+            str(r['employee_id']): {
+                'start': r['custom_period_start'],
+                'end': r['custom_period_end'],
+                'days': int(r['total_shifts']),
+            }
+            for r in preview['rows']
+            if r.get('has_custom_date_range') and r.get('custom_period_start') and r.get('custom_period_end')
+        }
+        rules_snap = dict(preview['crm_rules'] or {})
+        if custom_date_ranges_snap:
+            rules_snap['custom_date_ranges'] = custom_date_ranges_snap
+
         sheet = SalarySheet.objects.create(
             company=company,
             month=selected_month,
@@ -1204,7 +1448,7 @@ class SalarySheetService:
             prepared_by=user,
             prepared_by_name=prepared_by_name,
             total_employees=len(preview['rows']),
-            crm_rules_snapshot=preview['crm_rules'],
+            crm_rules_snapshot=rules_snap,
             notes=notes or '',
         )
 
@@ -1232,17 +1476,26 @@ class SalarySheetService:
         cls._recalculate_sheet_totals_and_status(sheet, created_lines)
 
         # Sync AdvanceSheetLines as CLEARED where this SalarySheet deducted advances
+        # (respecting each employee's custom period_end if set!)
         from finance.models import AdvanceSheetLine
         now_clear_ts = timezone.now()
-        deducted_emp_ids = [row['employee_id'] for row in preview['rows'] if Decimal(str(row['advance_amount'])) > 0]
-        if deducted_emp_ids:
+        deducted_by_end: Dict[date, List[str]] = defaultdict(list)
+        for row in preview['rows']:
+            if Decimal(str(row['advance_amount'])) > 0:
+                eff_end = (
+                    date.fromisoformat(row['custom_period_end'])
+                    if row.get('has_custom_date_range') and row.get('custom_period_end')
+                    else sheet.period_end
+                )
+                deducted_by_end[eff_end].append(row['employee_id'])
+        for eff_end, eids_grp in deducted_by_end.items():
             AdvanceSheetLine.objects.filter(
                 company=company,
-                employee_id__in=deducted_emp_ids,
+                employee_id__in=eids_grp,
                 payment_status='PAID',
                 deduction_status='NOT_DEDUCTED',
                 advance_sheet__sheet_scope='DIRECT',
-                advance_sheet__period_end__lte=sheet.period_end,
+                advance_sheet__period_end__lte=eff_end,
                 is_deleted=False,
             ).update(
                 deduction_status='CLEARED',
@@ -1374,7 +1627,26 @@ class SalarySheetService:
             created_new = SalarySheetLine.objects.bulk_create(lines_to_create, batch_size=500)
             final_lines.extend(created_new)
 
-        sheet.crm_rules_snapshot = preview['crm_rules']
+        upd_custom_ranges = {
+            str(r['employee_id']): {
+                'start': r['custom_period_start'],
+                'end': r['custom_period_end'],
+                'days': int(r['total_shifts']),
+            }
+            for r in preview['rows']
+            if r.get('has_custom_date_range') and r.get('custom_period_start') and r.get('custom_period_end')
+        }
+        prev_rules_snap = sheet.crm_rules_snapshot if isinstance(sheet.crm_rules_snapshot, dict) else {}
+        merged_rules_snap = dict(preview['crm_rules'] or {})
+        merged_custom_ranges = {}
+        if isinstance(prev_rules_snap.get('custom_date_ranges'), dict):
+            for k, v in prev_rules_snap['custom_date_ranges'].items():
+                if k in paid_lines_by_emp:
+                    merged_custom_ranges[k] = v
+        merged_custom_ranges.update(upd_custom_ranges)
+        if merged_custom_ranges:
+            merged_rules_snap['custom_date_ranges'] = merged_custom_ranges
+        sheet.crm_rules_snapshot = merged_rules_snap
         sheet.days_in_month = preview['days_in_month']
         if notes is not None:
             sheet.notes = notes
@@ -1392,19 +1664,20 @@ class SalarySheetService:
         )
 
         now_clear_ts = timezone.now()
-        deducted_unpaid_eids = [
-            str(ln.employee_id)
-            for ln in final_lines
-            if ln.payment_status != 'PAID' and Decimal(str(ln.advance_amount or 0)) > 0
-        ]
-        if deducted_unpaid_eids:
+        deducted_by_end: Dict[date, List[str]] = defaultdict(list)
+        for ln in final_lines:
+            if ln.payment_status != 'PAID' and Decimal(str(ln.advance_amount or 0)) > 0:
+                c_meta = merged_custom_ranges.get(str(ln.employee_id))
+                eff_end = date.fromisoformat(c_meta['end']) if (c_meta and c_meta.get('end')) else sheet.period_end
+                deducted_by_end[eff_end].append(str(ln.employee_id))
+        for eff_end, eids_grp in deducted_by_end.items():
             AdvanceSheetLine.objects.filter(
                 company=company,
-                employee_id__in=deducted_unpaid_eids,
+                employee_id__in=eids_grp,
                 payment_status='PAID',
                 deduction_status='NOT_DEDUCTED',
                 advance_sheet__sheet_scope='DIRECT',
-                advance_sheet__period_end__lte=sheet.period_end,
+                advance_sheet__period_end__lte=eff_end,
                 is_deleted=False,
             ).update(
                 deduction_status='CLEARED',
