@@ -340,10 +340,18 @@ class TreasuryService:
                 'account_type': acc.account_type,
                 'account_type_display': acc.get_account_type_display(),
                 'bank_name': acc.bank_name,
+                'branch_name': acc.branch_name,
                 'account_number': acc.account_number,
+                'iban': acc.iban,
+                'chart_of_account': str(acc.chart_of_account_id) if acc.chart_of_account_id else None,
+                'chart_of_account_code': acc.chart_of_account.account_code if acc.chart_of_account_id else '',
+                'chart_of_account_name': acc.chart_of_account.account_name if acc.chart_of_account_id else '',
+                'opening_balance': float(acc.opening_balance or Decimal('0.00')),
                 'current_balance': float(bal),
                 'currency': acc.currency.code if acc.currency else 'PKR',
+                'currency_id': str(acc.currency_id) if acc.currency_id else None,
                 'is_opening_balance_locked': acc.is_opening_balance_locked,
+                'is_active': bool(acc.is_active),
             })
 
         total_liquidity = bank_total + cash_total + petty_cash_total + wallet_total

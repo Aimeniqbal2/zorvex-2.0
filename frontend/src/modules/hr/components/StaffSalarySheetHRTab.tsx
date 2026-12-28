@@ -25,6 +25,8 @@ interface StaffSheetRow {
     absent_days: number;
     arrears_amount: number;
     auto_arrears_amount: number;
+    auto_duty_shifts?: number;
+    auto_duty_overtime?: number;
     overtime_payable: number;
     finance_additions: number;
     gross_salary_payable: number;
@@ -278,6 +280,11 @@ export const StaffSalarySheetHRTab: React.FC = () => {
                                     </td>
                                     <td style={{ ...tdStyle, padding: '3px' }}>
                                         <input type="number" disabled={locked} value={r.overtime_payable || ''} placeholder="0" onChange={(e) => updateRowField(r.employee_id, 'overtime_payable', e.target.value)} style={{ width: '68px', padding: '2px 4px', textAlign: 'right', border: '1px solid #0284c7', borderRadius: '4px', fontSize: '11px', background: '#f0f9ff' }} />
+                                        {(r.auto_duty_shifts || 0) > 0 && (
+                                            <div style={{ fontSize: '9px', color: '#0369a1', fontWeight: 600, marginTop: '2px', whiteSpace: 'nowrap' }} title="Auto-calculated from Monthly Duty Muster (Rs 1,000 per Present / duty)">
+                                                {r.auto_duty_shifts} duty &times; 1,000
+                                            </div>
+                                        )}
                                     </td>
                                     <td style={{ ...tdStyle, fontWeight: 800, color: '#1d4ed8' }}>{fmt(r.gross_salary_payable)}</td>
                                     <td style={tdStyle}>{fmt(r.advance_amount)}</td>

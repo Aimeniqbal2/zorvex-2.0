@@ -3892,6 +3892,9 @@ class ClientInvoiceViewSet(TenantModelViewSet):
         to_email = request.data.get('to_email')
         subject = request.data.get('subject')
         body_html = request.data.get('body_html')
+        bank_account_id = request.data.get('bank_account_id')
+        left_signature_id = request.data.get('left_signature_id')
+        right_signature_id = request.data.get('right_signature_id')
 
         sender = None
         if sender_id:
@@ -3905,7 +3908,10 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                 sender_identity=sender,
                 to_email=to_email,
                 subject=subject,
-                body_html=body_html
+                body_html=body_html,
+                bank_account_id=bank_account_id,
+                left_signature_id=left_signature_id,
+                right_signature_id=right_signature_id,
             )
             return Response({'success': True, 'detail': 'Invoice email dispatched successfully.', 'outbound_email_id': res.id, 'status': res.status}, status=status.HTTP_200_OK)
         except Exception as e:
@@ -3924,22 +3930,88 @@ class ClientInvoiceViewSet(TenantModelViewSet):
     def set_template_mode(self, request, pk=None):
         """
         POST /api/billing/client-invoices/{id}/set-template-mode/
-        Switches invoice between CASH ('INVOICE') and CHEQUE ('SALES TAX INVOICE') format.
-        For DRAFT invoices, recalculates charges/taxes so CASH has 0 tax & 0 service charges
-        (Services + Food Allowance * Strength only) while CHEQUE preserves full charges & tax.
+        Switches invoice between supported template formats:
+          - CASH ('INVOICE')
+          - CHEQUE ('SALES TAX INVOICE')
+          - TWO_PAGE_SUMMARY (2-Page Summary + Sales Tax Invoice; keeps tax/service charges like CHEQUE)
         """
         from decimal import Decimal
         from django.db import transaction
 
         invoice = self.get_object()
+        if invoice.status != ClientInvoiceStatus.DRAFT:
+            return Response(
+                {
+                    'error': (
+                        f"Invoice '{invoice.invoice_number}' is already approved/finalized ({invoice.status}). "
+                        "Its selected format and amounts are locked for Recovery. Revert to Draft first to make changes."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         mode = str(request.data.get('template_mode', 'CASH')).upper()
-        if mode not in ('CASH', 'CHEQUE'):
-            return Response({'error': 'template_mode must be CASH or CHEQUE.'}, status=status.HTTP_400_BAD_REQUEST)
+        allowed_modes = (
+            'CASH', 'CHEQUE', 'TWO_PAGE_SUMMARY',
+            'COMPACT_SERVICES_PO', 'COST_BREAKDOWN_MIN_WAGE',
+            'TWO_PAGE_SST_REIMBURSEMENT', 'TWO_PAGE_CORPORATE_REIMBURSABLE',
+        )
+        if mode not in allowed_modes:
+            return Response(
+                {'error': f"template_mode must be one of: {', '.join(allowed_modes)}."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
+        prev_fmt_match = re.search(
+            r'\[FMT:(CASH|CHEQUE|TWO_PAGE_SUMMARY|COMPACT_SERVICES_PO|COST_BREAKDOWN_MIN_WAGE|TWO_PAGE_SST_REIMBURSEMENT|TWO_PAGE_CORPORATE_REIMBURSABLE)\]',
+            invoice.notes or '',
+            re.IGNORECASE,
+        )
+        prev_mode = prev_fmt_match.group(1).upper() if prev_fmt_match else ('CHEQUE' if Decimal(str(invoice.tax_amount or 0)) > Decimal('0.00') else 'CASH')
+        prev_financial_mode = 'CASH' if prev_mode == 'CASH' else 'CHEQUE'
+
+        financial_mode = 'CASH' if mode == 'CASH' else 'CHEQUE'
         clean_notes = re.sub(r'\[FMT:[^\]]+\]', '', invoice.notes or '').strip()
+        if 'po_number' in request.data:
+            po_val = str(request.data.get('po_number') or '').strip()
+            clean_notes = re.sub(r'\[PO:[^\]]*\]', '', clean_notes).strip()
+            if po_val:
+                clean_notes = f"{clean_notes} [PO:{po_val}]".strip()
+        if 'format_data' in request.data and isinstance(request.data.get('format_data'), dict):
+            import base64
+            import json as _json
+            allowed_fd_keys = {
+                'account_code', 'gross_wages_override', 'service_charges_override',
+                'overtime', 'arrears_wages', 'arrears_ot', 'allowances',
+                'eobi', 'pessi', 'gli', 'canteen_deduction', 'conveyance_deduction',
+                'workers_conveyance', 'workers_gratuity', 'workers_uniforms',
+                'medical_screening', 'hygienic_checkup', 'education_cess',
+                'workers_canteen', 'drivers_charges', 'workers_handbook_charges',
+                'reimb_sales_tax_rate',
+            }
+            raw_fd = request.data.get('format_data') or {}
+            sanitized_fd = {
+                k: str(v).strip()[:64]
+                for k, v in raw_fd.items()
+                if k in allowed_fd_keys and v is not None and str(v).strip() != ''
+            }
+            clean_notes = re.sub(r'\[CORP5:[^\]]*\]', '', clean_notes).strip()
+            if sanitized_fd:
+                encoded = base64.urlsafe_b64encode(_json.dumps(sanitized_fd).encode('utf-8')).decode('ascii').rstrip('=')
+                clean_notes = f"{clean_notes} [CORP5:{encoded}]".strip()
         invoice.notes = f"{clean_notes} [FMT:{mode}]".strip()
 
-        if invoice.status == ClientInvoiceStatus.DRAFT:
+        distinct_site_ids = set(
+            str(s_id) for s_id in invoice.lines.filter(is_deleted=False, site__isnull=False).values_list('site_id', flat=True)
+        )
+        is_multi_location = (
+            len(distinct_site_ids) > 1
+            or (getattr(invoice, 'grouping_mode', 'PER_LOCATION') or 'PER_LOCATION').upper() in ('CONSOLIDATED', 'CUSTOM_GROUPS')
+        )
+
+        # Pure visual switch between CHEQUE and TWO_PAGE_SUMMARY (or multi-location invoices): never overwrite consolidated lines
+        if invoice.status != ClientInvoiceStatus.DRAFT or financial_mode == prev_financial_mode or (is_multi_location and mode != 'CASH'):
+            invoice.save(update_fields=['notes', 'updated_at'])
+        elif invoice.status == ClientInvoiceStatus.DRAFT:
             site_id = None
             first_line = invoice.lines.filter(is_deleted=False, site__isnull=False).first()
             if first_line and first_line.site_id:
@@ -3950,7 +4022,7 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                     site_id = m_site.group(1)
 
             matched = None
-            if site_id:
+            if site_id and not is_multi_location:
                 try:
                     preview = self._build_crm_billing_preview(invoice.company, invoice.billing_month)
                     matched = next((p for p in preview['permanent_services'] if p['site_id'] == site_id), None)
@@ -3966,7 +4038,7 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                     base_sub = att_val.quantize(Decimal('0.01')) if (calc_mode == 'ATTENDANCE_RATE' and att_val > 0) else crm_val.quantize(Decimal('0.01'))
                     food_all = Decimal(str(matched.get('food_allowance') or 0)).quantize(Decimal('0.01'))
 
-                    if mode == 'CASH':
+                    if financial_mode == 'CASH':
                         total_sc = Decimal('0.00')
                         tax_amt = Decimal('0.00')
                         tax_rate = Decimal('0.00')
@@ -3991,13 +4063,13 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                         tax_amt=tax_amt,
                         tax_rate=tax_rate,
                         grand_total=grand_total,
-                        template_mode=mode,
+                        template_mode=financial_mode,
                     )
                     invoice.subtotal = subtotal
                     invoice.tax_amount = tax_amt
                     invoice.grand_total = grand_total
                     invoice.save(update_fields=['notes', 'subtotal', 'tax_amount', 'grand_total', 'updated_at'])
-                elif mode == 'CASH':
+                elif financial_mode == 'CASH':
                     invoice.lines.filter(is_deleted=False, line_type='SERVICE_CHARGES').delete()
                     active_lines = list(invoice.lines.filter(is_deleted=False))
                     new_sub = Decimal('0.00')
@@ -4053,6 +4125,26 @@ class ClientInvoiceViewSet(TenantModelViewSet):
             return Response(get_invoice_templates(company), status=status.HTTP_200_OK)
 
         updated = save_invoice_templates(company, request.data or {})
+        return Response(updated, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['get', 'put', 'patch', 'post'], url_path='client-statutory-rates')
+    def client_statutory_rates(self, request):
+        """
+        GET/PUT/PATCH/POST /api/billing/client-invoices/client-statutory-rates/
+        One-time per-company client invoice rates for EOBI, SESSI/PESSI, and GLI (GFL).
+        """
+        from companies.models import Company
+        from billing.services.invoice_template_service import (
+            get_client_statutory_rates,
+            save_client_statutory_rates,
+        )
+        company_id = self._get_company_id(request)
+        company = Company.objects.get(id=company_id)
+
+        if request.method == 'GET':
+            return Response(get_client_statutory_rates(company), status=status.HTTP_200_OK)
+
+        updated = save_client_statutory_rates(company, request.data or {}, user=request.user)
         return Response(updated, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'], url_path='send-reminder')

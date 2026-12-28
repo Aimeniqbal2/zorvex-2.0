@@ -2397,10 +2397,10 @@ class MonthlyMusterService:
         return ''
 
     @staticmethod
-    def check_and_trigger_daily_auto_attendance(company):
+    def check_and_trigger_daily_auto_attendance(company, from_scheduler=False):
         """
         Lightweight, self-healing check to run automatic daily attendance for a company
-        if today's target date has not been processed yet.
+        if today's target date (or any missed days since last_run_date) has not been processed yet.
         Safe to call frequently (e.g. on muster view requests, Celery beat, or startup).
         """
         from django.core.cache import cache
@@ -2411,44 +2411,58 @@ class MonthlyMusterService:
         if not company:
             return False
 
-        today = timezone.now().date()
+        today = timezone.localdate()
         comp_id = getattr(company, 'id', company)
         cache_key = f"auto_att_checked_{comp_id}_{today.isoformat()}"
-        try:
-            if cache.get(cache_key):
-                return False
-        except Exception:
-            pass
+        if not from_scheduler:
+            try:
+                if cache.get(cache_key):
+                    return False
+            except Exception:
+                pass
 
         config = AutoAttendanceConfig.get_for_company(company)
         if not config or not config.is_enabled:
-            try:
-                cache.set(cache_key, 1, 120)
-            except Exception:
-                pass
+            if not from_scheduler:
+                try:
+                    cache.set(cache_key, 1, 120)
+                except Exception:
+                    pass
             return False
 
         delay = config.delay_days if config.delay_days is not None else 2
         target_date = today - timedelta(days=delay)
 
-        # Check if already completed today
+        # Check if already completed today using local timezone date (e.g. Asia/Karachi, not UTC)
+        last_run_local_date = (
+            timezone.localtime(config.last_run_at).date()
+            if config.last_run_at else None
+        )
         if config.last_run_date and config.last_run_date >= target_date:
-            if config.last_run_at and config.last_run_at.date() == today:
-                try:
-                    cache.set(cache_key, 1, 300)
-                except Exception:
-                    pass
+            if last_run_local_date == today:
+                if not from_scheduler:
+                    try:
+                        cache.set(cache_key, 1, 300)
+                    except Exception:
+                        pass
                 return False
 
-        # Execute auto attendance strictly for target_date (2-day lag), NEVER re-evaluating or modifying past dates
+        # Execute auto attendance with chronological missed-day catch-up (strict INSERT-ONLY)
         try:
             res = MonthlyMusterService.run_auto_attendance_for_company(
                 company=company,
                 target_date=target_date,
                 fill_month_up_to_target=False,
-                overwrite_existing=False
+                overwrite_existing=False,
+                catch_up_missed_days=True
             )
-            return res.get('status') == 'success'
+            succeeded = res.get('status') == 'success'
+            if succeeded and not from_scheduler:
+                try:
+                    cache.set(cache_key, 1, 300)
+                except Exception:
+                    pass
+            return succeeded
         except Exception as e:
             import logging
             logging.getLogger(__name__).warning('Failed auto attendance self-healing run for company %s: %s', company, e)
@@ -2469,16 +2483,20 @@ class MonthlyMusterService:
         target_date=None,
         start_date=None,
         fill_month_up_to_target=False,
-        overwrite_existing=False
+        overwrite_existing=False,
+        catch_up_missed_days=False,
+        max_catch_up_days=14
     ):
         """
         Executes automatic attendance generation for a tenant company based on AutoAttendanceConfig.
-        Applies attendance strictly to the target_date (e.g. 2-day lag).
+        Applies attendance strictly to the target_date (e.g. 2-day lag). When catch_up_missed_days=True
+        (used by the scheduled background task / --catch-up CLI flag), any missed days strictly after
+        config.last_run_date up to target_date (capped at max_catch_up_days) are processed in
+        chronological order so days missed while the app/server was closed are never lost.
         Strict INSERT-ONLY:
-          - Automatically creates missing attendance for target_date based on (target_date - 1 day).
+          - Automatically creates missing attendance based on (day - 1 day).
           - NEVER overwrites, modifies, or deletes any existing records.
-          - Each day is 100% independent; past days prior to target_date are immutable.
-          - Future edits to previous days will NEVER alter subsequent days.
+          - Frozen months and inactive sites are always skipped.
         """
         from operations.models import AutoAttendanceConfig, OperationalSite, Deployment, DeploymentStatus, DailyDutyPay
         from hrm.models import WorkforceAttendance
@@ -2493,7 +2511,7 @@ class MonthlyMusterService:
         if not config.is_enabled and target_date is None:
             return {'status': 'disabled', 'message': 'Auto-attendance is disabled for this company.', 'records_created': 0, 'new_records_created': 0, 'existing_records_skipped': 0}
 
-        today = timezone.now().date()
+        today = timezone.localdate()
         if target_date is None:
             delay = config.delay_days if config.delay_days is not None else 2
             target_date = today - timedelta(days=delay)
@@ -2501,10 +2519,23 @@ class MonthlyMusterService:
             from datetime import datetime
             target_date = datetime.strptime(target_date.strip(), '%Y-%m-%d').date()
 
-        # STRICTLY SINGLE TARGET DATE:
-        # Each day is completely independent. Auto attendance runs exclusively for target_date (e.g. Day 19 for 2-day lag).
-        # Multi-day backfill ranges are strictly disabled to prevent cascading domino effects across dates.
+        # Process strictly target_date for manual single-date runs.
+        # When catch_up_missed_days or fill_month_up_to_target is enabled and prior days were missed,
+        # process chronologically from (last_run_date + 1) through target_date (capped to max_catch_up_days)
+        # using strict INSERT-ONLY semantics so no day is permanently skipped or overwritten.
         dates_to_process = [target_date]
+        if (catch_up_missed_days or fill_month_up_to_target) and config.last_run_date and config.last_run_date < target_date:
+            safe_cap = max(1, int(max_catch_up_days or 14))
+            catch_up_start = max(
+                config.last_run_date + timedelta(days=1),
+                target_date - timedelta(days=safe_cap - 1),
+            )
+            if catch_up_start <= target_date:
+                dates_to_process = []
+                curr_d = catch_up_start
+                while curr_d <= target_date:
+                    dates_to_process.append(curr_d)
+                    curr_d += timedelta(days=1)
 
         total_created = 0
         total_skipped = 0
@@ -2675,8 +2706,16 @@ class MonthlyMusterService:
                 days_processed.append(d.isoformat())
 
         config.last_run_at = timezone.now()
-        config.last_run_date = target_date
-        config.notes = f"Auto attendance executed (Insert-Only). Target Date: {target_date}, created {total_created} new duties ({total_skipped} existing preserved)."
+        if not config.last_run_date or target_date >= config.last_run_date:
+            config.last_run_date = target_date
+        if len(dates_to_process) > 1:
+            config.notes = (
+                f"Auto attendance executed (Insert-Only, catch-up {len(dates_to_process)} days: "
+                f"{dates_to_process[0]} to {dates_to_process[-1]}). Target Date: {target_date}, "
+                f"created {total_created} new duties ({total_skipped} existing preserved)."
+            )
+        else:
+            config.notes = f"Auto attendance executed (Insert-Only). Target Date: {target_date}, created {total_created} new duties ({total_skipped} existing preserved)."
         config.save(update_fields=['last_run_at', 'last_run_date', 'notes', 'updated_at'])
 
         return {

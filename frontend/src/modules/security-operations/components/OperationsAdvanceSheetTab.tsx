@@ -26,7 +26,7 @@ const escapeHtml = (v: any) =>
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
 
-function printAdvanceSheetDocument(sheet: OpsAdvanceSheetItem) {
+function printAdvanceSheetDocument(sheet: OpsAdvanceSheetItem, preparedLabel: string = 'Ops') {
   const win = window.open('', '_blank', 'width=1100,height=850');
   if (!win) return;
   const branding = sheet.branding || {};
@@ -113,7 +113,7 @@ function printAdvanceSheetDocument(sheet: OpsAdvanceSheetItem) {
           <tr>
             <td colspan="7" class="sig-td">
               <div style="display:flex;justify-content:space-between;font-size:10.5px;font-weight:700;">
-                <span>Prepared By (Ops): ${escapeHtml(sheet.prepared_by_name || 'Operations')}</span>
+                <span>Prepared By (${escapeHtml(preparedLabel)}): ${escapeHtml(sheet.prepared_by_name || (preparedLabel === 'HR' ? 'HR' : 'Operations'))}</span>
                 <span>Finance Approval: _____________________</span>
                 <span>Authorized Sign: _____________________</span>
               </div>
@@ -128,7 +128,14 @@ function printAdvanceSheetDocument(sheet: OpsAdvanceSheetItem) {
   win.document.close();
 }
 
-export const OperationsAdvanceSheetTab: React.FC = () => {
+interface OperationsAdvanceSheetTabProps {
+  mode?: 'DIRECT' | 'INDIRECT';
+}
+
+export const OperationsAdvanceSheetTab: React.FC<OperationsAdvanceSheetTabProps> = ({ mode = 'DIRECT' }) => {
+  const isIndirect = mode === 'INDIRECT';
+  const apiBase = isIndirect ? '/api/hrm/advance-sheets' : '/api/operations/advance-sheets';
+  const preparedLabel = isIndirect ? 'HR' : 'Ops';
   const [subTab, setSubTab] = useState<'BUILDER' | 'SHEETS'>('BUILDER');
   const [selectedMonth, setSelectedMonth] = useState<string>('AUTO');
   const [searchQuery, setSearchQuery] = useState('');
@@ -149,7 +156,7 @@ export const OperationsAdvanceSheetTab: React.FC = () => {
     setLoadingBuilder(true);
     try {
       const m = mParam ?? selectedMonth;
-      const res = await fetchOpsAdvanceBuilder(m === 'AUTO' ? undefined : m);
+      const res = await fetchOpsAdvanceBuilder(m === 'AUTO' ? undefined : m, apiBase);
       setBuilderData(res);
       setRows(res.rows || []);
       if (m === 'AUTO' && res.month) {
@@ -165,7 +172,7 @@ export const OperationsAdvanceSheetTab: React.FC = () => {
   const loadSheets = async () => {
     setLoadingSheets(true);
     try {
-      const list = await fetchOpsAdvanceSheets();
+      const list = await fetchOpsAdvanceSheets(apiBase);
       setSheets(list);
     } catch {
       useToastStore.getState().error('Failed to load Advance Sheets list.');
@@ -175,9 +182,12 @@ export const OperationsAdvanceSheetTab: React.FC = () => {
   };
 
   useEffect(() => {
+    setActiveSheet(null);
+    setSubTab('BUILDER');
+    setImportSummary(null);
     loadBuilder('AUTO');
     loadSheets();
-  }, []);
+  }, [apiBase]);
 
   const handleMonthChange = (m: string) => {
     setSelectedMonth(m);
@@ -192,7 +202,7 @@ export const OperationsAdvanceSheetTab: React.FC = () => {
     const targetMonth = builderData?.month || (selectedMonth === 'AUTO' ? '' : selectedMonth);
     setImportingExcel(true);
     try {
-      const res = await importOpsAdvanceExcel(targetMonth, file);
+      const res = await importOpsAdvanceExcel(targetMonth, file, apiBase);
       setImportSummary(res);
       useToastStore.getState().success(res.message);
       await loadBuilder(res.month || targetMonth || 'AUTO');
@@ -219,7 +229,7 @@ export const OperationsAdvanceSheetTab: React.FC = () => {
         month: builderData.month,
         employee_id: row.employee_id,
         amount: row.draft_amount,
-      });
+      }, apiBase);
     } catch {
       useToastStore.getState().error('Failed to save advance amount.');
     }
@@ -240,7 +250,7 @@ export const OperationsAdvanceSheetTab: React.FC = () => {
           employee_id: r.employee_id,
           amount: r.draft_amount,
         })),
-      });
+      }, apiBase);
       useToastStore.getState().success(
         `Advance Sheet ${created.sheet_number} created and sent to Finance for approval!`
       );
@@ -257,7 +267,7 @@ export const OperationsAdvanceSheetTab: React.FC = () => {
   const openDetail = async (sheetId: string) => {
     setLoadingDetail(true);
     try {
-      const detail = await fetchOpsAdvanceSheetDetail(sheetId);
+      const detail = await fetchOpsAdvanceSheetDetail(sheetId, apiBase);
       setActiveSheet(detail);
     } catch {
       useToastStore.getState().error('Failed to open Advance Sheet.');
@@ -269,7 +279,7 @@ export const OperationsAdvanceSheetTab: React.FC = () => {
   const handleDeleteSheet = async (sheet: OpsAdvanceSheetItem) => {
     if (!window.confirm(`Delete Advance Sheet ${sheet.sheet_number} (${sheet.month})?`)) return;
     try {
-      await deleteOpsAdvanceSheet(sheet.id);
+      await deleteOpsAdvanceSheet(sheet.id, apiBase);
       useToastStore.getState().success(`Deleted ${sheet.sheet_number}.`);
       if (activeSheet?.id === sheet.id) setActiveSheet(null);
       await Promise.all([loadSheets(), loadBuilder(sheet.month)]);
@@ -315,10 +325,12 @@ export const OperationsAdvanceSheetTab: React.FC = () => {
       >
         <div>
           <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>
-            Operations Monthly Advance Sheets
+            {isIndirect ? 'HR Indirect Staff Monthly Advance Sheets' : 'Operations Monthly Advance Sheets (Direct Staff)'}
           </h2>
           <p style={{ margin: '2px 0 0', fontSize: '12.5px', color: 'var(--color-text-muted)' }}>
-            Location Deployed updates automatically from Present attendance. Enter advance amounts and generate monthly Advance Sheets for Finance approval &amp; disbursement.
+            {isIndirect
+              ? 'Indirect Staff only. Enter monthly advance amounts and generate Indirect Staff Advance Sheets for Finance approval & disbursement.'
+              : 'Direct Staff only. Location Deployed updates automatically from Present attendance. Enter advance amounts and generate monthly Advance Sheets for Finance approval & disbursement.'}
           </p>
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
@@ -653,7 +665,7 @@ export const OperationsAdvanceSheetTab: React.FC = () => {
                     </div>
                   </div>
                 </div>
-                <Button size="sm" variant="secondary" onClick={() => printAdvanceSheetDocument(activeSheet)}>
+                <Button size="sm" variant="secondary" onClick={() => printAdvanceSheetDocument(activeSheet, preparedLabel)}>
                   <i className="bx bx-printer" style={{ marginRight: '5px' }}></i>
                   Print Advance Sheet
                 </Button>

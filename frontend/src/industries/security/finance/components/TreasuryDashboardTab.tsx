@@ -1,13 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import type {
   TreasuryDashboardData,
-  AccountStatementLedger
+  AccountStatementLedger,
+  BankAccountType,
+  ChartOfAccount
 } from '../api';
 import {
   fetchTreasuryDashboard,
   fetchAccountStatementLedger,
   setAccountOpeningBalance,
-  createContraTransfer
+  createContraTransfer,
+  createBankAccount,
+  updateBankAccount,
+  fetchChartOfAccounts
 } from '../api';
 
 interface Props {
@@ -46,6 +51,137 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
   const [openingRef, setOpeningRef] = useState<string>('');
   const [openingSubmitting, setOpeningSubmitting] = useState<boolean>(false);
   const [openingError, setOpeningError] = useState<string | null>(null);
+
+  // Add / Edit Treasury Account Modal State
+  const [showAccountModal, setShowAccountModal] = useState<boolean>(false);
+  const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
+  const [accType, setAccType] = useState<BankAccountType>('BANK');
+  const [accTitle, setAccTitle] = useState<string>('');
+  const [accBankName, setAccBankName] = useState<string>('');
+  const [accBranchName, setAccBranchName] = useState<string>('');
+  const [accNumber, setAccNumber] = useState<string>('');
+  const [accIban, setAccIban] = useState<string>('');
+  const [accGlAccountId, setAccGlAccountId] = useState<string>('');
+  const [accOpeningBalance, setAccOpeningBalance] = useState<string>('');
+  const [accIsActive, setAccIsActive] = useState<boolean>(true);
+  const [assetGlAccounts, setAssetGlAccounts] = useState<ChartOfAccount[]>([]);
+  const [accSubmitting, setAccSubmitting] = useState<boolean>(false);
+  const [accError, setAccError] = useState<string | null>(null);
+
+  const loadAssetGlAccounts = async () => {
+    try {
+      const list = await fetchChartOfAccounts({ account_type: 'ASSET', is_active: true });
+      const postable = (Array.isArray(list) ? list : []).filter(
+        (a) => a && a.is_active && !a.is_header && a.allow_posting
+      );
+      setAssetGlAccounts(postable);
+      return postable;
+    } catch {
+      return [];
+    }
+  };
+
+  const handleOpenAddAccount = async () => {
+    setEditingAccountId(null);
+    setAccType('BANK');
+    setAccTitle('');
+    setAccBankName('');
+    setAccBranchName('');
+    setAccNumber('');
+    setAccIban('');
+    setAccOpeningBalance('');
+    setAccIsActive(true);
+    setAccError(null);
+    setShowAccountModal(true);
+    const gls = assetGlAccounts.length > 0 ? assetGlAccounts : await loadAssetGlAccounts();
+    const defaultBankGl =
+      gls.find((g) => g.account_name.toLowerCase().includes('bank')) ||
+      gls.find((g) => g.account_name.toLowerCase().includes('cash')) ||
+      gls[0];
+    setAccGlAccountId(defaultBankGl ? defaultBankGl.id : '');
+  };
+
+  const handleOpenEditAccount = async (acc: TreasuryDashboardData['accounts'][number]) => {
+    setEditingAccountId(acc.id);
+    setAccType((acc.account_type as BankAccountType) || 'BANK');
+    setAccTitle(acc.account_title || '');
+    setAccBankName(acc.bank_name || '');
+    setAccBranchName(acc.branch_name || '');
+    setAccNumber(acc.account_number || '');
+    setAccIban(acc.iban || '');
+    setAccOpeningBalance('');
+    setAccIsActive(acc.is_active !== false);
+    setAccGlAccountId(acc.chart_of_account || '');
+    setAccError(null);
+    setShowAccountModal(true);
+    if (assetGlAccounts.length === 0) {
+      await loadAssetGlAccounts();
+    }
+  };
+
+  const handleSaveAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!accTitle.trim()) {
+      setAccError('Account title is required.');
+      return;
+    }
+    if (!accGlAccountId) {
+      setAccError('Please select a linked Asset GL Account.');
+      return;
+    }
+    try {
+      setAccSubmitting(true);
+      setAccError(null);
+      const payload: Record<string, any> = {
+        account_type: accType,
+        account_title: accTitle.trim(),
+        bank_name: accBankName.trim(),
+        branch_name: accBranchName.trim(),
+        account_number: accNumber.trim(),
+        iban: accIban.trim(),
+        chart_of_account: accGlAccountId,
+        is_active: accIsActive,
+      };
+      if (editingAccountId) {
+        await updateBankAccount(editingAccountId, payload);
+      } else {
+        const created = await createBankAccount(payload);
+        const obVal = parseFloat(accOpeningBalance || '0');
+        if (created?.id && Number.isFinite(obVal) && obVal !== 0) {
+          try {
+            await setAccountOpeningBalance(created.id, {
+              amount: obVal,
+              opening_date: new Date().toISOString().split('T')[0],
+              reference: 'Initial Opening Balance',
+            });
+          } catch (obErr: any) {
+            setAccError(
+              `Account created, but opening balance could not be set: ${obErr?.response?.data?.detail || obErr?.message || 'Error'}`
+            );
+            loadDashboard();
+            return;
+          }
+        }
+      }
+      setShowAccountModal(false);
+      await loadDashboard();
+    } catch (err: any) {
+      const d = err?.response?.data;
+      const msg =
+        (typeof d === 'string' && d) ||
+        d?.detail ||
+        d?.account_number?.[0] ||
+        d?.chart_of_account?.[0] ||
+        d?.account_title?.[0] ||
+        d?.iban?.[0] ||
+        (d && typeof d === 'object' ? Object.values(d).flat().join(' ') : '') ||
+        err?.message ||
+        'Failed to save treasury account.';
+      setAccError(String(msg));
+    } finally {
+      setAccSubmitting(false);
+    }
+  };
 
   const loadDashboard = async () => {
     try {
@@ -177,6 +313,25 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
           </p>
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={handleOpenAddAccount}
+            style={{
+              padding: '8px 16px',
+              borderRadius: '8px',
+              background: '#0284c7',
+              color: '#ffffff',
+              border: '1px solid #0284c7',
+              fontWeight: 600,
+              fontSize: '13px',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+            }}
+          >
+            <i className="bx bx-plus"></i> Add Bank / Account
+          </button>
           <button
             onClick={() => setShowContraModal(true)}
             style={{
@@ -371,25 +526,43 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--color-border, #e2e8f0)', paddingTop: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--color-border, #e2e8f0)', paddingTop: '12px', gap: '8px' }}>
                   <div style={{ fontSize: '11px', fontWeight: 600, color: acc.is_opening_balance_locked ? '#059669' : '#b45309' }}>
                     {acc.is_opening_balance_locked ? 'OB Initialized' : 'OB Unlocked'}
                   </div>
-                  <button
-                    onClick={() => handleOpenStatement(acc.id)}
-                    style={{
-                      padding: '6px 12px',
-                      borderRadius: '6px',
-                      background: 'var(--color-surface-secondary, #f8fafc)',
-                      color: 'var(--color-text, #0f172a)',
-                      border: '1px solid var(--color-border, #cbd5e1)',
-                      fontSize: '12px',
-                      fontWeight: 600,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    View Statement
-                  </button>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEditAccount(acc)}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: '6px',
+                        background: 'var(--color-surface, #ffffff)',
+                        color: '#0284c7',
+                        border: '1px solid #bae6fd',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      onClick={() => handleOpenStatement(acc.id)}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: '6px',
+                        background: 'var(--color-surface-secondary, #f8fafc)',
+                        color: 'var(--color-text, #0f172a)',
+                        border: '1px solid var(--color-border, #cbd5e1)',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      View Statement
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -813,6 +986,211 @@ export const TreasuryDashboardTab: React.FC<Props> = ({ onNavigateToVouchers, on
                   style={{ padding: '8px 16px', borderRadius: '6px', background: '#3b82f6', border: 'none', color: '#fff', fontWeight: 600, cursor: 'pointer' }}
                 >
                   {openingSubmitting ? 'Locking...' : 'Lock Opening Balance'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Bank & Treasury Account Modal */}
+      {showAccountModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.72)',
+            zIndex: 1050,
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: '20px',
+            backdropFilter: 'blur(3px)',
+          }}
+        >
+          <div
+            style={{
+              background: 'var(--color-surface, #ffffff)',
+              color: 'var(--color-text, #0f172a)',
+              borderRadius: '12px',
+              border: '1px solid var(--color-border, #e2e8f0)',
+              width: '100%',
+              maxWidth: '560px',
+              maxHeight: '92vh',
+              overflowY: 'auto',
+              padding: '24px',
+              boxShadow: '0 20px 45px rgba(15, 23, 42, 0.35)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 700, color: 'var(--color-text, #0f172a)' }}>
+                  {editingAccountId ? 'Edit Bank / Treasury Account' : 'Add Bank / Treasury Account'}
+                </h3>
+                <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: 'var(--color-text-muted, #64748b)' }}>
+                  Configured banks automatically appear in Invoice Templates and Invoice Preview.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAccountModal(false)}
+                style={{ background: 'none', border: 'none', fontSize: '18px', color: 'var(--color-text-muted, #64748b)', cursor: 'pointer' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {accError && (
+              <div style={{ padding: '10px 12px', borderRadius: '6px', background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: '12.5px', marginBottom: '14px' }}>
+                {accError}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveAccount} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--color-text-muted, #475569)', marginBottom: '4px' }}>
+                    Account Type *
+                  </label>
+                  <select
+                    value={accType}
+                    onChange={(e) => setAccType(e.target.value as BankAccountType)}
+                    required
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', background: 'var(--color-background, #ffffff)', border: '1px solid var(--color-border, #cbd5e1)', color: 'var(--color-text, #0f172a)', fontSize: '13px' }}
+                  >
+                    <option value="BANK">Bank Account</option>
+                    <option value="CASH">Cash / Vault</option>
+                    <option value="PETTY_CASH">Petty Cash Float</option>
+                    <option value="WALLET">Digital Wallet</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--color-text-muted, #475569)', marginBottom: '4px' }}>
+                    Account Title *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={accTitle}
+                    onChange={(e) => setAccTitle(e.target.value)}
+                    placeholder="e.g. Meezan Corporate Account"
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', background: 'var(--color-background, #ffffff)', border: '1px solid var(--color-border, #cbd5e1)', color: 'var(--color-text, #0f172a)', fontSize: '13px' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--color-text-muted, #475569)', marginBottom: '4px' }}>
+                    Bank Name
+                  </label>
+                  <input
+                    type="text"
+                    value={accBankName}
+                    onChange={(e) => setAccBankName(e.target.value)}
+                    placeholder="e.g. Meezan Bank Ltd"
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', background: 'var(--color-background, #ffffff)', border: '1px solid var(--color-border, #cbd5e1)', color: 'var(--color-text, #0f172a)', fontSize: '13px' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--color-text-muted, #475569)', marginBottom: '4px' }}>
+                    Branch Name
+                  </label>
+                  <input
+                    type="text"
+                    value={accBranchName}
+                    onChange={(e) => setAccBranchName(e.target.value)}
+                    placeholder="e.g. Clifton Branch, Karachi"
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', background: 'var(--color-background, #ffffff)', border: '1px solid var(--color-border, #cbd5e1)', color: 'var(--color-text, #0f172a)', fontSize: '13px' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--color-text-muted, #475569)', marginBottom: '4px' }}>
+                    Account Number
+                  </label>
+                  <input
+                    type="text"
+                    value={accNumber}
+                    onChange={(e) => setAccNumber(e.target.value)}
+                    placeholder="e.g. 01020304050607"
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', background: 'var(--color-background, #ffffff)', border: '1px solid var(--color-border, #cbd5e1)', color: 'var(--color-text, #0f172a)', fontSize: '13px' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--color-text-muted, #475569)', marginBottom: '4px' }}>
+                    IBAN Number
+                  </label>
+                  <input
+                    type="text"
+                    value={accIban}
+                    onChange={(e) => setAccIban(e.target.value)}
+                    placeholder="e.g. PK36MEZN0001020304050607"
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', background: 'var(--color-background, #ffffff)', border: '1px solid var(--color-border, #cbd5e1)', color: 'var(--color-text, #0f172a)', fontSize: '13px' }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--color-text-muted, #475569)', marginBottom: '4px' }}>
+                  Linked Asset GL Account *
+                </label>
+                <select
+                  value={accGlAccountId}
+                  onChange={(e) => setAccGlAccountId(e.target.value)}
+                  required
+                  style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', background: 'var(--color-background, #ffffff)', border: '1px solid var(--color-border, #cbd5e1)', color: 'var(--color-text, #0f172a)', fontSize: '13px' }}
+                >
+                  <option value="">Select Asset GL Account...</option>
+                  {assetGlAccounts.map((gl) => (
+                    <option key={gl.id} value={gl.id}>
+                      {gl.account_code} — {gl.account_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {!editingAccountId && (
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--color-text-muted, #475569)', marginBottom: '4px' }}>
+                    Initial Opening Balance (Optional, PKR)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={accOpeningBalance}
+                    onChange={(e) => setAccOpeningBalance(e.target.value)}
+                    placeholder="0.00"
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', background: 'var(--color-background, #ffffff)', border: '1px solid var(--color-border, #cbd5e1)', color: 'var(--color-text, #0f172a)', fontSize: '13px' }}
+                  />
+                </div>
+              )}
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: 'var(--color-text, #0f172a)', cursor: 'pointer', marginTop: '4px' }}>
+                <input
+                  type="checkbox"
+                  checked={accIsActive}
+                  onChange={(e) => setAccIsActive(e.target.checked)}
+                />
+                Active Account
+              </label>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '12px', paddingTop: '12px', borderTop: '1px solid var(--color-border, #e2e8f0)' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowAccountModal(false)}
+                  style={{ padding: '8px 14px', borderRadius: '6px', background: 'transparent', border: '1px solid var(--color-border, #cbd5e1)', color: 'var(--color-text, #475569)', cursor: 'pointer', fontWeight: 600, fontSize: '13px' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={accSubmitting}
+                  style={{ padding: '8px 18px', borderRadius: '6px', background: '#0284c7', border: 'none', color: '#ffffff', fontWeight: 600, cursor: accSubmitting ? 'not-allowed' : 'pointer', fontSize: '13px' }}
+                >
+                  {accSubmitting ? 'Saving...' : editingAccountId ? 'Save Changes' : 'Create Account'}
                 </button>
               </div>
             </form>

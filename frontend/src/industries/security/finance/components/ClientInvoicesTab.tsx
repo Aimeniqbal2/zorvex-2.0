@@ -3,6 +3,9 @@ import type {
   ClientInvoice,
   ClientInvoiceStatus,
   InvoicePreviewContext,
+  InvoiceTemplateMode,
+  InvoiceTemplatesBundle,
+  CorporateFormatData,
   CRMBillingPreviewResponse
 } from '../api';
 import {
@@ -12,6 +15,7 @@ import {
   revertClientInvoiceToDraft,
   sendClientInvoiceEmail,
   fetchClientInvoicePreviewContext,
+  fetchInvoiceTemplates,
   fetchCRMBillingPreview,
   autoSyncCRMInvoices,
   approveAllDraftInvoices,
@@ -21,6 +25,8 @@ import {
 import { CRMInvoicingModal } from './CRMInvoicingModal';
 import { InvoiceDocumentSheet } from './InvoiceDocumentSheet';
 import { InvoiceTemplateEditorModal } from './InvoiceTemplateEditorModal';
+import { CorporateFormatManualValuesModal } from './CorporateFormatManualValuesModal';
+import { ClientStatutoryRatesModal } from './ClientStatutoryRatesModal';
 
 export const ClientInvoicesTab: React.FC = () => {
   const [invoices, setInvoices] = useState<ClientInvoice[]>([]);
@@ -36,6 +42,7 @@ export const ClientInvoicesTab: React.FC = () => {
   // CRM Invoicing & Template Editor Modals
   const [isCRMModalOpen, setIsCRMModalOpen] = useState<boolean>(false);
   const [isTemplateEditorOpen, setIsTemplateEditorOpen] = useState<boolean>(false);
+  const [isStatutoryRatesOpen, setIsStatutoryRatesOpen] = useState<boolean>(false);
 
   // Action Loading & Multi-select Quick Actions
   const [actionLoading, setActionLoading] = useState<boolean>(false);
@@ -46,6 +53,13 @@ export const ClientInvoicesTab: React.FC = () => {
   const [previewContext, setPreviewContext] = useState<InvoicePreviewContext | null>(null);
   const [previewLoading, setPreviewLoading] = useState<boolean>(false);
   const [switchingFormat, setSwitchingFormat] = useState<boolean>(false);
+  const [previewBankId, setPreviewBankId] = useState<string>('');
+  const [previewLeftSigId, setPreviewLeftSigId] = useState<string>('');
+  const [previewRightSigId, setPreviewRightSigId] = useState<string>('');
+  const [previewPoNumber, setPreviewPoNumber] = useState<string>('');
+  const [previewCorpData, setPreviewCorpData] = useState<CorporateFormatData>({});
+  const [isCorpManualModalOpen, setIsCorpManualModalOpen] = useState<boolean>(false);
+  const [savingCorpManual, setSavingCorpManual] = useState<boolean>(false);
   const printAreaRef = useRef<HTMLDivElement | null>(null);
 
   // Email Modal
@@ -53,6 +67,10 @@ export const ClientInvoicesTab: React.FC = () => {
   const [emailTo, setEmailTo] = useState<string>('');
   const [emailSubject, setEmailSubject] = useState<string>('');
   const [emailError, setEmailError] = useState<string | null>(null);
+  const [emailTemplateBundle, setEmailTemplateBundle] = useState<InvoiceTemplatesBundle | null>(null);
+  const [emailBankId, setEmailBankId] = useState<string>('');
+  const [emailLeftSigId, setEmailLeftSigId] = useState<string>('');
+  const [emailRightSigId, setEmailRightSigId] = useState<string>('');
   const [emailSuccess, setEmailSuccess] = useState<string | null>(null);
 
   const loadInvoices = async (runInitialAutoSync = false, onlyPreview = false) => {
@@ -292,12 +310,31 @@ export const ClientInvoicesTab: React.FC = () => {
     }
   };
 
+  const getActiveTplFromCtx = (ctx: InvoicePreviewContext) => {
+    if (ctx.template_mode === 'TWO_PAGE_SUMMARY') return ctx.templates?.two_page_summary || ctx.templates?.cheque;
+    if (ctx.template_mode === 'COMPACT_SERVICES_PO') return ctx.templates?.compact_services_po || ctx.templates?.cheque;
+    if (ctx.template_mode === 'COST_BREAKDOWN_MIN_WAGE') return ctx.templates?.cost_breakdown_min_wage || ctx.templates?.cheque;
+    if (ctx.template_mode === 'TWO_PAGE_SST_REIMBURSEMENT') return ctx.templates?.two_page_sst_reimbursement || ctx.templates?.cheque;
+    if (ctx.template_mode === 'TWO_PAGE_CORPORATE_REIMBURSABLE') return ctx.templates?.two_page_corporate_reimbursable || ctx.templates?.cheque;
+    return ctx.template_mode === 'CHEQUE' ? ctx.templates?.cheque : ctx.templates?.cash;
+  };
+
+  const syncPreviewSelectionsFromCtx = (ctx: InvoicePreviewContext) => {
+    const activeTpl = getActiveTplFromCtx(ctx);
+    setPreviewBankId(activeTpl?.selected_bank_account_id || '');
+    setPreviewLeftSigId(activeTpl?.left_signature_id || '');
+    setPreviewRightSigId(activeTpl?.right_signature_id || '');
+    setPreviewPoNumber(ctx.invoice?.po_number || activeTpl?.po_number_default || '');
+    setPreviewCorpData(ctx.invoice?.format_data ? { ...ctx.invoice.format_data } : {});
+  };
+
   const handleOpenPreview = async (invoiceId: string) => {
     setPreviewInvoiceId(invoiceId);
     setPreviewLoading(true);
     try {
       const ctx = await fetchClientInvoicePreviewContext(invoiceId);
       setPreviewContext(ctx);
+      syncPreviewSelectionsFromCtx(ctx);
     } catch (err: any) {
       alert(err?.response?.data?.error || err.message || 'Failed to load invoice preview.');
       setPreviewInvoiceId(null);
@@ -306,12 +343,43 @@ export const ClientInvoicesTab: React.FC = () => {
     }
   };
 
-  const handleOpenEmailModal = (inv: ClientInvoice) => {
+  const handleOpenEmailModal = async (inv: ClientInvoice) => {
     setEmailInvoiceId(inv.id);
     setEmailTo('');
     setEmailSubject(`Security Services Invoice ${inv.invoice_number} - ${inv.billing_month}`);
     setEmailError(null);
     setEmailSuccess(null);
+    try {
+      const tplBundle = await fetchInvoiceTemplates();
+      setEmailTemplateBundle(tplBundle);
+      const invNotes = inv.notes || '';
+      const isTwoPage = invNotes.includes('[FMT:TWO_PAGE_SUMMARY]');
+      const isCompactPo = invNotes.includes('[FMT:COMPACT_SERVICES_PO]');
+      const isMinWage = invNotes.includes('[FMT:COST_BREAKDOWN_MIN_WAGE]');
+      const isSstReimb = invNotes.includes('[FMT:TWO_PAGE_SST_REIMBURSEMENT]');
+      const isCorpReimb = invNotes.includes('[FMT:TWO_PAGE_CORPORATE_REIMBURSABLE]');
+      const isCash = !isTwoPage && !isCompactPo && !isMinWage && !isSstReimb && !isCorpReimb && (inv.invoice_mode === 'CASH' || invNotes.includes('[FMT:CASH]'));
+      const activeTpl = isTwoPage
+        ? (tplBundle.two_page_summary || tplBundle.cheque)
+        : isCompactPo
+        ? (tplBundle.compact_services_po || tplBundle.cheque)
+        : isMinWage
+        ? (tplBundle.cost_breakdown_min_wage || tplBundle.cheque)
+        : isSstReimb
+        ? (tplBundle.two_page_sst_reimbursement || tplBundle.cheque)
+        : isCorpReimb
+        ? (tplBundle.two_page_corporate_reimbursable || tplBundle.cheque)
+        : isCash
+        ? tplBundle.cash
+        : tplBundle.cheque;
+      setEmailBankId(activeTpl?.selected_bank_account_id || '');
+      setEmailLeftSigId(activeTpl?.left_signature_id || '');
+      setEmailRightSigId(activeTpl?.right_signature_id || '');
+    } catch {
+      setEmailBankId('');
+      setEmailLeftSigId('');
+      setEmailRightSigId('');
+    }
   };
 
   const handleSendEmail = async (e: React.FormEvent) => {
@@ -323,7 +391,14 @@ export const ClientInvoicesTab: React.FC = () => {
     try {
       const res = await sendClientInvoiceEmail(emailInvoiceId, {
         to_email: emailTo || undefined,
-        subject: emailSubject || undefined
+        subject: emailSubject || undefined,
+        bank_account_id: emailBankId || undefined,
+        ...(emailTemplateBundle
+          ? {
+              left_signature_id: emailLeftSigId,
+              right_signature_id: emailRightSigId,
+            }
+          : {}),
       });
       if (res.success) {
         setEmailSuccess('Invoice email dispatched successfully.');
@@ -416,6 +491,26 @@ export const ClientInvoicesTab: React.FC = () => {
               <span>Approve & Issue All Drafts ({draftInvoicesCount})</span>
             </button>
           )}
+          <button
+            onClick={() => setIsStatutoryRatesOpen(true)}
+            style={{
+              padding: '8px 14px',
+              borderRadius: '6px',
+              border: '1px solid #99f6e4',
+              background: '#f0fdfa',
+              color: '#0f766e',
+              cursor: 'pointer',
+              fontSize: '13px',
+              fontWeight: 600,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+            title="Set one-time company-wide EOBI, SESSI/PESSI, and GLI (GFL) rates for all client invoices"
+          >
+            <i className="bx bx-slider-alt" style={{ fontSize: '16px' }}></i>
+            <span>EOBI / SESSI / GLI Rates</span>
+          </button>
           <button
             onClick={() => setIsTemplateEditorOpen(true)}
             style={{
@@ -769,13 +864,64 @@ export const ClientInvoicesTab: React.FC = () => {
                   <td style={{ padding: '14px 16px', fontWeight: 700, color: 'var(--color-text)' }}>
                     <div>PKR {Number(inv.grand_total).toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
                     {(() => {
-                      const isCheque = (inv.notes || '').includes('[FMT:CHEQUE]') || (!(inv.notes || '').includes('[FMT:CASH]') && Number(inv.tax_amount || 0) > 0);
+                      const notesTxt = inv.notes || '';
+                      const fmtMatch = notesTxt.match(/\[FMT:([A-Z0-9_]+)\]/i);
+                      const resolvedFmt = fmtMatch
+                        ? fmtMatch[1].toUpperCase()
+                        : (Number(inv.tax_amount || 0) > 0 ? 'CHEQUE' : 'CASH');
+                      const isLocked = inv.status !== 'DRAFT';
+                      const labelMap: Record<string, string> = {
+                        CASH: 'Cash Invoice',
+                        CHEQUE: 'Cheque / Sales Tax',
+                        TWO_PAGE_SUMMARY: '2-Pg Summary + ST',
+                        COMPACT_SERVICES_PO: 'Services + P.O #',
+                        COST_BREAKDOWN_MIN_WAGE: 'Min Wage / EOBI / SESSI',
+                        TWO_PAGE_SST_REIMBURSEMENT: '2-Pg SST Reimb.',
+                        TWO_PAGE_CORPORATE_REIMBURSABLE: '2-Pg Corporate Reimb.',
+                      };
+                      const fmtLabel = labelMap[resolvedFmt] || resolvedFmt;
+                      const isBasicToggle = !isLocked && (resolvedFmt === 'CASH' || resolvedFmt === 'CHEQUE');
+                      const badgeBg = isLocked
+                        ? 'rgba(22, 163, 74, 0.12)'
+                        : resolvedFmt === 'CASH'
+                        ? 'rgba(15, 23, 42, 0.08)'
+                        : 'rgba(2, 132, 199, 0.14)';
+                      const badgeColor = isLocked
+                        ? '#15803d'
+                        : resolvedFmt === 'CASH'
+                        ? '#334155'
+                        : '#0284c7';
+
+                      if (!isBasicToggle) {
+                        return (
+                          <span
+                            title={
+                              isLocked
+                                ? 'Approved invoice — format and total are locked for Recovery'
+                                : 'Open Preview / Print to switch format'
+                            }
+                            style={{
+                              display: 'inline-block',
+                              marginTop: '4px',
+                              padding: '2px 7px',
+                              borderRadius: '10px',
+                              fontSize: '10.5px',
+                              fontWeight: 700,
+                              background: badgeBg,
+                              color: badgeColor,
+                            }}
+                          >
+                            {fmtLabel}{isLocked ? ' • Final' : ''}
+                          </span>
+                        );
+                      }
+
                       return (
                         <button
                           type="button"
                           onClick={async () => {
                             try {
-                              await setInvoiceTemplateMode(inv.id, isCheque ? 'CASH' : 'CHEQUE');
+                              await setInvoiceTemplateMode(inv.id, resolvedFmt === 'CHEQUE' ? 'CASH' : 'CHEQUE');
                               loadInvoices(false);
                             } catch (err: any) {
                               alert(err?.response?.data?.error || err.message || 'Failed to update invoice format.');
@@ -790,11 +936,11 @@ export const ClientInvoicesTab: React.FC = () => {
                             fontSize: '10.5px',
                             fontWeight: 700,
                             cursor: 'pointer',
-                            background: isCheque ? 'rgba(2, 132, 199, 0.14)' : 'rgba(15, 23, 42, 0.08)',
-                            color: isCheque ? '#0284c7' : 'var(--color-border)'
+                            background: badgeBg,
+                            color: badgeColor,
                           }}
                         >
-                          {isCheque ? 'Cheque / Sales Tax' : 'Cash Invoice'}
+                          {fmtLabel}
                         </button>
                       );
                     })()}
@@ -1008,6 +1154,64 @@ export const ClientInvoicesTab: React.FC = () => {
                 />
               </div>
 
+              {emailTemplateBundle && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '10px 12px', borderRadius: '6px', background: 'var(--color-background)', border: '1px solid var(--color-border)' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, marginBottom: '4px', color: 'var(--color-text-muted)' }}>
+                      Bank Account on Invoice
+                    </label>
+                    <select
+                      value={emailBankId}
+                      onChange={(e) => setEmailBankId(e.target.value)}
+                      style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-text)', fontSize: '12.5px' }}
+                    >
+                      <option value="">Template Default</option>
+                      {(emailTemplateBundle.bank_accounts || []).map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.account_title}{b.bank_name ? ` — ${b.bank_name}` : ''}{b.account_number ? ` (${b.account_number})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, marginBottom: '4px', color: 'var(--color-text-muted)' }}>
+                        Left Signature (Accounts)
+                      </label>
+                      <select
+                        value={emailLeftSigId}
+                        onChange={(e) => setEmailLeftSigId(e.target.value)}
+                        style={{ width: '100%', padding: '7px 8px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-text)', fontSize: '12px' }}
+                      >
+                        <option value="">None (Blank Line)</option>
+                        {(emailTemplateBundle.digital_signatures || []).map((sig) => (
+                          <option key={sig.id} value={sig.id}>
+                            {sig.name}{sig.designation ? ` (${sig.designation})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, marginBottom: '4px', color: 'var(--color-text-muted)' }}>
+                        Right Signature (G.M)
+                      </label>
+                      <select
+                        value={emailRightSigId}
+                        onChange={(e) => setEmailRightSigId(e.target.value)}
+                        style={{ width: '100%', padding: '7px 8px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-text)', fontSize: '12px' }}
+                      >
+                        <option value="">None (Blank Line)</option>
+                        {(emailTemplateBundle.digital_signatures || []).map((sig) => (
+                          <option key={sig.id} value={sig.id}>
+                            {sig.name}{sig.designation ? ` (${sig.designation})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', lineHeight: '1.5' }}>
                 The invoice will be dispatched via Universal Communications with complete branding, line items breakdown, and bank remittance information. Outbound senders and custom SMTP credentials can be configured anytime under <strong>Settings → Sender Identities & SMTP</strong>.
               </div>
@@ -1085,70 +1289,69 @@ export const ClientInvoicesTab: React.FC = () => {
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 {previewInvoiceId && previewContext && (
-                  <div
-                    style={{
-                      display: 'inline-flex',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      overflow: 'hidden',
-                      background: '#ffffff'
-                    }}
-                  >
-                    <button
-                      type="button"
-                      disabled={switchingFormat}
-                      onClick={async () => {
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>Format:</span>
+                    <select
+                      disabled={switchingFormat || Boolean(previewContext.is_format_locked)}
+                      value={previewContext.template_mode || 'CHEQUE'}
+                      title={
+                        previewContext.is_format_locked
+                          ? 'Approved invoice format is final and locked for Recovery. Revert to Draft to change.'
+                          : 'Select invoice format'
+                      }
+                      onChange={async (e) => {
+                        const nextMode = e.target.value as InvoiceTemplateMode;
                         setSwitchingFormat(true);
                         try {
-                          const updated = await setInvoiceTemplateMode(previewInvoiceId, 'CASH');
+                          const updated = await setInvoiceTemplateMode(previewInvoiceId, nextMode);
                           setPreviewContext(updated);
+                          syncPreviewSelectionsFromCtx(updated);
                           loadInvoices(false);
                         } catch (err: any) {
-                          alert(err?.response?.data?.error || err.message || 'Failed to switch template format.');
+                          alert(err?.response?.data?.error || err.message || 'Failed to switch invoice format.');
                         } finally {
                           setSwitchingFormat(false);
                         }
                       }}
                       style={{
-                        padding: '6px 12px',
-                        border: 'none',
-                        background: previewContext.template_mode === 'CASH' ? '#0f172a' : '#ffffff',
-                        color: previewContext.template_mode === 'CASH' ? '#ffffff' : '#334155',
+                        padding: '6px 10px',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        background: previewContext.is_format_locked ? '#e2e8f0' : '#ffffff',
+                        color: '#0f172a',
                         fontWeight: 600,
                         fontSize: '12px',
-                        cursor: 'pointer'
+                        cursor: previewContext.is_format_locked ? 'not-allowed' : 'pointer',
                       }}
                     >
-                      Cash (INVOICE)
-                    </button>
-                    <button
-                      type="button"
-                      disabled={switchingFormat}
-                      onClick={async () => {
-                        setSwitchingFormat(true);
-                        try {
-                          const updated = await setInvoiceTemplateMode(previewInvoiceId, 'CHEQUE');
-                          setPreviewContext(updated);
-                          loadInvoices(false);
-                        } catch (err: any) {
-                          alert(err?.response?.data?.error || err.message || 'Failed to switch template format.');
-                        } finally {
-                          setSwitchingFormat(false);
-                        }
-                      }}
-                      style={{
-                        padding: '6px 12px',
-                        border: 'none',
-                        borderLeft: '1px solid #cbd5e1',
-                        background: previewContext.template_mode === 'CHEQUE' ? '#0284c7' : '#ffffff',
-                        color: previewContext.template_mode === 'CHEQUE' ? '#ffffff' : '#334155',
-                        fontWeight: 600,
-                        fontSize: '12px',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      Cheque (SALES TAX)
-                    </button>
+                      {(previewContext.templates?.available_formats || [
+                        { code: 'CASH' as InvoiceTemplateMode, label: 'Cash (INVOICE)' },
+                        { code: 'CHEQUE' as InvoiceTemplateMode, label: 'Cheque (SALES TAX)' },
+                        { code: 'TWO_PAGE_SUMMARY' as InvoiceTemplateMode, label: '2-Page Summary + Sales Tax' },
+                        { code: 'COMPACT_SERVICES_PO' as InvoiceTemplateMode, label: 'Services + P.O # (Compact)' },
+                        { code: 'COST_BREAKDOWN_MIN_WAGE' as InvoiceTemplateMode, label: 'Cost Breakdown (Min Wage / EOBI / SESSI)' },
+                        { code: 'TWO_PAGE_SST_REIMBURSEMENT' as InvoiceTemplateMode, label: '2-Page SST Reimbursement Invoice' },
+                        { code: 'TWO_PAGE_CORPORATE_REIMBURSABLE' as InvoiceTemplateMode, label: '2-Page Corporate Service + Reimbursable' },
+                      ]).map((f) => (
+                        <option key={f.code} value={f.code}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                    {previewContext.is_format_locked && (
+                      <span
+                        style={{
+                          padding: '3px 8px',
+                          borderRadius: '999px',
+                          background: '#dcfce7',
+                          color: '#15803d',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        Final Format
+                      </span>
+                    )}
                   </div>
                 )}
 
@@ -1225,6 +1428,122 @@ export const ClientInvoicesTab: React.FC = () => {
               </div>
             </div>
 
+            {/* Compact Per-Invoice Bank & Signature Selector Bar (excluded from print) */}
+            {previewContext && !previewLoading && (
+              <div
+                style={{
+                  padding: '8px 20px',
+                  background: '#f1f5f9',
+                  borderBottom: '1px solid #cbd5e1',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '12px',
+                  flexWrap: 'wrap',
+                  fontSize: '12px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ fontWeight: 600, color: '#334155' }}>Bank:</span>
+                  <select
+                    value={previewBankId}
+                    onChange={(e) => setPreviewBankId(e.target.value)}
+                    style={{ padding: '4px 8px', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', fontSize: '12px', maxWidth: '240px' }}
+                  >
+                    <option value="">Template Default</option>
+                    {(previewContext.bank_accounts || previewContext.templates?.bank_accounts || []).map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.account_title}{b.bank_name ? ` — ${b.bank_name}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ fontWeight: 600, color: '#334155' }}>
+                    {getActiveTplFromCtx(previewContext)?.left_signature_label || 'Left Sig'}:
+                  </span>
+                  <select
+                    value={previewLeftSigId}
+                    onChange={(e) => setPreviewLeftSigId(e.target.value)}
+                    style={{ padding: '4px 8px', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', fontSize: '12px', maxWidth: '185px' }}
+                  >
+                    <option value="">None (Blank Line)</option>
+                    {(previewContext.digital_signatures || previewContext.templates?.digital_signatures || []).map((sig) => (
+                      <option key={sig.id} value={sig.id}>
+                        {sig.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ fontWeight: 600, color: '#334155' }}>
+                    {getActiveTplFromCtx(previewContext)?.right_signature_label || 'Right Sig'}:
+                  </span>
+                  <select
+                    value={previewRightSigId}
+                    onChange={(e) => setPreviewRightSigId(e.target.value)}
+                    style={{ padding: '4px 8px', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', fontSize: '12px', maxWidth: '185px' }}
+                  >
+                    <option value="">None (Blank Line)</option>
+                    {(previewContext.digital_signatures || previewContext.templates?.digital_signatures || []).map((sig) => (
+                      <option key={sig.id} value={sig.id}>
+                        {sig.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {previewInvoiceId && previewContext.template_mode === 'COMPACT_SERVICES_PO' && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ fontWeight: 600, color: '#334155' }}>P.O #:</span>
+                    <input
+                      type="text"
+                      disabled={Boolean(previewContext.is_format_locked)}
+                      value={previewPoNumber}
+                      onChange={(e) => setPreviewPoNumber(e.target.value)}
+                      onBlur={async () => {
+                        if (previewContext.is_format_locked) return;
+                        try {
+                          const updated = await setInvoiceTemplateMode(previewInvoiceId, 'COMPACT_SERVICES_PO', previewPoNumber);
+                          setPreviewContext(updated);
+                        } catch {
+                          // Keep local preview value if save fails silently
+                        }
+                      }}
+                      placeholder="e.g. 7000140831"
+                      style={{ padding: '4px 8px', borderRadius: '5px', border: '1px solid #cbd5e1', background: previewContext.is_format_locked ? '#e2e8f0' : '#ffffff', color: '#0f172a', fontSize: '12px', width: '130px' }}
+                    />
+                  </div>
+                )}
+
+                {previewInvoiceId && previewContext.template_mode === 'TWO_PAGE_CORPORATE_REIMBURSABLE' && !previewContext.is_format_locked && (
+                  <button
+                    type="button"
+                    onClick={() => setIsCorpManualModalOpen(true)}
+                    style={{
+                      padding: '4px 12px',
+                      borderRadius: '5px',
+                      border: 'none',
+                      background: '#0f766e',
+                      color: '#ffffff',
+                      fontWeight: 600,
+                      fontSize: '12px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Edit Manual Values
+                  </button>
+                )}
+
+                {previewContext.format_computed_totals && !previewContext.is_format_locked && (
+                  <div style={{ marginLeft: 'auto', fontSize: '11.5px', fontWeight: 700, color: '#0f766e' }}>
+                    Final Total on Approve: PKR {Number(previewContext.format_computed_totals.grand_total || 0).toLocaleString()}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Printable Invoice Body */}
             <div style={{ flex: 1, overflowY: 'auto', padding: '24px', background: '#cbd5e1' }}>
               {previewLoading || !previewContext ? (
@@ -1232,8 +1551,30 @@ export const ClientInvoicesTab: React.FC = () => {
                   Loading invoice preview...
                 </div>
               ) : (
-                <div ref={printAreaRef} style={{ boxShadow: '0 8px 24px rgba(15,23,42,0.18)', background: '#ffffff' }}>
-                  <InvoiceDocumentSheet context={previewContext} />
+                <div
+                  ref={printAreaRef}
+                  style={
+                    previewContext.template_mode === 'TWO_PAGE_SUMMARY' ||
+                    previewContext.template_mode === 'TWO_PAGE_SST_REIMBURSEMENT' ||
+                    previewContext.template_mode === 'TWO_PAGE_CORPORATE_REIMBURSABLE'
+                      ? { background: 'transparent' }
+                      : { boxShadow: '0 8px 24px rgba(15,23,42,0.18)', background: '#ffffff' }
+                  }
+                >
+                  <InvoiceDocumentSheet
+                    context={previewContext}
+                    bankAccountOverride={
+                      previewBankId
+                        ? (previewContext.bank_accounts || previewContext.templates?.bank_accounts || []).find(
+                            (b) => String(b.id) === String(previewBankId)
+                          ) || null
+                        : null
+                    }
+                    leftSignatureIdOverride={previewLeftSigId}
+                    rightSignatureIdOverride={previewRightSigId}
+                    poNumberOverride={previewPoNumber}
+                    formatDataOverride={previewCorpData}
+                  />
                 </div>
               )}
             </div>
@@ -1257,9 +1598,56 @@ export const ClientInvoicesTab: React.FC = () => {
             try {
               const updatedCtx = await fetchClientInvoicePreviewContext(previewInvoiceId);
               setPreviewContext(updatedCtx);
+              syncPreviewSelectionsFromCtx(updatedCtx);
             } catch {
               // Ignore if preview closed concurrently
             }
+          }
+        }}
+      />
+
+      {/* Global Client Statutory Rates Modal (EOBI / SESSI / GLI) */}
+      <ClientStatutoryRatesModal
+        isOpen={isStatutoryRatesOpen}
+        onClose={() => setIsStatutoryRatesOpen(false)}
+        onSaved={async () => {
+          if (previewInvoiceId) {
+            try {
+              const updatedCtx = await fetchClientInvoicePreviewContext(previewInvoiceId);
+              setPreviewContext(updatedCtx);
+              syncPreviewSelectionsFromCtx(updatedCtx);
+            } catch {
+              // Ignore if preview closed concurrently
+            }
+          }
+          await loadInvoices(false);
+        }}
+      />
+
+      {/* Per-Invoice Manual Values Modal for Format #5 (Corporate Reimbursable) */}
+      <CorporateFormatManualValuesModal
+        isOpen={isCorpManualModalOpen}
+        initialData={previewCorpData}
+        saving={savingCorpManual}
+        onClose={() => setIsCorpManualModalOpen(false)}
+        onSave={async (nextData) => {
+          if (!previewInvoiceId) return;
+          setSavingCorpManual(true);
+          try {
+            const updated = await setInvoiceTemplateMode(
+              previewInvoiceId,
+              'TWO_PAGE_CORPORATE_REIMBURSABLE',
+              undefined,
+              nextData
+            );
+            setPreviewContext(updated);
+            setPreviewCorpData(updated.invoice?.format_data ? { ...updated.invoice.format_data } : { ...nextData });
+            setIsCorpManualModalOpen(false);
+            loadInvoices(false);
+          } catch (err: any) {
+            alert(err?.response?.data?.error || err.message || 'Failed to save manual values.');
+          } finally {
+            setSavingCorpManual(false);
           }
         }}
       />

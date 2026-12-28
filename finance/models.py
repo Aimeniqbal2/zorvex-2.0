@@ -3356,6 +3356,15 @@ class AdvanceSheet(BaseModel):
     Once created, lines are uneditable; Finance can batch/individual Approve+Pay or Reject.
     """
     sheet_number = models.CharField(max_length=50, blank=True, default='', db_index=True)
+    sheet_scope = models.CharField(
+        max_length=20,
+        choices=[
+            ('DIRECT', 'Direct Staff (Operations)'),
+            ('INDIRECT', 'Indirect Staff (HR)'),
+        ],
+        default='DIRECT',
+        db_index=True,
+    )
     month = models.CharField(max_length=7, db_index=True)
     title = models.CharField(max_length=255, blank=True, default='')
     period_start = models.DateField()
@@ -3386,7 +3395,10 @@ class AdvanceSheet(BaseModel):
         if not self.sheet_number and self.company_id:
             from erp_core.models import DocumentSequence
             ym_clean = (self.month or '').replace('-', '') or timezone.now().strftime('%Y%m')
-            self.sheet_number = DocumentSequence.get_next_number(self.company, 'ADVANCE_SHEET', f"ADV-{ym_clean}")
+            if self.sheet_scope == 'INDIRECT':
+                self.sheet_number = DocumentSequence.get_next_number(self.company, 'INDIRECT_ADVANCE_SHEET', f"ADV-IND-{ym_clean}")
+            else:
+                self.sheet_number = DocumentSequence.get_next_number(self.company, 'ADVANCE_SHEET', f"ADV-{ym_clean}")
         super().save(*args, **kwargs)
 
     def __str__(self):

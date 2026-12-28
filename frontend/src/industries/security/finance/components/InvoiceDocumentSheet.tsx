@@ -1,10 +1,90 @@
 import React from 'react';
-import type { InvoicePreviewContext, InvoiceTemplateConfig } from '../api';
+import type {
+  InvoicePreviewContext,
+  InvoiceTemplateConfig,
+  InvoiceTemplateMode,
+  InvoiceBankAccountOption,
+  DigitalSignatureItem,
+  CorporateFormatData,
+} from '../api';
+import { TwoPageSummaryInvoiceSheet } from './TwoPageSummaryInvoiceSheet';
+import { CompactServicesPoInvoiceSheet } from './CompactServicesPoInvoiceSheet';
+import { CostBreakdownInvoiceSheet } from './CostBreakdownInvoiceSheet';
+import { TwoPageSstReimbursementInvoiceSheet } from './TwoPageSstReimbursementInvoiceSheet';
+import { TwoPageCorporateReimbursableSheet } from './TwoPageCorporateReimbursableSheet';
 
 interface InvoiceDocumentSheetProps {
   context: InvoicePreviewContext;
-  modeOverride?: 'CASH' | 'CHEQUE';
+  modeOverride?: InvoiceTemplateMode;
   templateOverride?: InvoiceTemplateConfig;
+  bankAccountOverride?: InvoiceBankAccountOption | null;
+  leftSignatureIdOverride?: string;
+  rightSignatureIdOverride?: string;
+  digitalSignaturesOverride?: DigitalSignatureItem[];
+  poNumberOverride?: string;
+  formatDataOverride?: CorporateFormatData;
+}
+
+const ONES = [
+  '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+  'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen',
+  'Seventeen', 'Eighteen', 'Nineteen',
+];
+const TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+const SCALES = ['', 'Thousand', 'Million', 'Billion', 'Trillion'];
+
+function underThousand(n: number): string {
+  const parts: string[] = [];
+  const hundreds = Math.floor(n / 100);
+  const rem = n % 100;
+  if (hundreds > 0) {
+    parts.push(`${ONES[hundreds]} Hundred`);
+    if (rem > 0) parts.push('and');
+  }
+  if (rem > 0) {
+    if (rem < 20) {
+      parts.push(ONES[rem]);
+    } else {
+      const t = Math.floor(rem / 10);
+      const o = rem % 10;
+      parts.push(o > 0 ? `${TENS[t]} ${ONES[o]}` : TENS[t]);
+    }
+  }
+  return parts.join(' ');
+}
+
+function amountToWordsPkr(amount: number): string {
+  const safe = Number.isFinite(amount) ? Math.abs(amount) : 0;
+  const rounded = Math.round(safe * 100) / 100;
+  const whole = Math.floor(rounded);
+  const paisa = Math.round((rounded - whole) * 100);
+
+  if (whole === 0 && paisa === 0) return 'Zero Only.';
+
+  let words = '';
+  if (whole === 0) {
+    words = 'Zero';
+  } else {
+    const chunks: string[] = [];
+    let rem = whole;
+    let scaleIdx = 0;
+    while (rem > 0 && scaleIdx < SCALES.length) {
+      const chunk = rem % 1000;
+      rem = Math.floor(rem / 1000);
+      if (chunk > 0) {
+        const cw = underThousand(chunk);
+        const sl = SCALES[scaleIdx];
+        chunks.push(sl ? `${cw} ${sl}` : cw);
+      }
+      scaleIdx += 1;
+    }
+    words = chunks.reverse().join(' ');
+  }
+
+  if (paisa > 0) {
+    return `${words} and ${underThousand(paisa)} Paisa Only.`;
+  }
+  return `${words} Only.`;
 }
 
 const MONTH_NAMES = [
@@ -70,8 +150,96 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
   context,
   modeOverride,
   templateOverride,
+  bankAccountOverride,
+  leftSignatureIdOverride,
+  rightSignatureIdOverride,
+  digitalSignaturesOverride,
+  poNumberOverride,
+  formatDataOverride,
 }) => {
-  const mode: 'CASH' | 'CHEQUE' = modeOverride || context.template_mode || 'CASH';
+  const mode: InvoiceTemplateMode = modeOverride || context.template_mode || 'CASH';
+
+  if (mode === 'TWO_PAGE_SUMMARY') {
+    return (
+      <TwoPageSummaryInvoiceSheet
+        context={context}
+        templateOverride={templateOverride || context.templates?.two_page_summary || context.templates?.cheque}
+        bankAccountOverride={bankAccountOverride}
+        leftSignatureIdOverride={leftSignatureIdOverride}
+        rightSignatureIdOverride={rightSignatureIdOverride}
+        digitalSignaturesOverride={digitalSignaturesOverride}
+        amountToWordsPkr={amountToWordsPkr}
+        renderCleanNumbers={renderCleanNumbers}
+        fmtMoney={fmtMoney}
+      />
+    );
+  }
+
+  if (mode === 'COMPACT_SERVICES_PO') {
+    return (
+      <CompactServicesPoInvoiceSheet
+        context={context}
+        templateOverride={templateOverride || context.templates?.compact_services_po || context.templates?.cheque}
+        bankAccountOverride={bankAccountOverride}
+        leftSignatureIdOverride={leftSignatureIdOverride}
+        rightSignatureIdOverride={rightSignatureIdOverride}
+        digitalSignaturesOverride={digitalSignaturesOverride}
+        poNumberOverride={poNumberOverride}
+        amountToWordsPkr={amountToWordsPkr}
+        renderCleanNumbers={renderCleanNumbers}
+        fmtMoney={fmtMoney}
+      />
+    );
+  }
+
+  if (mode === 'COST_BREAKDOWN_MIN_WAGE') {
+    return (
+      <CostBreakdownInvoiceSheet
+        context={context}
+        templateOverride={templateOverride || context.templates?.cost_breakdown_min_wage || context.templates?.cheque}
+        bankAccountOverride={bankAccountOverride}
+        leftSignatureIdOverride={leftSignatureIdOverride}
+        rightSignatureIdOverride={rightSignatureIdOverride}
+        digitalSignaturesOverride={digitalSignaturesOverride}
+        amountToWordsPkr={amountToWordsPkr}
+        renderCleanNumbers={renderCleanNumbers}
+        fmtMoney={fmtMoney}
+      />
+    );
+  }
+
+  if (mode === 'TWO_PAGE_SST_REIMBURSEMENT') {
+    return (
+      <TwoPageSstReimbursementInvoiceSheet
+        context={context}
+        templateOverride={templateOverride || context.templates?.two_page_sst_reimbursement || context.templates?.cheque}
+        bankAccountOverride={bankAccountOverride}
+        leftSignatureIdOverride={leftSignatureIdOverride}
+        rightSignatureIdOverride={rightSignatureIdOverride}
+        digitalSignaturesOverride={digitalSignaturesOverride}
+        amountToWordsPkr={amountToWordsPkr}
+        renderCleanNumbers={renderCleanNumbers}
+        fmtMoney={fmtMoney}
+      />
+    );
+  }
+
+  if (mode === 'TWO_PAGE_CORPORATE_REIMBURSABLE') {
+    return (
+      <TwoPageCorporateReimbursableSheet
+        context={context}
+        templateOverride={templateOverride || context.templates?.two_page_corporate_reimbursable || context.templates?.cheque}
+        bankAccountOverride={bankAccountOverride}
+        leftSignatureIdOverride={leftSignatureIdOverride}
+        rightSignatureIdOverride={rightSignatureIdOverride}
+        digitalSignaturesOverride={digitalSignaturesOverride}
+        formatDataOverride={formatDataOverride}
+        amountToWordsPkr={amountToWordsPkr}
+        fmtMoney={fmtMoney}
+      />
+    );
+  }
+
   const tpl: InvoiceTemplateConfig =
     templateOverride ||
     (mode === 'CHEQUE' ? context.templates?.cheque : context.templates?.cash) ||
@@ -107,10 +275,38 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
   const companyNtn = tpl.ntn || comp.ntn || '';
   const companyStrn = tpl.strn || comp.strn || '';
 
-  const bankTitle = tpl.bank_account_title || context.bank_details?.account_title || companyDisplayName;
-  const bankNo = tpl.bank_account_number || context.bank_details?.account_number || '';
-  const bankName = tpl.bank_name || context.bank_details?.bank_name || '';
-  const bankIban = tpl.bank_iban || context.bank_details?.iban || '';
+  const companyBanks = context.bank_accounts || context.templates?.bank_accounts || [];
+  const selectedTplBank =
+    !bankAccountOverride && tpl.selected_bank_account_id
+      ? companyBanks.find((b) => String(b.id) === String(tpl.selected_bank_account_id)) || null
+      : null;
+  const effectiveBank = bankAccountOverride || selectedTplBank;
+
+  const bankTitle = effectiveBank
+    ? effectiveBank.account_title || companyDisplayName
+    : tpl.bank_account_title || context.bank_details?.account_title || companyDisplayName;
+  const bankNo = effectiveBank
+    ? effectiveBank.account_number || ''
+    : tpl.bank_account_number || context.bank_details?.account_number || '';
+  const bankName = effectiveBank
+    ? effectiveBank.bank_name || ''
+    : tpl.bank_name || context.bank_details?.bank_name || '';
+  const bankIban = effectiveBank
+    ? effectiveBank.iban || ''
+    : tpl.bank_iban || context.bank_details?.iban || '';
+
+  const signaturesLibrary =
+    digitalSignaturesOverride ?? context.digital_signatures ?? context.templates?.digital_signatures ?? [];
+  const effectiveLeftSigId =
+    leftSignatureIdOverride !== undefined ? leftSignatureIdOverride : tpl.left_signature_id || '';
+  const effectiveRightSigId =
+    rightSignatureIdOverride !== undefined ? rightSignatureIdOverride : tpl.right_signature_id || '';
+  const leftSignature = effectiveLeftSigId
+    ? signaturesLibrary.find((s) => String(s.id) === String(effectiveLeftSigId)) || null
+    : null;
+  const rightSignature = effectiveRightSigId
+    ? signaturesLibrary.find((s) => String(s.id) === String(effectiveRightSigId)) || null
+    : null;
 
   const isTemporary =
     Boolean(context.is_temporary_service) ||
@@ -709,7 +905,7 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
                 fontWeight: 700,
               }}
             >
-              (Rupees:{context.amount_in_words || 'Only.'})
+              (Rupees: {amountToWordsPkr(effectiveGrandTotal)})
             </td>
             <td
               style={{
@@ -739,16 +935,39 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
             style={{
               display: 'flex',
               justifyContent: 'space-between',
-              marginTop: '72px',
+              alignItems: 'flex-end',
+              marginTop: '34px',
               fontWeight: 700,
               fontSize: '13px',
             }}
           >
-            <div style={{ borderTop: '1.5px solid #0f172a', width: '190px', paddingTop: '4px' }}>
-              {tpl.left_signature_label || 'ACCOUNTS OFFICER'}
+            <div style={{ width: '190px', textAlign: 'center' }}>
+              <div style={{ height: '54px', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', marginBottom: '4px' }}>
+                {leftSignature?.image_data && (
+                  <img
+                    src={leftSignature.image_data}
+                    alt={leftSignature.name}
+                    style={{ maxHeight: '50px', maxWidth: '175px', objectFit: 'contain' }}
+                  />
+                )}
+              </div>
+              <div style={{ borderTop: '1.5px solid #0f172a', paddingTop: '4px' }}>
+                {tpl.left_signature_label || 'ACCOUNTS OFFICER'}
+              </div>
             </div>
-            <div style={{ borderTop: '1.5px solid #0f172a', width: '160px', textAlign: 'center', paddingTop: '4px' }}>
-              {tpl.right_signature_label || 'G.M'}
+            <div style={{ width: '160px', textAlign: 'center' }}>
+              <div style={{ height: '54px', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', marginBottom: '4px' }}>
+                {rightSignature?.image_data && (
+                  <img
+                    src={rightSignature.image_data}
+                    alt={rightSignature.name}
+                    style={{ maxHeight: '50px', maxWidth: '150px', objectFit: 'contain' }}
+                  />
+                )}
+              </div>
+              <div style={{ borderTop: '1.5px solid #0f172a', paddingTop: '4px' }}>
+                {tpl.right_signature_label || 'G.M'}
+              </div>
             </div>
           </div>
         </>
@@ -758,16 +977,39 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
             style={{
               display: 'flex',
               justifyContent: 'space-between',
-              marginTop: '68px',
+              alignItems: 'flex-end',
+              marginTop: '30px',
               fontWeight: 700,
               fontSize: '13px',
             }}
           >
-            <div style={{ borderTop: '1.5px solid #0f172a', width: '190px', paddingTop: '4px' }}>
-              {tpl.left_signature_label || 'ACCOUNTS OFFICER'}
+            <div style={{ width: '190px', textAlign: 'center' }}>
+              <div style={{ height: '54px', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', marginBottom: '4px' }}>
+                {leftSignature?.image_data && (
+                  <img
+                    src={leftSignature.image_data}
+                    alt={leftSignature.name}
+                    style={{ maxHeight: '50px', maxWidth: '175px', objectFit: 'contain' }}
+                  />
+                )}
+              </div>
+              <div style={{ borderTop: '1.5px solid #0f172a', paddingTop: '4px' }}>
+                {tpl.left_signature_label || 'ACCOUNTS OFFICER'}
+              </div>
             </div>
-            <div style={{ borderTop: '1.5px solid #0f172a', width: '160px', textAlign: 'center', paddingTop: '4px' }}>
-              {tpl.right_signature_label || 'G.M'}
+            <div style={{ width: '160px', textAlign: 'center' }}>
+              <div style={{ height: '54px', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', marginBottom: '4px' }}>
+                {rightSignature?.image_data && (
+                  <img
+                    src={rightSignature.image_data}
+                    alt={rightSignature.name}
+                    style={{ maxHeight: '50px', maxWidth: '150px', objectFit: 'contain' }}
+                  />
+                )}
+              </div>
+              <div style={{ borderTop: '1.5px solid #0f172a', paddingTop: '4px' }}>
+                {tpl.right_signature_label || 'G.M'}
+              </div>
             </div>
           </div>
 

@@ -25,11 +25,13 @@ import { FullAndFinalWorkspace } from './components/FullAndFinalWorkspace';
 import { SalaryHoldsTab } from '../../industries/security/finance/components/SalaryHoldsTab';
 import { StaffAttendanceTab } from './components/StaffAttendanceTab';
 import { StaffSalarySheetHRTab } from './components/StaffSalarySheetHRTab';
+import { OperationsAdvanceSheetTab } from '../security-operations/components/OperationsAdvanceSheetTab';
 
 type TabId = 
     | 'EMPLOYEES'
     | 'STAFF_ATTENDANCE'
     | 'STAFF_SALARY_SHEET'
+    | 'ADVANCE_SHEETS'
     | 'FULL_AND_FINAL'
     | 'HOLD_SALARIES'
     | 'RECRUITMENT'
@@ -73,6 +75,8 @@ export const HRModule: React.FC<HRModuleProps> = ({ isSecurity: propIsSecurity }
                 return <StaffAttendanceTab />;
             case 'STAFF_SALARY_SHEET':
                 return <StaffSalarySheetHRTab />;
+            case 'ADVANCE_SHEETS':
+                return <OperationsAdvanceSheetTab mode="INDIRECT" />;
             case 'FULL_AND_FINAL':
                 return <FullAndFinalWorkspace />;
             case 'HOLD_SALARIES':
@@ -138,6 +142,7 @@ export const HRModule: React.FC<HRModuleProps> = ({ isSecurity: propIsSecurity }
             { id: 'EMPLOYEES', label: 'Guards & Staff', icon: 'bx-group' },
             { id: 'STAFF_ATTENDANCE', label: 'Staff Attendance (Indirect)', icon: 'bx-calendar-check' },
             { id: 'STAFF_SALARY_SHEET', label: 'Staff Salary Sheet (Indirect)', icon: 'bx-spreadsheet' },
+            { id: 'ADVANCE_SHEETS', label: 'Advance Sheets (Indirect)', icon: 'bx-wallet-alt' },
             { id: 'FULL_AND_FINAL', label: 'Full & Final Settlement', icon: 'bx-check-double' },
             { id: 'HOLD_SALARIES', label: 'Hold Salaries (View Only)', icon: 'bx-lock-alt' },
             { id: 'ATTENDANCE_REGISTER', label: 'Attendance Register', icon: 'bx-calendar-event' },

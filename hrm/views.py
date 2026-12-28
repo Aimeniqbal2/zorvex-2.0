@@ -2882,3 +2882,131 @@ class IndirectStaffViewSet(viewsets.ViewSet):
             )
         except DjangoValidationError as exc:
             return EmployeeViewSet._lifecycle_error_response(exc)
+
+
+class HRAdvanceSheetViewSet(viewsets.ViewSet):
+    """
+    HR -> Finance Monthly Indirect Staff Advance Sheets ViewSet.
+    Strictly scoped to Indirect Staff (classification='INDIRECT') and sheet_scope='INDIRECT'.
+    """
+    permission_classes = [IsAuthenticated, ModulePermission]
+    required_module = 'hr'
+
+    def _get_company(self, request):
+        from erp_core.middleware import get_current_company
+        from companies.models import Company
+        cid = get_current_company() or getattr(request.user, 'company_id', None)
+        return Company.objects.filter(id=cid).first()
+
+    def list(self, request):
+        from finance.models import AdvanceSheet
+        from finance.serializers import AdvanceSheetListSerializer
+        from finance.services.advance_sheet_service import AdvanceSheetService
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        AdvanceSheetService._ensure_sheet_scope_column()
+        qs = AdvanceSheet.objects.filter(
+            company=company, sheet_scope='INDIRECT', is_deleted=False
+        ).order_by('-month', '-created_at')
+        return Response(AdvanceSheetListSerializer(qs, many=True, context={'request': request}).data, status=status.HTTP_200_OK)
+
+    def retrieve(self, request, pk=None):
+        from finance.models import AdvanceSheet
+        from finance.serializers import AdvanceSheetDetailSerializer
+        from finance.services.advance_sheet_service import AdvanceSheetService
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        AdvanceSheetService._ensure_sheet_scope_column()
+        sheet = (
+            AdvanceSheet.objects.filter(id=pk, company=company, sheet_scope='INDIRECT', is_deleted=False)
+            .prefetch_related('lines', 'lines__voucher', 'lines__treasury_account', 'lines__cleared_in_salary_sheet')
+            .first()
+        )
+        if not sheet:
+            return Response({'detail': 'Advance Sheet not found.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response(AdvanceSheetDetailSerializer(sheet, context={'request': request}).data, status=status.HTTP_200_OK)
+
+    def destroy(self, request, pk=None):
+        from finance.services.advance_sheet_service import AdvanceSheetService
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            res = AdvanceSheetService.delete_advance_sheet(company, pk, scope='INDIRECT')
+            return Response(res, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['get'], url_path='live-builder')
+    def live_builder(self, request):
+        from finance.services.advance_sheet_service import AdvanceSheetService
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        month = request.query_params.get('month')
+        try:
+            data = AdvanceSheetService.build_live_advance_builder(company, month, scope='INDIRECT')
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['post'], url_path='update-draft')
+    def update_draft(self, request):
+        from finance.services.advance_sheet_service import AdvanceSheetService
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            res = AdvanceSheetService.update_draft(
+                company=company,
+                month=request.data.get('month', ''),
+                employee_id=request.data.get('employee_id', ''),
+                amount=request.data.get('amount', 0),
+                notes=request.data.get('notes', ''),
+                scope='INDIRECT',
+            )
+            return Response(res, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['post'], url_path='import-excel')
+    def import_excel(self, request):
+        from finance.services.advance_sheet_service import AdvanceSheetService
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        file_obj = request.FILES.get('file')
+        month = request.data.get('month', '')
+        try:
+            res = AdvanceSheetService.import_advance_excel(
+                company=company,
+                month_param=month,
+                file_obj=file_obj,
+                scope='INDIRECT',
+            )
+            return Response(res, status=status.HTTP_200_OK)
+        except Exception as e:
+            msg = "; ".join(e.messages) if hasattr(e, 'messages') else (e.message if hasattr(e, 'message') else str(e))
+            return Response({'detail': msg}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['post'], url_path='make-sheet')
+    def make_sheet(self, request):
+        from finance.services.advance_sheet_service import AdvanceSheetService
+        from finance.serializers import AdvanceSheetDetailSerializer
+        company = self._get_company(request)
+        if not company:
+            return Response({'detail': 'Company context required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            sheet = AdvanceSheetService.make_advance_sheet(
+                company=company,
+                user=request.user,
+                month_param=request.data.get('month', ''),
+                overrides=request.data.get('overrides') or [],
+                notes=request.data.get('notes', ''),
+                scope='INDIRECT',
+            )
+            return Response(AdvanceSheetDetailSerializer(sheet, context={'request': request}).data, status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)

@@ -5943,8 +5943,10 @@ class OperationsAdvanceSheetViewSet(BaseSecurityOpsViewSet):
 
     def get_queryset(self):
         from finance.models import AdvanceSheet
+        from finance.services.advance_sheet_service import AdvanceSheetService
+        AdvanceSheetService._ensure_sheet_scope_column()
         company = self._resolve_company_obj(self.request)
-        qs = AdvanceSheet.objects.filter(company=company, is_deleted=False)
+        qs = AdvanceSheet.objects.filter(company=company, sheet_scope='DIRECT', is_deleted=False)
         if getattr(self, 'action', None) == 'retrieve':
             qs = qs.prefetch_related('lines', 'lines__voucher', 'lines__treasury_account', 'lines__cleared_in_salary_sheet')
         return qs.order_by('-month', '-created_at')
@@ -5959,7 +5961,7 @@ class OperationsAdvanceSheetViewSet(BaseSecurityOpsViewSet):
         from finance.services.advance_sheet_service import AdvanceSheetService
         company = self._resolve_company_obj(request)
         try:
-            res = AdvanceSheetService.delete_advance_sheet(company, kwargs.get('pk'))
+            res = AdvanceSheetService.delete_advance_sheet(company, kwargs.get('pk'), scope='DIRECT')
             return Response(res, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -5970,7 +5972,7 @@ class OperationsAdvanceSheetViewSet(BaseSecurityOpsViewSet):
         company = self._resolve_company_obj(request)
         month = request.query_params.get('month')
         try:
-            data = AdvanceSheetService.build_live_advance_builder(company, month)
+            data = AdvanceSheetService.build_live_advance_builder(company, month, scope='DIRECT')
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -5986,6 +5988,7 @@ class OperationsAdvanceSheetViewSet(BaseSecurityOpsViewSet):
                 employee_id=request.data.get('employee_id', ''),
                 amount=request.data.get('amount', 0),
                 notes=request.data.get('notes', ''),
+                scope='DIRECT',
             )
             return Response(res, status=status.HTTP_200_OK)
         except Exception as e:
@@ -6002,6 +6005,7 @@ class OperationsAdvanceSheetViewSet(BaseSecurityOpsViewSet):
                 company=company,
                 month_param=month,
                 file_obj=file_obj,
+                scope='DIRECT',
             )
             return Response(res, status=status.HTTP_200_OK)
         except Exception as e:
@@ -6020,6 +6024,7 @@ class OperationsAdvanceSheetViewSet(BaseSecurityOpsViewSet):
                 month_param=request.data.get('month', ''),
                 overrides=request.data.get('overrides') or [],
                 notes=request.data.get('notes', ''),
+                scope='DIRECT',
             )
             return Response(AdvanceSheetDetailSerializer(sheet, context={'request': request}).data, status=status.HTTP_201_CREATED)
         except Exception as e:

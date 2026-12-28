@@ -28,7 +28,13 @@ class Command(BaseCommand):
             '--fill-month',
             action='store_true',
             default=False,
-            help='Fill chronological missing dates up to target date (default False, single target date is enforced)'
+            help='Fill chronological missed dates since last_run_date up to target date (capped, insert-only)'
+        )
+        parser.add_argument(
+            '--catch-up',
+            action='store_true',
+            default=False,
+            help='Catch up missed dates strictly after last_run_date up to target date (capped at 14 days, insert-only)'
         )
         parser.add_argument(
             '--overwrite',
@@ -47,6 +53,7 @@ class Command(BaseCommand):
         company_id = options.get('company_id')
         target_date_str = options.get('target_date')
         fill_month = options.get('fill_month')
+        catch_up = options.get('catch_up')
         overwrite = options.get('overwrite')
         force = options.get('force')
 
@@ -78,13 +85,15 @@ class Command(BaseCommand):
                     company=company,
                     target_date=target_date,
                     fill_month_up_to_target=fill_month,
-                    overwrite_existing=overwrite
+                    overwrite_existing=overwrite,
+                    catch_up_missed_days=catch_up
                 )
                 if result.get('status') == 'success':
+                    days_info = ', '.join(result.get('days_processed') or []) or 'none (already up to date)'
                     self.stdout.write(self.style.SUCCESS(
                         f"[{company.name}] Success! Processed {result.get('total_records_processed', 0)} total records "
                         f"({result.get('new_records_created', 0)} created, {result.get('existing_records_skipped', 0)} existing). "
-                        f"Target Date: {result.get('target_date')}."
+                        f"Target Date: {result.get('target_date')}. Days updated: {days_info}."
                     ))
                 else:
                     self.stdout.write(self.style.WARNING(f"[{company.name}] Notice: {result.get('message', 'No details')}"))

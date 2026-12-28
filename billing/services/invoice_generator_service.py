@@ -132,23 +132,274 @@ class InvoiceGeneratorService:
         logger.info("Generated ClientInvoice %s from BillingSheet %s", invoice.invoice_number, billing_sheet.sheet_number)
         return invoice
 
+    @staticmethod
+    def _parse_final_snapshot(notes: Optional[str]) -> Optional[Dict[str, Any]]:
+        match = re.search(r'\[FINAL_SNAP:([A-Za-z0-9_\-=]+)\]', notes or '')
+        if not match:
+            return None
+        try:
+            import base64
+            import json as _json
+            raw_b64 = match.group(1)
+            pad = '=' * (-len(raw_b64) % 4)
+            decoded = base64.urlsafe_b64decode((raw_b64 + pad).encode('ascii')).decode('utf-8')
+            parsed = _json.loads(decoded)
+            return parsed if isinstance(parsed, dict) else None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _encode_final_snapshot(snapshot: Dict[str, Any]) -> str:
+        import base64
+        import json as _json
+        return base64.urlsafe_b64encode(_json.dumps(snapshot).encode('utf-8')).decode('ascii').rstrip('=')
+
+    @staticmethod
+    def _strip_final_snapshot(notes: Optional[str]) -> str:
+        return re.sub(r'\s*\[FINAL_SNAP:[^\]]*\]', '', notes or '').strip()
+
+    @staticmethod
+    def _to_dec(val: Any) -> Decimal:
+        try:
+            s = str(val if val not in (None, '') else '0').replace(',', '').strip()
+            return Decimal(s) if s else Decimal('0')
+        except Exception:
+            return Decimal('0')
+
+    @classmethod
+    def _resolve_effective_statutory_rates(
+        cls,
+        company_rates: Dict[str, Any],
+        final_snapshot: Optional[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """
+        For approved/locked invoices carrying a [FINAL_SNAP:...] tag, returns the
+        frozen EOBI / SESSI / GLI rates captured at approval time so historical
+        invoices never drift when company-wide rates change later.
+        """
+        if final_snapshot and any(k in final_snapshot for k in ('eobi_rate', 'sessi_rate', 'gli_rate')):
+            return {
+                'eobi_rate': float(cls._to_dec(final_snapshot.get('eobi_rate', 0))),
+                'sessi_rate': float(cls._to_dec(final_snapshot.get('sessi_rate', 0))),
+                'gli_rate': float(cls._to_dec(final_snapshot.get('gli_rate', 0))),
+                'configured': True,
+            }
+        return {
+            'eobi_rate': float(cls._to_dec((company_rates or {}).get('eobi_rate', 0))),
+            'sessi_rate': float(cls._to_dec((company_rates or {}).get('sessi_rate', 0))),
+            'gli_rate': float(cls._to_dec((company_rates or {}).get('gli_rate', 0))),
+            'configured': bool((company_rates or {}).get('configured', False)),
+        }
+
+    @classmethod
+    def compute_invoice_format_totals(cls, context: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Single authoritative calculation for EVERY supported invoice format so
+        Preview, Print, Email, Approval, and Recovery always match to the exact rupee.
+        """
+        mode = str(context.get('template_mode') or 'CHEQUE').upper()
+        templates = context.get('templates') or {}
+        sc = context.get('service_charges') or {}
+        inv = context.get('invoice') or {}
+        fd = inv.get('format_data') if isinstance(inv.get('format_data'), dict) else {}
+        lines = context.get('lines') or []
+        eff_rates = context.get('effective_statutory_rates') or context.get('client_statutory_rates') or {}
+        rates_configured = bool(eff_rates.get('configured', False))
+
+        def _is_sc_line(ln):
+            return ln.get('line_type') == 'SERVICE_CHARGES' or 'service charges' in (ln.get('description') or '').lower()
+
+        def _is_zero_placeholder(ln):
+            return (
+                bool(re.match(r'^CRM Retainer Security', str(ln.get('description') or '').strip(), re.IGNORECASE))
+                and float(ln.get('unit_rate') or 0) == 0
+                and float(ln.get('line_subtotal') or 0) == 0
+            )
+
+        non_sc_lines = [l for l in lines if not _is_sc_line(l) and not _is_zero_placeholder(l)]
+        base_total = sum((cls._to_dec(l.get('line_subtotal')) for l in non_sc_lines), Decimal('0.00')).quantize(Decimal('0.01'))
+        if not non_sc_lines:
+            base_total = cls._to_dec(inv.get('subtotal', context.get('subtotal', 0))).quantize(Decimal('0.01'))
+
+        guard_qty_from_lines = sum(
+            (
+                cls._to_dec(l.get('quantity'))
+                for l in non_sc_lines
+                if l.get('line_type') not in ('FOOD_ALLOWANCE', 'ALLOWANCE')
+                and 'food allowance' not in (l.get('description') or '').lower()
+            ),
+            Decimal('0.00'),
+        )
+        total_qty = cls._to_dec(sc.get('quantity'))
+        if total_qty <= Decimal('0'):
+            total_qty = guard_qty_from_lines if guard_qty_from_lines > Decimal('0') else Decimal('1')
+
+        sc_lines_sum = sum((cls._to_dec(l.get('line_subtotal')) for l in lines if _is_sc_line(l)), Decimal('0.00')).quantize(Decimal('0.01'))
+        sc_raw = cls._to_dec(sc.get('amount')) if cls._to_dec(sc.get('amount')) > Decimal('0') else sc_lines_sum
+        tax_amt = cls._to_dec(inv.get('tax_amount', context.get('tax_amount', 0))).quantize(Decimal('0.01'))
+
+        eobi_rate = Decimal('0.00')
+        sessi_rate = Decimal('0.00')
+        gli_rate = Decimal('0.00')
+        eobi_amt = Decimal('0.00')
+        sessi_amt = Decimal('0.00')
+        gli_amt = Decimal('0.00')
+        p1_net = None
+        p2_net_wages = None
+
+        if mode == 'CASH':
+            sub_out = base_total
+            tax_out = Decimal('0.00')
+            grand_out = sub_out
+        elif mode == 'COST_BREAKDOWN_MIN_WAGE':
+            tpl = templates.get('cost_breakdown_min_wage') or templates.get('cheque') or {}
+            mw_rate_input = cls._to_dec(tpl.get('breakdown_min_wage_rate'))
+            eobi_rate = cls._to_dec(eff_rates.get('eobi_rate')) if rates_configured else cls._to_dec(tpl.get('breakdown_eobi_rate'))
+            sessi_rate = cls._to_dec(eff_rates.get('sessi_rate')) if rates_configured else cls._to_dec(tpl.get('breakdown_sessi_rate'))
+            mw_amt = (mw_rate_input * total_qty).quantize(Decimal('0.01')) if mw_rate_input > Decimal('0') else base_total
+            eobi_amt = (eobi_rate * total_qty).quantize(Decimal('0.01')) if eobi_rate > Decimal('0') else Decimal('0.00')
+            sessi_amt = (sessi_rate * total_qty).quantize(Decimal('0.01')) if sessi_rate > Decimal('0') else Decimal('0.00')
+            sub_out = (mw_amt + eobi_amt + sessi_amt + sc_raw).quantize(Decimal('0.01'))
+            tax_out = tax_amt
+            grand_out = (sub_out + tax_out).quantize(Decimal('0.01'))
+        elif mode == 'TWO_PAGE_SST_REIMBURSEMENT':
+            sub_out = (base_total + sc_raw).quantize(Decimal('0.01'))
+            tax_out = tax_amt
+            grand_out = (sub_out + tax_out).quantize(Decimal('0.01'))
+        elif mode == 'TWO_PAGE_CORPORATE_REIMBURSABLE':
+            tpl = templates.get('two_page_corporate_reimbursable') or templates.get('cheque') or {}
+            eobi_rate = cls._to_dec(eff_rates.get('eobi_rate')) if rates_configured else cls._to_dec(tpl.get('corp_eobi_rate'))
+            sessi_rate = cls._to_dec(eff_rates.get('sessi_rate')) if rates_configured else cls._to_dec(tpl.get('corp_pessi_rate'))
+            gli_rate = cls._to_dec(eff_rates.get('gli_rate')) if rates_configured else cls._to_dec(tpl.get('corp_gli_rate'))
+
+            sc_amt = cls._to_dec(fd.get('service_charges_override')) if str(fd.get('service_charges_override') or '').strip() != '' else sc_raw
+            p1_tax = tax_amt
+            p1_net = (sc_amt + p1_tax).quantize(Decimal('0.01'))
+
+            gross_wages = cls._to_dec(fd.get('gross_wages_override')) if str(fd.get('gross_wages_override') or '').strip() != '' else base_total
+            overtime = cls._to_dec(fd.get('overtime'))
+            arrears_wages = cls._to_dec(fd.get('arrears_wages'))
+            arrears_ot = cls._to_dec(fd.get('arrears_ot'))
+            p2_sub = gross_wages + overtime + arrears_wages + arrears_ot
+
+            allowances = cls._to_dec(fd.get('allowances'))
+            eobi_amt = (cls._to_dec(fd.get('eobi')) if str(fd.get('eobi') or '').strip() != '' else (eobi_rate * total_qty)).quantize(Decimal('0.01'))
+            sessi_amt = (cls._to_dec(fd.get('pessi')) if str(fd.get('pessi') or '').strip() != '' else (sessi_rate * total_qty)).quantize(Decimal('0.01'))
+            gli_amt = (cls._to_dec(fd.get('gli')) if str(fd.get('gli') or '').strip() != '' else (gli_rate * total_qty)).quantize(Decimal('0.01'))
+            canteen_ded = abs(cls._to_dec(fd.get('canteen_deduction')))
+            conveyance_ded = abs(cls._to_dec(fd.get('conveyance_deduction')))
+            p2_grand = p2_sub + allowances + eobi_amt + sessi_amt + gli_amt - canteen_ded - conveyance_ded
+
+            others_keys = (
+                'workers_conveyance', 'workers_gratuity', 'workers_uniforms',
+                'medical_screening', 'hygienic_checkup', 'education_cess',
+                'workers_canteen', 'drivers_charges', 'workers_handbook_charges',
+            )
+            others_sum = sum((cls._to_dec(fd.get(k)) for k in others_keys), Decimal('0.00'))
+            total_with_others = (p2_grand + others_sum).quantize(Decimal('0.01'))
+            reimb_tax_rate = cls._to_dec(fd.get('reimb_sales_tax_rate'))
+            reimb_tax_amt = (total_with_others * reimb_tax_rate / Decimal('100')).quantize(Decimal('0.01')) if reimb_tax_rate > Decimal('0') else Decimal('0.00')
+            p2_net_wages = (total_with_others + reimb_tax_amt).quantize(Decimal('0.01'))
+
+            sub_out = (sc_amt + total_with_others).quantize(Decimal('0.01'))
+            tax_out = (p1_tax + reimb_tax_amt).quantize(Decimal('0.01'))
+            grand_out = (p1_net + p2_net_wages).quantize(Decimal('0.01'))
+        else:
+            # CHEQUE, TWO_PAGE_SUMMARY, COMPACT_SERVICES_PO
+            sub_out = base_total
+            tax_out = tax_amt
+            grand_out = (base_total + tax_amt).quantize(Decimal('0.01'))
+
+        result = {
+            'format_mode': mode,
+            'subtotal': float(sub_out),
+            'tax_amount': float(tax_out),
+            'grand_total': float(grand_out),
+            'eobi_rate': float(eobi_rate),
+            'sessi_rate': float(sessi_rate),
+            'gli_rate': float(gli_rate),
+            'eobi_amount': float(eobi_amt),
+            'sessi_amount': float(sessi_amt),
+            'gli_amount': float(gli_amt),
+            'total_qty': float(total_qty),
+        }
+        if p1_net is not None:
+            result['page1_net'] = float(p1_net)
+        if p2_net_wages is not None:
+            result['page2_net_wages'] = float(p2_net_wages)
+        return result
+
     @classmethod
     @transaction.atomic
     def issue_client_invoice(cls, invoice: ClientInvoice, user=None) -> ClientInvoice:
         """
-        Transitions ClientInvoice from DRAFT to ISSUED.
+        Transitions ClientInvoice from DRAFT to ISSUED, locks the selected format,
+        snapshots global client EOBI/SESSI/GLI rates + original base totals, and
+        persists the exact format-computed grand_total so Recovery receives the
+        authoritative invoice amount matching the approved format.
         """
         if invoice.status != ClientInvoiceStatus.DRAFT:
             raise ValidationError(
                 f"Invoice '{invoice.invoice_number}' cannot be issued because its status is {invoice.status}."
             )
 
+        context = cls.render_invoice_context(invoice)
+        computed = cls.compute_invoice_format_totals(context)
+        final_mode = computed['format_mode']
+
+        existing_snap = cls._parse_final_snapshot(invoice.notes)
+        orig_subtotal = str((existing_snap or {}).get('orig_subtotal') or invoice.subtotal or Decimal('0.00'))
+        orig_tax_amount = str((existing_snap or {}).get('orig_tax_amount') or invoice.tax_amount or Decimal('0.00'))
+        orig_grand_total = str((existing_snap or {}).get('orig_grand_total') or invoice.grand_total or Decimal('0.00'))
+        orig_invoice_mode = str((existing_snap or {}).get('orig_invoice_mode') or invoice.invoice_mode or 'CHEQUE')
+
+        final_subtotal = Decimal(str(computed['subtotal'])).quantize(Decimal('0.01'))
+        final_tax = Decimal(str(computed['tax_amount'])).quantize(Decimal('0.01'))
+        final_grand = Decimal(str(computed['grand_total'])).quantize(Decimal('0.01'))
+
+        snap_payload = {
+            'format_mode': final_mode,
+            'eobi_rate': computed['eobi_rate'],
+            'sessi_rate': computed['sessi_rate'],
+            'gli_rate': computed['gli_rate'],
+            'eobi_amount': computed['eobi_amount'],
+            'sessi_amount': computed['sessi_amount'],
+            'gli_amount': computed['gli_amount'],
+            'total_qty': computed['total_qty'],
+            'orig_subtotal': orig_subtotal,
+            'orig_tax_amount': orig_tax_amount,
+            'orig_grand_total': orig_grand_total,
+            'orig_invoice_mode': orig_invoice_mode,
+            'final_subtotal': float(final_subtotal),
+            'final_tax_amount': float(final_tax),
+            'final_grand_total': float(final_grand),
+            'locked_at': timezone.now().isoformat(),
+        }
+        if 'page1_net' in computed:
+            snap_payload['page1_net'] = computed['page1_net']
+        if 'page2_net_wages' in computed:
+            snap_payload['page2_net_wages'] = computed['page2_net_wages']
+
+        cleaned_notes = cls._strip_final_snapshot(invoice.notes)
+        cleaned_notes = re.sub(r'\s*\[FMT:[^\]]+\]', '', cleaned_notes).strip()
+        invoice.notes = f"{cleaned_notes} [FMT:{final_mode}] [FINAL_SNAP:{cls._encode_final_snapshot(snap_payload)}]".strip()
+        invoice.subtotal = final_subtotal
+        invoice.tax_amount = final_tax
+        invoice.grand_total = final_grand
+        invoice.invoice_mode = 'CASH' if final_mode == 'CASH' else 'CHEQUE'
         invoice.status = ClientInvoiceStatus.ISSUED
         invoice.issued_at = timezone.now()
         invoice.issued_by = user
-        invoice.save(update_fields=['status', 'issued_at', 'issued_by', 'updated_at'])
+        invoice.save(update_fields=[
+            'status', 'issued_at', 'issued_by',
+            'subtotal', 'tax_amount', 'grand_total', 'invoice_mode',
+            'notes', 'updated_at',
+        ])
 
-        logger.info("Issued ClientInvoice %s by %s", invoice.invoice_number, user)
+        logger.info(
+            "Issued ClientInvoice %s [%s] grand_total=%s by %s",
+            invoice.invoice_number, final_mode, final_grand, user
+        )
         return invoice
 
     @classmethod
@@ -156,7 +407,8 @@ class InvoiceGeneratorService:
     def revert_invoice_to_draft(cls, invoice: ClientInvoice, user=None) -> ClientInvoice:
         """
         Reverses an ISSUED or SENT unpaid ClientInvoice back to DRAFT, removing it
-        from AR Recovery worklists and clearing issue/dispatch metadata.
+        from AR Recovery worklists, clearing issue/dispatch metadata, and restoring
+        original pre-approval base totals so re-approval never double-adds charges.
         """
         if invoice.status == ClientInvoiceStatus.DRAFT:
             raise ValidationError(
@@ -178,23 +430,39 @@ class InvoiceGeneratorService:
                 f"Cannot revert invoice '{invoice.invoice_number}' because receipt allocations exist. Reverse the client receipt first."
             )
 
+        update_fields = [
+            'status',
+            'recovery_status',
+            'issued_at',
+            'issued_by',
+            'sent_at',
+            'sent_by',
+            'updated_at',
+        ]
+        snap = cls._parse_final_snapshot(invoice.notes)
+        if snap:
+            if 'orig_subtotal' in snap:
+                invoice.subtotal = cls._to_dec(snap['orig_subtotal']).quantize(Decimal('0.01'))
+                update_fields.append('subtotal')
+            if 'orig_tax_amount' in snap:
+                invoice.tax_amount = cls._to_dec(snap['orig_tax_amount']).quantize(Decimal('0.01'))
+                update_fields.append('tax_amount')
+            if 'orig_grand_total' in snap:
+                invoice.grand_total = cls._to_dec(snap['orig_grand_total']).quantize(Decimal('0.01'))
+                update_fields.append('grand_total')
+            if snap.get('orig_invoice_mode') in ('CASH', 'CHEQUE'):
+                invoice.invoice_mode = snap['orig_invoice_mode']
+                update_fields.append('invoice_mode')
+            invoice.notes = cls._strip_final_snapshot(invoice.notes)
+            update_fields.append('notes')
+
         invoice.status = ClientInvoiceStatus.DRAFT
         invoice.recovery_status = RecoveryStatus.NOT_DUE
         invoice.issued_at = None
         invoice.issued_by = None
         invoice.sent_at = None
         invoice.sent_by = None
-        invoice.save(
-            update_fields=[
-                'status',
-                'recovery_status',
-                'issued_at',
-                'issued_by',
-                'sent_at',
-                'sent_by',
-                'updated_at',
-            ]
-        )
+        invoice.save(update_fields=list(dict.fromkeys(update_fields)))
 
         logger.info("Reverted ClientInvoice %s back to DRAFT by %s", invoice.invoice_number, user)
         return invoice
@@ -221,18 +489,52 @@ class InvoiceGeneratorService:
             .order_by('site_id', 'id')
         )
 
-        # Resolve template format flag from notes ([FMT:CASH] | [FMT:CHEQUE]), fallback by tax amount
-        fmt_match = re.search(r'\[FMT:(CASH|CHEQUE)\]', invoice.notes or '', re.IGNORECASE)
+        # Resolve template format flag from notes, fallback by tax amount
+        fmt_match = re.search(
+            r'\[FMT:(CASH|CHEQUE|TWO_PAGE_SUMMARY|COMPACT_SERVICES_PO|COST_BREAKDOWN_MIN_WAGE|TWO_PAGE_SST_REIMBURSEMENT|TWO_PAGE_CORPORATE_REIMBURSABLE)\]',
+            invoice.notes or '',
+            re.IGNORECASE,
+        )
         if fmt_match:
             template_mode = fmt_match.group(1).upper()
         else:
             template_mode = 'CHEQUE' if Decimal(str(invoice.tax_amount or 0)) > Decimal('0.00') else 'CASH'
 
+        po_match = re.search(r'\[PO:([^\]]*)\]', invoice.notes or '', re.IGNORECASE)
+        po_number = po_match.group(1).strip() if po_match else ''
+
+        format_data = {}
+        corp5_match = re.search(r'\[CORP5:([A-Za-z0-9_\-=]+)\]', invoice.notes or '')
+        if corp5_match:
+            try:
+                import base64
+                import json as _json
+                raw_b64 = corp5_match.group(1)
+                pad = '=' * (-len(raw_b64) % 4)
+                decoded = base64.urlsafe_b64decode((raw_b64 + pad).encode('ascii')).decode('utf-8')
+                parsed = _json.loads(decoded)
+                if isinstance(parsed, dict):
+                    format_data = parsed
+            except Exception:
+                format_data = {}
+
         calc_match = re.search(r'\[MODE:(CONTRACT_RATE|ATTENDANCE_RATE)\]', invoice.notes or '', re.IGNORECASE)
         calculation_mode = calc_match.group(1).upper() if calc_match else 'CONTRACT_RATE'
 
         # Strip internal tracking tags for clean customer-facing notes
-        clean_notes = re.sub(r'\[(?:MODE|SITE|TSR|FMT):[^\]]+\]', '', invoice.notes or '').strip()
+        clean_notes = re.sub(r'\[(?:MODE|SITE|TSR|FMT|PO|CORP5|FINAL_SNAP):[^\]]*\]', '', invoice.notes or '').strip()
+        final_snapshot = cls._parse_final_snapshot(invoice.notes)
+        company_statutory_rates = templates_bundle.get('client_statutory_rates') or {
+            'eobi_rate': 0.0,
+            'sessi_rate': 0.0,
+            'gli_rate': 0.0,
+            'configured': False,
+        }
+        effective_statutory_rates = cls._resolve_effective_statutory_rates(
+            company_statutory_rates,
+            final_snapshot,
+        )
+        is_format_locked = invoice.status != ClientInvoiceStatus.DRAFT
 
         # Resolve client address, contact & tax number cleanly from CRMEntity + CRMAddress/CRMContact
         client_address = ''
@@ -866,6 +1168,9 @@ class InvoiceGeneratorService:
             'template_mode': template_mode,
             'calculation_mode': calculation_mode,
             'grouping_mode': getattr(invoice, 'grouping_mode', 'PER_LOCATION') or 'PER_LOCATION',
+            'contract_code': contract_code,
+            'po_number': po_number,
+            'format_data': format_data,
         }
 
         raw_client_name = client.name if client else (getattr(contract, 'client_name', '') or 'Unknown Client')
@@ -895,7 +1200,7 @@ class InvoiceGeneratorService:
             'website': branding['website'],
         }
 
-        return {
+        result_ctx = {
             'invoice_id': str(invoice.id),
             'invoice_number': invoice.invoice_number,
             'invoice_date': invoice_payload['invoice_date'],
@@ -949,26 +1254,1473 @@ class InvoiceGeneratorService:
             'food_allowance_per_guard': float(food_per_guard),
             'food_allowance': float(food_allowance),
             'bank_details': bank_details,
+            'bank_accounts': templates_bundle.get('bank_accounts', []),
+            'digital_signatures': templates_bundle.get('digital_signatures', []),
+            'client_statutory_rates': company_statutory_rates,
+            'effective_statutory_rates': effective_statutory_rates,
+            'final_snapshot': final_snapshot,
+            'is_format_locked': is_format_locked,
             'templates': {
                 'cash': templates_bundle['cash'],
                 'cheque': templates_bundle['cheque'],
+                'two_page_summary': templates_bundle['two_page_summary'],
+                'compact_services_po': templates_bundle['compact_services_po'],
+                'cost_breakdown_min_wage': templates_bundle['cost_breakdown_min_wage'],
+                'two_page_sst_reimbursement': templates_bundle['two_page_sst_reimbursement'],
+                'two_page_corporate_reimbursable': templates_bundle['two_page_corporate_reimbursable'],
+                'available_formats': templates_bundle.get('available_formats', []),
                 'company_defaults': branding,
+                'bank_accounts': templates_bundle.get('bank_accounts', []),
+                'digital_signatures': templates_bundle.get('digital_signatures', []),
+                'client_statutory_rates': company_statutory_rates,
             },
         }
+        computed_totals = cls.compute_invoice_format_totals(result_ctx)
+        result_ctx['format_computed_totals'] = computed_totals
+        if final_snapshot and is_format_locked:
+            # Keep displayed words/total in sync with locked approved total
+            locked_gt = Decimal(str(invoice.grand_total or 0)).quantize(Decimal('0.01'))
+            result_ctx['amount_in_words'] = amount_to_words_pkr(locked_gt)
+        else:
+            result_ctx['amount_in_words'] = amount_to_words_pkr(computed_totals['grand_total'])
+        return result_ctx
 
     @classmethod
-    def generate_invoice_html(cls, invoice: ClientInvoice) -> str:
-        """
-        Generates multi-tenant branded HTML invoice body matching the tenant's
-        editable CASH ('INVOICE') or CHEQUE ('SALES TAX INVOICE') template.
-        """
-        context = cls.render_invoice_context(invoice)
-        mode = context.get('template_mode', 'CASH')
-        tpl = context['templates']['cheque'] if mode == 'CHEQUE' else context['templates']['cash']
+    def _generate_compact_services_po_html(
+        cls,
+        context: Dict[str, Any],
+        tpl: Dict[str, Any],
+        resolved_bank: Dict[str, Any],
+        left_sig: Optional[Dict[str, Any]],
+        right_sig: Optional[Dict[str, Any]],
+        use_resolved_bank: bool,
+    ) -> str:
+        from datetime import date as _date
+
+        raw_esc = html_escape.escape
+
+        def esc(val):
+            s = raw_esc(str(val or ''))
+            return re.sub(
+                r'(\d[\d,./:%-]*\d|\d+)',
+                r'<span style="font-family: Arial, \'Segoe UI\', sans-serif; font-variant-numeric: lining-nums tabular-nums;">\1</span>',
+                s,
+            )
+
         comp = context['company']
         client = context['client']
         sc = context['service_charges']
         curr = tpl.get('currency_label') or context['currency'] or 'PKR'
+        logo_src = tpl.get('custom_logo_url') or comp.get('logo_url') or ''
+
+        inv_date_iso = context.get('invoice_date') or ''
+        inv_date_disp = inv_date_iso
+        if len(inv_date_iso) == 10 and inv_date_iso.count('-') == 2:
+            y, m, d = inv_date_iso.split('-')
+            inv_date_disp = f"{d}/{m}/{y}"
+
+        bm_str = context.get('billing_month') or ''
+        month_disp = bm_str
+        if len(bm_str) == 7 and '-' in bm_str:
+            y, m = bm_str.split('-')
+            try:
+                month_disp = f"{_date(int(y), int(m), 1).strftime('%B')}- {y}"
+            except Exception:
+                month_disp = bm_str
+
+        display_lines = [
+            l for l in (context.get('lines') or [])
+            if l.get('line_type') != 'SERVICE_CHARGES'
+            and 'service charges' not in (l.get('description') or '').lower()
+            and not (
+                re.match(r'^CRM Retainer Security', str(l.get('description') or '').strip(), re.IGNORECASE)
+                and float(l.get('unit_rate') or 0) == 0
+                and float(l.get('line_subtotal') or 0) == 0
+            )
+        ]
+        subtotal = sum(Decimal(str(l.get('line_subtotal') or 0)) for l in display_lines).quantize(Decimal('0.01'))
+        if not display_lines:
+            subtotal = Decimal(str(context.get('subtotal') or 0)).quantize(Decimal('0.01'))
+        tax_amt = Decimal(str(context.get('tax_amount') or 0)).quantize(Decimal('0.01'))
+        tax_rate = Decimal(str(sc.get('sales_tax_rate') or context.get('tax_rate') or 0))
+        grand_total = (subtotal + tax_amt).quantize(Decimal('0.01'))
+
+        rows_html = ""
+        if not display_lines:
+            rows_html = f"""
+            <tr>
+                <td style="border: 1px solid #0f172a; padding: 10px 6px; text-align: center;">{esc('1')}</td>
+                <td style="border: 1px solid #0f172a; padding: 10px 10px;"><span style="text-decoration: underline;">Security Services</span></td>
+                <td style="border: 1px solid #0f172a; padding: 10px 10px; text-align: right;">{esc(f"{subtotal:,.0f}")}</td>
+            </tr>
+            """
+        else:
+            for idx, ln in enumerate(display_lines, 1):
+                desc = re.sub(r'\s*\(CRM Rate[^)]*\)', '', ln.get('description') or '').strip()
+                desc = re.sub(r'\bCRM Retainer Security\b', 'Security Services', desc, flags=re.IGNORECASE)
+                desc = re.sub(r'\s*\((?:Unarmed|Armed|Pistol|Shotgun|Rifle|SMG|With Weapon|Without Weapon|[^)]*\bHours?\b)[^)]*\)', '', desc, flags=re.IGNORECASE)
+                desc = desc.replace(' @ ', ' (at) ').strip() or 'Security Services'
+                sub_disp = f"{float(ln.get('line_subtotal') or 0):,.0f}"
+                rows_html += f"""
+                <tr>
+                    <td style="border: 1px solid #0f172a; padding: 10px 6px; text-align: center;">{esc(idx)}</td>
+                    <td style="border: 1px solid #0f172a; padding: 10px 10px;"><span style="text-decoration: underline;">{esc(desc)}</span></td>
+                    <td style="border: 1px solid #0f172a; padding: 10px 10px; text-align: right;">{esc(sub_disp)}</td>
+                </tr>
+                """
+
+        tax_row = ""
+        if tax_amt > 0 or tax_rate > 0:
+            rate_int = int(tax_rate) if tax_rate == int(tax_rate) else None
+            rate_lbl = f"{rate_int:02d}%" if (rate_int is not None and 0 < rate_int < 10) else f"{tax_rate:g}%"
+            tax_desc = f"{tpl.get('sales_tax_label') or 'Add:Sales Tax on Service'} {rate_lbl}".strip()
+            tax_sno = len(display_lines) + 1 if display_lines else 2
+            tax_row = f"""
+            <tr>
+                <td style="border: 1px solid #0f172a; padding: 7px 6px; text-align: center;">{esc(tax_sno)}</td>
+                <td style="border: 1px solid #0f172a; padding: 7px 10px;">{esc(tax_desc)}</td>
+                <td style="border: 1px solid #0f172a; padding: 7px 10px; text-align: right;">{esc(f"{tax_amt:,.0f}")}</td>
+            </tr>
+            """
+
+        if use_resolved_bank:
+            b_title = resolved_bank.get('account_title') or tpl.get('bank_account_title') or context['bank_details'].get('account_title', '')
+            b_no = resolved_bank.get('account_number') or tpl.get('bank_account_number') or context['bank_details'].get('account_number', '')
+            b_name = resolved_bank.get('bank_name') or tpl.get('bank_name') or context['bank_details'].get('bank_name', '')
+            b_iban = resolved_bank.get('iban') or tpl.get('bank_iban') or context['bank_details'].get('iban', '')
+        else:
+            b_title = tpl.get('bank_account_title') or context['bank_details'].get('account_title', '')
+            b_no = tpl.get('bank_account_number') or context['bank_details'].get('account_number', '')
+            b_name = tpl.get('bank_name') or context['bank_details'].get('bank_name', '')
+            b_iban = tpl.get('bank_iban') or context['bank_details'].get('iban', '')
+        b_swift = tpl.get('bank_swift_code') or ''
+
+        bank_html = ""
+        if tpl.get('show_bank_details'):
+            iban_row = f'<tr><td style="padding: 2px 6px; font-weight: 700;">IBAN No</td><td style="border-bottom: 1px solid #0f172a; padding: 2px 6px;">: &nbsp;{esc(b_iban)}</td></tr>' if b_iban else ''
+            swift_row = f'<tr><td style="padding: 2px 6px; font-weight: 700;">Swift Code</td><td style="border-bottom: 1px solid #0f172a; padding: 2px 6px;">: &nbsp;{esc(b_swift)}</td></tr>' if b_swift else ''
+            bank_html = f"""
+            <div style="margin-top: 8px; width: 420px; font-size: 12.5px;">
+                <div style="font-weight: 800; text-decoration: underline; margin-bottom: 8px; text-align: center;">{esc(tpl.get('bank_section_title') or 'Bank Detail')}</div>
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr><td style="padding: 2px 6px; font-weight: 700; width: 130px;">Bank A/C Title</td><td style="border-bottom: 1px solid #0f172a; padding: 2px 6px;">: &nbsp;{esc(b_title)}</td></tr>
+                    <tr><td style="padding: 2px 6px; font-weight: 700;">Bank A/C No</td><td style="border-bottom: 1px solid #0f172a; padding: 2px 6px;">: &nbsp;{esc(b_no)}</td></tr>
+                    <tr><td style="padding: 2px 6px; font-weight: 700;">Bank Name</td><td style="border-bottom: 1px solid #0f172a; padding: 2px 6px;">: &nbsp;{esc(b_name)}</td></tr>
+                    {iban_row}
+                    {swift_row}
+                </table>
+            </div>
+            """
+
+        addr_html = ""
+        if tpl.get('show_customer_address', True) and client.get('billing_address'):
+            addr_html = f'<div style="font-weight: 600; margin-top: 1px;">{esc(client.get("billing_address"))}</div>'
+        po_val = (context.get('invoice') or {}).get('po_number') or tpl.get('po_number_default') or ''
+        po_row = f'<tr><td style="padding: 2px 8px 2px 0; font-weight: 600;">{esc(tpl.get("po_label") or "P.O #")}</td><td style="vertical-align: top;">: &nbsp;<strong>{esc(po_val)}</strong></td></tr>' if (tpl.get('show_po_number', True) and po_val) else ''
+        left_sig_img = f'<img src="{raw_esc(left_sig["image_data"])}" alt="{raw_esc(left_sig.get("name", ""))}" style="max-height: 48px; max-width: 170px; object-fit: contain;" />' if left_sig else ''
+        right_sig_img = f'<img src="{raw_esc(right_sig["image_data"])}" alt="{raw_esc(right_sig.get("name", ""))}" style="max-height: 48px; max-width: 150px; object-fit: contain;" />' if right_sig else ''
+        logo_block = f'<img src="{raw_esc(logo_src)}" alt="Logo" style="max-height: 76px; max-width: 140px; object-fit: contain;" />' if (tpl.get('show_logo') and logo_src) else f'<div style="font-size: 16px; font-weight: 800;">{esc(tpl.get("company_name") or comp["name"])}</div>'
+        ntn_box = f'<td style="vertical-align: top; text-align: right; font-size: 12.5px;"><div><strong>NTN No:</strong> &nbsp;{esc(tpl.get("ntn") or comp.get("ntn", ""))}</div><div><strong>S. Tax No:</strong> &nbsp;{esc(tpl.get("strn") or comp.get("strn", ""))}</div></td>' if tpl.get('show_tax_numbers', True) else ''
+
+        return f"""
+        <!DOCTYPE html>
+        <html>
+        <head><meta charset="utf-8"/><title>{raw_esc(tpl.get('title') or 'SALES TAX INVOICE')} {raw_esc(context.get('invoice_number') or '')}</title></head>
+        <body style="font-family: Georgia, 'Times New Roman', serif; background: #ffffff; color: #0f172a; margin: 0; padding: 24px;">
+            <div style="max-width: 780px; margin: 0 auto;">
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 14px;">
+                    <div>{logo_block}</div>
+                    <div style="text-align: right; max-width: 65%; font-family: Arial, 'Segoe UI', sans-serif;">
+                        <div style="font-size: 20px; font-weight: 800;">{esc(tpl.get('company_name') or comp['name'])}</div>
+                        <div style="font-size: 11.5px;">{esc(tpl.get('address') or comp.get('address', ''))}</div>
+                        <div style="font-size: 11.5px;">{esc(tpl.get('phone') or comp.get('phone', ''))}</div>
+                    </div>
+                </div>
+                <div style="text-align: center; font-size: 19px; font-weight: 800; font-style: italic; text-decoration: underline; margin: 10px 0 14px 0;">{esc(tpl.get('title') or 'SALES TAX INVOICE')}</div>
+                <table style="width: 100%; margin-bottom: 16px; font-size: 12.5px;">
+                    <tr>
+                        <td style="vertical-align: top;">
+                            <table style="border-collapse: collapse;">
+                                <tr><td style="padding: 2px 8px 2px 0; font-weight: 600;">{esc(tpl.get('date_label') or 'S. Tax Invoice Date')}</td><td>: &nbsp;<strong>{esc(inv_date_disp)}</strong></td></tr>
+                                <tr><td style="padding: 2px 8px 2px 0; font-weight: 600;">{esc(tpl.get('invoice_no_label') or 'S. Tax Invoice #')}</td><td>: &nbsp;<strong>{esc(context.get('invoice_number') or '')}</strong></td></tr>
+                                <tr><td style="padding: 2px 8px 2px 0; font-weight: 600; vertical-align: top;">{esc(tpl.get('customer_label') or 'Customer Name')}</td><td style="vertical-align: top;">: &nbsp;<strong>{esc(client['name'])}</strong>{addr_html}</td></tr>
+                                {po_row}
+                                <tr><td style="padding: 2px 8px 2px 0; font-weight: 600;">{esc(tpl.get('month_label') or 'Invoice Month')}</td><td>: &nbsp;<strong>{esc(month_disp)}</strong></td></tr>
+                            </table>
+                        </td>
+                        {ntn_box}
+                    </tr>
+                </table>
+                <table style="width: 100%; border-collapse: collapse; border: 1.5px solid #0f172a; font-size: 13px;">
+                    <thead>
+                        <tr style="background: #f8fafc;">
+                            <th style="border: 1.5px solid #0f172a; padding: 8px; width: 52px;">{esc(tpl.get('col_sno_label') or 'S/No')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 8px;">{esc(tpl.get('col_description_label') or 'Services')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 8px; width: 135px;">{esc(tpl.get('col_amount_label') or 'Total-PKR')}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr style="height: 14px;"><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td></tr>
+                        {rows_html}
+                        <tr style="font-weight: 800;">
+                            <td style="border: 1px solid #0f172a;"></td>
+                            <td style="border: 1px solid #0f172a; padding: 6px 10px; text-align: center;">Total</td>
+                            <td style="border: 1px solid #0f172a; padding: 6px 10px; text-align: right;">{esc(f"{subtotal:,.0f}")}</td>
+                        </tr>
+                        {tax_row}
+                        <tr style="height: 14px;">
+                            <td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td>
+                        </tr>
+                        <tr>
+                            <td colspan="2" style="border: 1px solid #0f172a; border-bottom: none; border-left: 1.5px solid #0f172a; padding: 8px 10px 2px 10px; font-weight: 800;">TOTAL:</td>
+                            <td style="border: 1px solid #0f172a; border-bottom: none; border-right: 1.5px solid #0f172a; padding: 8px 10px 2px 10px; font-weight: 800;">{esc(curr)}</td>
+                        </tr>
+                        <tr>
+                            <td colspan="2" style="border: 1px solid #0f172a; border-top: none; border-bottom: 1.5px solid #0f172a; border-left: 1.5px solid #0f172a; padding: 2px 10px 10px 10px; font-weight: 700;">(Rupees: {esc(amount_to_words_pkr(grand_total))})</td>
+                            <td style="border: 1px solid #0f172a; border-top: none; border-bottom: 1.5px solid #0f172a; border-right: 1.5px solid #0f172a; padding: 2px 10px 10px 10px; text-align: right; font-weight: 800; font-size: 14.5px;">{esc(f"{grand_total:,.0f}")}</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 38px; font-weight: 700; font-size: 12.5px;">
+                    <div style="width: 195px; text-align: center;">
+                        <div style="height: 52px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px;">{left_sig_img}</div>
+                        <div style="border-top: 1.5px solid #0f172a; padding-top: 4px;">{esc(tpl.get('left_signature_label') or 'ACCOUNTS OFFICER')}</div>
+                    </div>
+                    <div style="width: 165px; text-align: center;">
+                        <div style="height: 52px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px;">{right_sig_img}</div>
+                        <div style="border-top: 1.5px solid #0f172a; padding-top: 4px;">{esc(tpl.get('right_signature_label') or 'G.M')}</div>
+                    </div>
+                </div>
+                <hr style="border: none; border-top: 2px dashed #0f172a; margin: 18px 0 8px 0;" />
+                {bank_html}
+            </div>
+        </body>
+        </html>
+        """
+
+    @classmethod
+    def _generate_cost_breakdown_min_wage_html(
+        cls,
+        context: Dict[str, Any],
+        tpl: Dict[str, Any],
+        resolved_bank: Dict[str, Any],
+        left_sig: Optional[Dict[str, Any]],
+        right_sig: Optional[Dict[str, Any]],
+        use_resolved_bank: bool,
+    ) -> str:
+        from datetime import date as _date
+
+        raw_esc = html_escape.escape
+
+        def esc(val):
+            s = raw_esc(str(val or ''))
+            return re.sub(
+                r'(\d[\d,./:%-]*\d|\d+)',
+                r'<span style="font-family: Arial, \'Segoe UI\', sans-serif; font-variant-numeric: lining-nums tabular-nums;">\1</span>',
+                s,
+            )
+
+        def _dec(val):
+            try:
+                return Decimal(str(val or 0))
+            except Exception:
+                return Decimal('0')
+
+        comp = context['company']
+        client = context['client']
+        sc = context['service_charges']
+        curr = tpl.get('currency_label') or context['currency'] or 'PKR'
+        logo_src = tpl.get('custom_logo_url') or comp.get('logo_url') or ''
+
+        inv_date_iso = context.get('invoice_date') or ''
+        inv_date_disp = inv_date_iso
+        if len(inv_date_iso) == 10 and inv_date_iso.count('-') == 2:
+            y, m, d = inv_date_iso.split('-')
+            inv_date_disp = f"{d}-{m}-{y}"
+
+        bm_str = context.get('billing_month') or ''
+        month_disp = bm_str
+        if len(bm_str) == 7 and '-' in bm_str:
+            y, m = bm_str.split('-')
+            try:
+                month_disp = f"{_date(int(y), int(m), 1).strftime('%B')}- {y}"
+            except Exception:
+                month_disp = bm_str
+
+        ps_iso = context.get('period_start') or ''
+        pe_iso = context.get('period_end') or ''
+        period_str = context.get('period_display') or ''
+        if len(ps_iso) == 10 and len(pe_iso) == 10:
+            try:
+                ps_d = _date.fromisoformat(ps_iso)
+                pe_d = _date.fromisoformat(pe_iso)
+                period_str = ps_d.strftime('%B %d, %Y').replace(' 0', ' ') if ps_d == pe_d else f"{ps_d.strftime('%B %d, %Y').replace(' 0', ' ')} to {pe_d.strftime('%B %d, %Y').replace(' 0', ' ')}"
+            except Exception:
+                pass
+
+        non_sc_lines = [
+            l for l in (context.get('lines') or [])
+            if l.get('line_type') != 'SERVICE_CHARGES'
+            and 'service charges' not in (l.get('description') or '').lower()
+            and not (
+                re.match(r'^CRM Retainer Security', str(l.get('description') or '').strip(), re.IGNORECASE)
+                and float(l.get('unit_rate') or 0) == 0
+                and float(l.get('line_subtotal') or 0) == 0
+            )
+        ]
+        base_total = sum(_dec(l.get('line_subtotal')) for l in non_sc_lines).quantize(Decimal('0.01'))
+        if not non_sc_lines:
+            base_total = _dec(context.get('subtotal')).quantize(Decimal('0.01'))
+        total_qty = _dec(sc.get('quantity'))
+        if total_qty <= 0:
+            total_qty = sum(_dec(l.get('quantity')) for l in non_sc_lines if l.get('line_type') not in ('FOOD_ALLOWANCE', 'ALLOWANCE')) or Decimal('1')
+
+        tax_amt = _dec(context.get('tax_amount')).quantize(Decimal('0.01'))
+        tax_rate = _dec(sc.get('sales_tax_rate') or context.get('tax_rate'))
+
+        eff_rates = context.get('effective_statutory_rates') or context.get('client_statutory_rates') or {}
+        rates_configured = bool(eff_rates.get('configured', False))
+        mw_rate_input = _dec(tpl.get('breakdown_min_wage_rate'))
+        eobi_rate_input = _dec(eff_rates.get('eobi_rate')) if rates_configured else _dec(tpl.get('breakdown_eobi_rate'))
+        sessi_rate_input = _dec(eff_rates.get('sessi_rate')) if rates_configured else _dec(tpl.get('breakdown_sessi_rate'))
+        sc_raw = _dec(sc.get('amount'))
+
+        mw_amt = (mw_rate_input * total_qty).quantize(Decimal('0.01')) if mw_rate_input > 0 else base_total
+        mw_rate = mw_rate_input if mw_rate_input > 0 else ((mw_amt / total_qty).quantize(Decimal('0.01')) if total_qty > 0 else mw_amt)
+        eobi_amt = (eobi_rate_input * total_qty).quantize(Decimal('0.01')) if eobi_rate_input > 0 else Decimal('0.00')
+        sessi_amt = (sessi_rate_input * total_qty).quantize(Decimal('0.01')) if sessi_rate_input > 0 else Decimal('0.00')
+        sc_amt = sc_raw if sc_raw > 0 else Decimal('0.00')
+        sc_per = _dec(sc.get('per_guard')) if _dec(sc.get('per_guard')) > 0 else ((sc_amt / total_qty).quantize(Decimal('0.01')) if (sc_amt > 0 and total_qty > 0) else sc_amt)
+        grand_total = (mw_amt + eobi_amt + sessi_amt + sc_amt + tax_amt).quantize(Decimal('0.01'))
+
+        rate_str = f"{tax_rate:g}%" if tax_rate > 0 else ""
+        rows = [
+            (tpl.get('breakdown_min_wage_label') or 'Salary-Minimum Wage', f"{total_qty:g}", f"{mw_rate:,.0f}" if mw_rate > 0 else "-", f"{mw_amt:,.0f}" if mw_amt > 0 else "-"),
+            (tpl.get('breakdown_eobi_label') or 'Eobi', f"{total_qty:g}", f"{eobi_rate_input:,.0f}" if eobi_rate_input > 0 else "-", f"{eobi_amt:,.0f}" if eobi_amt > 0 else "-"),
+            (tpl.get('breakdown_sessi_label') or 'Sessi', f"{total_qty:g}", f"{sessi_rate_input:,.0f}" if sessi_rate_input > 0 else "-", f"{sessi_amt:,.0f}" if sessi_amt > 0 else "-"),
+            (tpl.get('service_charges_label') or 'Service Charges', f"{total_qty:g}", f"{sc_per:,.0f}" if sc_per > 0 else "-", f"{sc_amt:,.0f}" if sc_amt > 0 else "-"),
+            (f"{tpl.get('sales_tax_label') or 'Sales Tax'} {rate_str}".strip(), "-", "-", f"{tax_amt:,.0f}" if tax_amt > 0 else "-"),
+        ]
+
+        rows_html = ""
+        for idx, (r_desc, r_qty, r_rate, r_amt) in enumerate(rows, 1):
+            rows_html += f"""
+            <tr>
+                <td style="border: 1px solid #0f172a; padding: 6px; text-align: center;">{esc(idx)}</td>
+                <td style="border: 1px solid #0f172a; padding: 6px 10px;">{esc(r_desc)}</td>
+                <td style="border: 1px solid #0f172a; padding: 6px; text-align: center;">{esc(r_qty)}</td>
+                <td style="border: 1px solid #0f172a; padding: 6px 10px; text-align: right;">{esc(r_rate)}</td>
+                <td style="border: 1px solid #0f172a; padding: 6px 10px; text-align: right;">{esc(r_amt)}</td>
+            </tr>
+            """
+
+        if use_resolved_bank:
+            b_title = resolved_bank.get('account_title') or tpl.get('bank_account_title') or context['bank_details'].get('account_title', '')
+            b_no = resolved_bank.get('account_number') or tpl.get('bank_account_number') or context['bank_details'].get('account_number', '')
+            b_name = resolved_bank.get('bank_name') or tpl.get('bank_name') or context['bank_details'].get('bank_name', '')
+            b_iban = resolved_bank.get('iban') or tpl.get('bank_iban') or context['bank_details'].get('iban', '')
+        else:
+            b_title = tpl.get('bank_account_title') or context['bank_details'].get('account_title', '')
+            b_no = tpl.get('bank_account_number') or context['bank_details'].get('account_number', '')
+            b_name = tpl.get('bank_name') or context['bank_details'].get('bank_name', '')
+            b_iban = tpl.get('bank_iban') or context['bank_details'].get('iban', '')
+
+        bank_html = ""
+        if tpl.get('show_bank_details'):
+            iban_row = f'<tr><td style="padding: 2px 6px; font-weight: 700;">IBAN No</td><td style="border-bottom: 1px solid #0f172a; padding: 2px 6px;">: &nbsp;{esc(b_iban)}</td></tr>' if b_iban else ''
+            bank_html = f"""
+            <div style="margin-top: 10px; width: 420px; font-size: 12.5px;">
+                <div style="font-weight: 800; text-decoration: underline; margin-bottom: 4px;">{esc(tpl.get('bank_section_title') or 'Bank Detail')}</div>
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr><td style="padding: 2px 6px; font-weight: 700; width: 130px;">Bank A/C Title</td><td style="border-bottom: 1px solid #0f172a; padding: 2px 6px;">: &nbsp;{esc(b_title)}</td></tr>
+                    <tr><td style="padding: 2px 6px; font-weight: 700;">Bank A/C No</td><td style="border-bottom: 1px solid #0f172a; padding: 2px 6px;">: &nbsp;{esc(b_no)}</td></tr>
+                    <tr><td style="padding: 2px 6px; font-weight: 700;">Bank Name</td><td style="border-bottom: 1px solid #0f172a; padding: 2px 6px;">: &nbsp;{esc(b_name)}</td></tr>
+                    {iban_row}
+                </table>
+            </div>
+            """
+
+        cust_ntn_row = f'<tr><td style="padding: 2px 8px 2px 0; font-weight: 600;">{esc(tpl.get("customer_ntn_label") or "Customer NTN #")}</td><td>: &nbsp;<strong>{esc(client.get("ntn", ""))}</strong></td></tr>' if tpl.get('show_customer_ntn', True) else ''
+        ntn_box = f'<td style="vertical-align: top; text-align: right; font-size: 12.5px;"><div><strong>NTN No:</strong> &nbsp;{esc(tpl.get("ntn") or comp.get("ntn", ""))}</div><div><strong>S. Tax No:</strong> &nbsp;{esc(tpl.get("strn") or comp.get("strn", ""))}</div></td>' if tpl.get('show_tax_numbers', True) else ''
+        left_sig_img = f'<img src="{raw_esc(left_sig["image_data"])}" alt="{raw_esc(left_sig.get("name", ""))}" style="max-height: 48px; max-width: 170px; object-fit: contain;" />' if left_sig else ''
+        right_sig_img = f'<img src="{raw_esc(right_sig["image_data"])}" alt="{raw_esc(right_sig.get("name", ""))}" style="max-height: 48px; max-width: 150px; object-fit: contain;" />' if right_sig else ''
+        logo_block = f'<img src="{raw_esc(logo_src)}" alt="Logo" style="max-height: 76px; max-width: 140px; object-fit: contain;" />' if (tpl.get('show_logo') and logo_src) else f'<div style="font-size: 16px; font-weight: 800;">{esc(tpl.get("company_name") or comp["name"])}</div>'
+
+        return f"""
+        <!DOCTYPE html>
+        <html>
+        <head><meta charset="utf-8"/><title>{raw_esc(tpl.get('title') or 'SALES TAX INVOICE')} {raw_esc(context.get('invoice_number') or '')}</title></head>
+        <body style="font-family: Georgia, 'Times New Roman', serif; background: #ffffff; color: #0f172a; margin: 0; padding: 24px;">
+            <div style="max-width: 780px; margin: 0 auto;">
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 14px;">
+                    <div>{logo_block}</div>
+                    <div style="text-align: right; max-width: 65%; font-family: Arial, 'Segoe UI', sans-serif;">
+                        <div style="font-size: 20px; font-weight: 800;">{esc(tpl.get('company_name') or comp['name'])}</div>
+                        <div style="font-size: 11.5px;">{esc(tpl.get('address') or comp.get('address', ''))}</div>
+                        <div style="font-size: 11.5px;">{esc(tpl.get('phone') or comp.get('phone', ''))}</div>
+                        <div style="font-size: 11.5px;">{esc(tpl.get('website') or comp.get('website', ''))} {(" | " + esc(tpl.get('email') or comp.get('email', ''))) if (tpl.get('email') or comp.get('email')) else ""}</div>
+                    </div>
+                </div>
+                <div style="text-align: center; font-size: 19px; font-weight: 800; font-style: italic; text-decoration: underline; margin: 10px 0 14px 0;">{esc(tpl.get('title') or 'SALES TAX INVOICE')}</div>
+                <table style="width: 100%; margin-bottom: 16px; font-size: 12.5px;">
+                    <tr>
+                        <td style="vertical-align: top;">
+                            <table style="border-collapse: collapse;">
+                                <tr><td style="padding: 2px 8px 2px 0; font-weight: 600;">{esc(tpl.get('date_label') or 'S. Tax Invoice Date')}</td><td>: &nbsp;<strong>{esc(inv_date_disp)}</strong></td></tr>
+                                <tr><td style="padding: 2px 8px 2px 0; font-weight: 600;">{esc(tpl.get('invoice_no_label') or 'S. Tax Invoice #')}</td><td>: &nbsp;<strong>{esc(context.get('invoice_number') or '')}</strong></td></tr>
+                                <tr><td style="padding: 2px 8px 2px 0; font-weight: 600;">{esc(tpl.get('customer_label') or 'Customer Name')}</td><td>: &nbsp;<strong>{esc(client['name'])}</strong></td></tr>
+                                {cust_ntn_row}
+                                <tr><td style="padding: 2px 8px 2px 0; font-weight: 600;">{esc(tpl.get('month_label') or 'Invoice Month')}</td><td>: &nbsp;<strong>{esc(month_disp)}</strong></td></tr>
+                                <tr><td style="padding: 2px 8px 2px 0; font-weight: 600;">{esc(tpl.get('period_label') or 'Invoice Period')}</td><td>: &nbsp;<strong>{esc(period_str)}</strong></td></tr>
+                            </table>
+                        </td>
+                        {ntn_box}
+                    </tr>
+                </table>
+                <table style="width: 100%; border-collapse: collapse; border: 1.5px solid #0f172a; font-size: 13px;">
+                    <thead>
+                        <tr style="background: #f8fafc;">
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 48px;">{esc(tpl.get('col_sno_label') or 'S/No')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px;">{esc(tpl.get('col_description_label') or 'Detail of Security Staff Provided')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 58px;">{esc(tpl.get('col_qty_label') or 'Qty')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 100px;">{esc(tpl.get('col_rate_label') or 'Rate')}<br/><span style="font-size: 10.5px; font-weight: 400;">Per Head</span></th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 118px;">{esc(tpl.get('col_amount_label') or 'Amount')}<br/><span style="font-size: 10.5px; font-weight: 400;">{esc(tpl.get('col_amount_sublabel') or 'PKR Rupees')}</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr style="height: 12px;"><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td></tr>
+                        {rows_html}
+                        <tr>
+                            <td colspan="4" style="border: 1px solid #0f172a; border-top: 2px solid #0f172a; border-bottom: none; border-left: 1.5px solid #0f172a; padding: 6px 10px 2px 10px; font-weight: 800;">TOTAL:</td>
+                            <td style="border: 1px solid #0f172a; border-top: 2px solid #0f172a; border-bottom: none; border-right: 1.5px solid #0f172a; padding: 6px 10px 2px 10px; font-weight: 800;">{esc(curr)}</td>
+                        </tr>
+                        <tr>
+                            <td colspan="4" style="border: 1px solid #0f172a; border-top: none; border-bottom: 1.5px solid #0f172a; border-left: 1.5px solid #0f172a; padding: 2px 10px 8px 10px; font-weight: 700;">(Rupees: {esc(amount_to_words_pkr(grand_total))})</td>
+                            <td style="border: 1px solid #0f172a; border-top: none; border-bottom: 1.5px solid #0f172a; border-right: 1.5px solid #0f172a; padding: 2px 10px 8px 10px; text-align: right; font-weight: 800; font-size: 14.5px;">{esc(f"{grand_total:,.0f}")}</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div style="margin-top: 8px; font-weight: 700; font-size: 12.5px;">{esc(tpl.get('footer_note') or 'Note: Withholding Tax will be deducted on services charges')}</div>
+                <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 40px; font-weight: 700; font-size: 12.5px;">
+                    <div style="width: 190px; text-align: center;">
+                        <div style="height: 50px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px;">{left_sig_img}</div>
+                        <div style="border-top: 1.5px solid #0f172a; padding-top: 4px;">{esc(tpl.get('left_signature_label') or 'ACCOUNTS OFFICER')}</div>
+                    </div>
+                    <div style="width: 165px; text-align: center;">
+                        <div style="height: 50px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px;">{right_sig_img}</div>
+                        <div style="border-top: 1.5px solid #0f172a; padding-top: 4px;">{esc(tpl.get('right_signature_label') or 'G.M')}</div>
+                    </div>
+                </div>
+                <hr style="border: none; border-top: 2px dashed #0f172a; margin: 16px 0 8px 0;" />
+                <div style="font-weight: 700; font-size: 12.5px;">{esc(tpl.get('secondary_footer_note') or 'Note: Please make the payment by 5th of each month.')}</div>
+                {bank_html}
+            </div>
+        </body>
+        </html>
+        """
+
+    @classmethod
+    def _generate_two_page_sst_reimbursement_html(
+        cls,
+        context: Dict[str, Any],
+        tpl: Dict[str, Any],
+        resolved_bank: Dict[str, Any],
+        left_sig: Optional[Dict[str, Any]],
+        right_sig: Optional[Dict[str, Any]],
+        use_resolved_bank: bool,
+    ) -> str:
+        from datetime import date as _date
+
+        raw_esc = html_escape.escape
+
+        def esc(val):
+            s = raw_esc(str(val or ''))
+            return re.sub(
+                r'(\d[\d,./:%-]*\d|\d+)',
+                r'<span style="font-family: Arial, \'Segoe UI\', sans-serif; font-variant-numeric: lining-nums tabular-nums;">\1</span>',
+                s,
+            )
+
+        def _dec(val):
+            try:
+                return Decimal(str(val or 0))
+            except Exception:
+                return Decimal('0')
+
+        comp = context['company']
+        client = context['client']
+        sc = context['service_charges']
+        curr = tpl.get('currency_label') or context['currency'] or 'PKR'
+        logo_src = tpl.get('custom_logo_url') or comp.get('logo_url') or ''
+
+        inv_date_iso = context.get('invoice_date') or ''
+        inv_date_disp = inv_date_iso
+        if len(inv_date_iso) == 10 and inv_date_iso.count('-') == 2:
+            y, m, d = inv_date_iso.split('-')
+            inv_date_disp = f"{d}/{m}/{y}"
+
+        bm_str = context.get('billing_month') or ''
+        month_disp = bm_str
+        if len(bm_str) == 7 and '-' in bm_str:
+            y, m = bm_str.split('-')
+            try:
+                month_disp = f"{_date(int(y), int(m), 1).strftime('%B')}- {y}"
+            except Exception:
+                month_disp = bm_str
+
+        ps_iso = context.get('period_start') or ''
+        pe_iso = context.get('period_end') or ''
+        period_str = context.get('period_display') or ''
+        if len(ps_iso) == 10 and len(pe_iso) == 10:
+            try:
+                ps_d = _date.fromisoformat(ps_iso)
+                pe_d = _date.fromisoformat(pe_iso)
+                period_str = ps_d.strftime('%B %d, %Y').replace(' 0', ' ') if ps_d == pe_d else f"{ps_d.strftime('%B %d, %Y').replace(' 0', ' ')} to {pe_d.strftime('%B %d, %Y').replace(' 0', ' ')}"
+            except Exception:
+                pass
+
+        summary_items = [
+            l for l in (context.get('lines') or [])
+            if l.get('line_type') != 'SERVICE_CHARGES'
+            and 'service charges' not in (l.get('description') or '').lower()
+            and not (
+                re.match(r'^CRM Retainer Security', str(l.get('description') or '').strip(), re.IGNORECASE)
+                and float(l.get('unit_rate') or 0) == 0
+                and float(l.get('line_subtotal') or 0) == 0
+            )
+        ]
+        reimbursement_total = sum(_dec(l.get('line_subtotal')) for l in summary_items).quantize(Decimal('0.01'))
+        if not summary_items:
+            reimbursement_total = _dec(context.get('subtotal')).quantize(Decimal('0.01'))
+
+        sc_amt = _dec(sc.get('amount')).quantize(Decimal('0.01'))
+        tax_amt = _dec(context.get('tax_amount')).quantize(Decimal('0.01'))
+        tax_rate = _dec(sc.get('sales_tax_rate') or context.get('tax_rate'))
+        rate_str = f"{tax_rate:g}%" if tax_rate > 0 else ""
+        row1_incl = (sc_amt + tax_amt).quantize(Decimal('0.01'))
+        grand_total = (reimbursement_total + row1_incl).quantize(Decimal('0.01'))
+
+        p1_rows = ""
+        if not summary_items:
+            p1_rows = f'<tr><td style="border: 1px solid #0f172a; padding: 6px; text-align: center;">{esc("1")}</td><td style="border: 1px solid #0f172a; padding: 6px 8px;">Security Guards</td><td style="border: 1px solid #0f172a; padding: 6px; text-align: center;">{esc("1")}</td><td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{esc(f"{reimbursement_total:,.0f}")}</td><td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{esc(f"{reimbursement_total:,.0f}")}</td></tr>'
+        else:
+            for idx, ln in enumerate(summary_items, 1):
+                desc = re.sub(r'\s*\(CRM Rate[^)]*\)', '', ln.get('description') or '').strip()
+                desc = re.sub(r'\bCRM Retainer Security\b', 'Security Services', desc, flags=re.IGNORECASE)
+                desc = re.sub(r'\s*\((?:Unarmed|Armed|Pistol|Shotgun|Rifle|SMG|With Weapon|Without Weapon|[^)]*\bHours?\b)[^)]*\)', '', desc, flags=re.IGNORECASE)
+                desc = desc.replace(' @ ', ' (at) ').strip() or 'Security Services'
+                q_s = f"{float(ln.get('quantity') or 0):g}"
+                r_s = f"{float(ln.get('unit_rate') or 0):,.0f}"
+                a_s = f"{float(ln.get('line_subtotal') or 0):,.0f}"
+                p1_rows += f'<tr><td style="border: 1px solid #0f172a; padding: 6px; text-align: center;">{esc(idx)}</td><td style="border: 1px solid #0f172a; padding: 6px 8px;">{esc(desc)}</td><td style="border: 1px solid #0f172a; padding: 6px; text-align: center;">{esc(q_s)}</td><td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{esc(r_s)}</td><td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{esc(a_s)}</td></tr>'
+
+        def _render_header(show_web: bool):
+            if not tpl.get('show_header', True):
+                return ''
+            logo_block = (
+                f'<img src="{raw_esc(logo_src)}" alt="Logo" style="max-height: 76px; max-width: 140px; object-fit: contain;" />'
+                if (tpl.get('show_logo') and logo_src)
+                else f'<div style="font-size: 16px; font-weight: 800;">{esc(tpl.get("company_name") or comp["name"])}</div>'
+            )
+            web_line = (
+                f'<div style="font-size: 11.5px;">{esc(tpl.get("website") or comp.get("website", ""))} {(" | " + esc(tpl.get("email") or comp.get("email", ""))) if (tpl.get("email") or comp.get("email")) else ""}</div>'
+                if show_web else ''
+            )
+            return f"""
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1.5px solid #0f172a; padding-bottom: 10px; margin-bottom: 14px;">
+                <div>{logo_block}</div>
+                <div style="text-align: right; max-width: 65%; font-family: Arial, 'Segoe UI', sans-serif;">
+                    <div style="font-size: 20px; font-weight: 800;">{esc(tpl.get('company_name') or comp['name'])}</div>
+                    <div style="font-size: 11.5px;">{esc(tpl.get('address') or comp.get('address', ''))}</div>
+                    <div style="font-size: 11.5px;">{esc(tpl.get('phone') or comp.get('phone', ''))}</div>
+                    {web_line}
+                </div>
+            </div>
+            """
+
+        if use_resolved_bank:
+            b_title = resolved_bank.get('account_title') or tpl.get('bank_account_title') or context['bank_details'].get('account_title', '')
+            b_no = resolved_bank.get('account_number') or tpl.get('bank_account_number') or context['bank_details'].get('account_number', '')
+            b_name = resolved_bank.get('bank_name') or tpl.get('bank_name') or context['bank_details'].get('bank_name', '')
+            b_iban = resolved_bank.get('iban') or tpl.get('bank_iban') or context['bank_details'].get('iban', '')
+        else:
+            b_title = tpl.get('bank_account_title') or context['bank_details'].get('account_title', '')
+            b_no = tpl.get('bank_account_number') or context['bank_details'].get('account_number', '')
+            b_name = tpl.get('bank_name') or context['bank_details'].get('bank_name', '')
+            b_iban = tpl.get('bank_iban') or context['bank_details'].get('iban', '')
+
+        bank_html = ""
+        if tpl.get('show_bank_details'):
+            iban_row = f'<tr><td style="padding: 2px 6px 2px 0; font-weight: 700;">IBAN No</td><td style="border-bottom: 1px solid #0f172a; padding: 2px 6px 2px 0;">: &nbsp;{esc(b_iban)}</td></tr>' if b_iban else ''
+            bank_html = f"""
+            <div style="margin-top: 10px; width: 440px; font-size: 12.5px;">
+                <div style="font-weight: 800; text-decoration: underline; margin-bottom: 6px;">{esc(tpl.get('bank_section_title') or 'Bank Detail')}</div>
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr><td style="padding: 2px 6px 2px 0; font-weight: 700; width: 132px;">Bank A/C Title</td><td style="border-bottom: 1px solid #0f172a; padding: 2px 6px 2px 0;">: &nbsp;{esc(b_title)}</td></tr>
+                    <tr><td style="padding: 2px 6px 2px 0; font-weight: 700;">Bank A/C No</td><td style="border-bottom: 1px solid #0f172a; padding: 2px 6px 2px 0;">: &nbsp;{esc(b_no)}</td></tr>
+                    <tr><td style="padding: 2px 6px 2px 0; font-weight: 700;">Bank Name</td><td style="border-bottom: 1px solid #0f172a; padding: 2px 6px 2px 0;">: &nbsp;{esc(b_name)}</td></tr>
+                    {iban_row}
+                </table>
+            </div>
+            """
+
+        contract_code = (context.get('contract') or {}).get('contract_number') or (context.get('invoice') or {}).get('contract_code') or ''
+        contract_row = f'<tr><td style="padding: 2px 8px 2px 0; font-weight: 500;">{esc(tpl.get("contract_label") or "Contract ID No")}</td><td>: &nbsp;<strong>{esc(contract_code)}</strong></td></tr>' if (tpl.get('show_contract_id') and contract_code) else ''
+        cust_ntn_row = f'<tr><td style="padding: 2px 8px 2px 0; font-weight: 500;">{esc(tpl.get("customer_ntn_label") or "Customer NTN #")}</td><td>: &nbsp;<strong>{esc(client.get("ntn", ""))}</strong></td></tr>' if tpl.get('show_customer_ntn', True) else ''
+        ntn_box = f'<td style="vertical-align: top; text-align: right; font-size: 12.5px;"><div><strong>NTN No:</strong> &nbsp;{esc(tpl.get("ntn") or comp.get("ntn", ""))}</div><div><strong>S. Tax No:</strong> &nbsp;{esc(tpl.get("strn") or comp.get("strn", ""))}</div></td>' if tpl.get('show_tax_numbers', True) else ''
+        left_sig_img = f'<img src="{raw_esc(left_sig["image_data"])}" alt="{raw_esc(left_sig.get("name", ""))}" style="max-height: 48px; max-width: 175px; object-fit: contain;" />' if left_sig else ''
+        right_sig_img = f'<img src="{raw_esc(right_sig["image_data"])}" alt="{raw_esc(right_sig.get("name", ""))}" style="max-height: 48px; max-width: 155px; object-fit: contain;" />' if right_sig else ''
+        reimb_html = esc(tpl.get('sst_reimbursement_desc') or 'Reimbursement of salary & allowances at actual\n(Details attached)').replace('\n', '<br/>')
+
+        return f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="utf-8"/>
+            <title>{raw_esc(tpl.get('title') or 'SALES TAX INVOICE')} {raw_esc(context.get('invoice_number') or '')}</title>
+            <style>@page{{size:A4;margin:10mm;}} .page-break{{page-break-after:always;break-after:page;}}</style>
+        </head>
+        <body style="font-family: Georgia, 'Times New Roman', serif; background: #ffffff; color: #0f172a; margin: 0; padding: 20px;">
+            <div style="max-width: 780px; margin: 0 auto;" class="page-break">
+                {_render_header(False)}
+                <div style="text-align: center; font-size: 17px; font-weight: 800; text-decoration: underline; margin: 16px 0 20px 0;">{esc(tpl.get('summary_title') or 'SUMMARY')}</div>
+                <table style="width: 100%; border-collapse: collapse; border: 1.5px solid #0f172a; font-size: 13px;">
+                    <thead>
+                        <tr style="background: #f8fafc;">
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 48px;">{esc(tpl.get('col_sno_label') or 'S/No')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px;">{esc(tpl.get('col_description_label') or 'Detail of Security Staff Provided')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 58px;">{esc(tpl.get('col_qty_label') or 'Qty')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 100px;">{esc(tpl.get('col_rate_label') or 'Rate')}<br/><span style="font-size: 10.5px; font-weight: 400;">Per Head</span></th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 118px;">{esc(tpl.get('col_amount_label') or 'Amount')}<br/><span style="font-size: 10.5px; font-weight: 400;">{esc(tpl.get('col_amount_sublabel') or 'PKR Rupees')}</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {p1_rows}
+                        <tr style="height: 14px;"><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td></tr>
+                        <tr>
+                            <td colspan="4" style="border: 1px solid #0f172a; border-top: 1.5px solid #0f172a; border-bottom: none; border-left: 1.5px solid #0f172a; padding: 8px 10px 2px 10px; font-weight: 800;">TOTAL:</td>
+                            <td style="border: 1px solid #0f172a; border-top: 1.5px solid #0f172a; border-bottom: none; border-right: 1.5px solid #0f172a; padding: 8px 10px 2px 10px; font-weight: 800;">{esc(curr)}</td>
+                        </tr>
+                        <tr>
+                            <td colspan="4" style="border: 1px solid #0f172a; border-top: none; border-bottom: 1.5px solid #0f172a; border-left: 1.5px solid #0f172a; padding: 2px 10px 10px 10px; font-weight: 700;">(Rupees: {esc(amount_to_words_pkr(reimbursement_total))})</td>
+                            <td style="border: 1px solid #0f172a; border-top: none; border-bottom: 1.5px solid #0f172a; border-right: 1.5px solid #0f172a; padding: 2px 10px 10px 10px; text-align: right; font-weight: 800; font-size: 14px;">{esc(f"{reimbursement_total:,.0f}")}</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 48px; font-weight: 700; font-size: 12.5px;">
+                    <div style="width: 215px; text-align: left;">
+                        <div style="height: 52px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px;">{left_sig_img}</div>
+                        <div style="border-top: 1.5px solid #0f172a; padding-top: 4px;">{esc(tpl.get('summary_left_signature_label') or 'ACCOUNTS OFFICER')}</div>
+                    </div>
+                    <div style="width: 170px; text-align: center; padding-bottom: 8px;">
+                        <div style="height: 52px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px;">{right_sig_img}</div>
+                        <div style="border-top: 1.5px solid #0f172a; padding-top: 4px;">{esc(tpl.get('summary_right_signature_label') or 'OPS OFFICER')}</div>
+                    </div>
+                </div>
+            </div>
+
+            <div style="max-width: 780px; margin: 28px auto 0 auto;">
+                {_render_header(True)}
+                <div style="text-align: center; font-size: 19px; font-weight: 800; font-style: italic; text-decoration: underline; margin: 8px 0 14px 0;">{esc(tpl.get('title') or 'SALES TAX INVOICE')}</div>
+                <table style="width: 100%; margin-bottom: 16px; font-size: 12.5px;">
+                    <tr>
+                        <td style="vertical-align: top;">
+                            <table style="border-collapse: collapse;">
+                                <tr><td style="padding: 2px 8px 2px 0; font-weight: 500;">{esc(tpl.get('date_label') or 'S. Tax Invoice Date')}</td><td>: &nbsp;<strong>{esc(inv_date_disp)}</strong></td></tr>
+                                <tr><td style="padding: 2px 8px 2px 0; font-weight: 500;">{esc(tpl.get('invoice_no_label') or 'S. Tax Invoice #')}</td><td>: &nbsp;<strong>{esc(context.get('invoice_number') or '')}</strong></td></tr>
+                                {contract_row}
+                                <tr><td style="padding: 2px 8px 2px 0; font-weight: 500;">{esc(tpl.get('customer_label') or 'Customer Name')}</td><td>: &nbsp;<strong>{esc(client['name'])}</strong></td></tr>
+                                {cust_ntn_row}
+                                <tr><td style="padding: 2px 8px 2px 0; font-weight: 500;">{esc(tpl.get('month_label') or 'Invoice Month')}</td><td>: &nbsp;<strong>{esc(month_disp)}</strong></td></tr>
+                                <tr><td style="padding: 2px 8px 2px 0; font-weight: 500;">{esc(tpl.get('period_label') or 'Invoice Period')}</td><td>: &nbsp;<strong>{esc(period_str)}</strong></td></tr>
+                            </table>
+                        </td>
+                        {ntn_box}
+                    </tr>
+                </table>
+                <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
+                    <thead>
+                        <tr style="background: #f8fafc;">
+                            <th style="border: 1.5px solid #0f172a; padding: 6px 4px; width: 42px;">{esc(tpl.get('col_sno_label') or 'S/No')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px 8px;">Description</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px 6px; width: 96px;">{esc(tpl.get('sst_col_excl_label') or 'Value Exclusive of sindh sales Tax (PKRs)')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px 6px; width: 72px;">{esc(tpl.get('sst_col_rate_label') or 'Rate of Sales Tax (PKRs)')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px 6px; width: 88px;">{esc(tpl.get('sst_col_tax_label') or 'Amount of Sales Tax Payable (PKRs)')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px 6px; width: 96px;">{esc(tpl.get('sst_col_incl_label') or 'Value Inclusive of Sindh Sales Tax')}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td style="border: 1px solid #0f172a; padding: 8px 4px; text-align: center;">{esc('1')}</td>
+                            <td style="border: 1px solid #0f172a; padding: 8px;">{esc(tpl.get('sst_service_desc') or 'Security Agency Services (9818.1000)')}</td>
+                            <td style="border: 1px solid #0f172a; padding: 8px 6px; text-align: right;">{esc(f"{sc_amt:,.0f}") if sc_amt > 0 else ""}</td>
+                            <td style="border: 1px solid #0f172a; padding: 8px 6px; text-align: center;">{esc(rate_str)}</td>
+                            <td style="border: 1px solid #0f172a; padding: 8px 6px; text-align: right;">{esc(f"{tax_amt:,.0f}") if tax_amt > 0 else ""}</td>
+                            <td style="border: 1px solid #0f172a; padding: 8px 6px; text-align: right;">{esc(f"{row1_incl:,.0f}") if row1_incl > 0 else ""}</td>
+                        </tr>
+                        <tr>
+                            <td style="border: 1px solid #0f172a; padding: 8px 4px; text-align: center;">{esc('2')}</td>
+                            <td style="border: 1px solid #0f172a; padding: 8px;">{reimb_html}</td>
+                            <td style="border: 1px solid #0f172a; padding: 8px 6px;"></td>
+                            <td style="border: 1px solid #0f172a; padding: 8px 6px;"></td>
+                            <td style="border: 1px solid #0f172a; padding: 8px 6px;"></td>
+                            <td style="border: 1px solid #0f172a; padding: 8px 6px; text-align: right;">{esc(f"{reimbursement_total:,.0f}")}</td>
+                        </tr>
+                        <tr style="font-weight: 800;">
+                            <td colspan="4" style="border: none; padding: 8px;"></td>
+                            <td style="border-top: 1px solid #0f172a; border-bottom: 3px double #0f172a; border-left: none; border-right: none; padding: 6px; text-align: right;">{esc(f"{tax_amt:,.0f}") if tax_amt > 0 else ""}</td>
+                            <td style="border-top: 1px solid #0f172a; border-bottom: 3px double #0f172a; border-left: none; border-right: none; padding: 6px; text-align: right;">{esc(f"{grand_total:,.0f}")}</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 48px; font-weight: 700; font-size: 12.5px;">
+                    <div style="width: 215px; text-align: left;">
+                        <div style="height: 52px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px;">{left_sig_img}</div>
+                        <div style="border-top: 1.5px solid #0f172a; padding-top: 4px;">{esc(tpl.get('left_signature_label') or 'ACCOUNTS OFFICER')}</div>
+                    </div>
+                    <div style="width: 170px; text-align: center; padding-bottom: 8px;">
+                        <div style="height: 52px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px;">{right_sig_img}</div>
+                        <div style="border-top: 1.5px solid #0f172a; padding-top: 4px;">{esc(tpl.get('right_signature_label') or 'G.M')}</div>
+                    </div>
+                </div>
+                <hr style="border: none; border-top: 2px dashed #0f172a; margin: 16px 0 8px 0;" />
+                <div style="font-weight: 700; font-size: 12.5px;">{esc(tpl.get('footer_note') or 'Note: Please make the payment by 5th of each month.')}</div>
+                {bank_html}
+            </div>
+        </body>
+        </html>
+        """
+
+    @classmethod
+    def _generate_two_page_corporate_reimbursable_html(
+        cls,
+        context: Dict[str, Any],
+        tpl: Dict[str, Any],
+        resolved_bank: Dict[str, Any],
+        left_sig: Optional[Dict[str, Any]],
+        right_sig: Optional[Dict[str, Any]],
+        use_resolved_bank: bool,
+    ) -> str:
+        from datetime import date as _date
+
+        raw_esc = html_escape.escape
+
+        def esc(val):
+            return raw_esc(str(val or ''))
+
+        def _dec(val):
+            try:
+                s = str(val or '').replace(',', '').strip()
+                return Decimal(s) if s else Decimal('0')
+            except Exception:
+                return Decimal('0')
+
+        def _fmt(val):
+            d = _dec(val)
+            return f"{d:,.0f}" if d != 0 else "-"
+
+        def _fmt_ded(val):
+            d = abs(_dec(val))
+            return f"({d:,.0f})" if d > 0 else "-"
+
+        comp = context['company']
+        client = context['client']
+        sc = context['service_charges']
+        inv = context.get('invoice') or {}
+        fd = inv.get('format_data') if isinstance(inv.get('format_data'), dict) else {}
+        logo_src = tpl.get('custom_logo_url') or comp.get('logo_url') or ''
+
+        inv_date_iso = context.get('invoice_date') or ''
+        inv_date_disp = inv_date_iso
+        if len(inv_date_iso) == 10 and inv_date_iso.count('-') == 2:
+            try:
+                inv_date_disp = _date.fromisoformat(inv_date_iso).strftime('%d-%b-%y')
+            except Exception:
+                pass
+
+        bm_str = context.get('billing_month') or ''
+        bm_disp = bm_str
+        prev_m_disp = ''
+        if len(bm_str) == 7 and '-' in bm_str:
+            try:
+                yr, mo = map(int, bm_str.split('-'))
+                bm_disp = _date(yr, mo, 1).strftime('%b-%y')
+                pm_y, pm_m = (yr - 1, 12) if mo == 1 else (yr, mo - 1)
+                prev_m_disp = _date(pm_y, pm_m, 1).strftime('%b-%y')
+            except Exception:
+                pass
+
+        if use_resolved_bank:
+            b_name = resolved_bank.get('bank_name') or tpl.get('bank_name') or context['bank_details'].get('bank_name', '')
+            b_no = resolved_bank.get('iban') or resolved_bank.get('account_number') or tpl.get('bank_iban') or tpl.get('bank_account_number') or context['bank_details'].get('iban', '')
+        else:
+            b_name = tpl.get('bank_name') or context['bank_details'].get('bank_name', '')
+            b_no = tpl.get('bank_iban') or tpl.get('bank_account_number') or context['bank_details'].get('iban', '')
+
+        acc_code = str(fd.get('account_code') or tpl.get('corp_account_code_default') or "Workers' Wages")
+        for_company = str(tpl.get('corp_for_company_label') or tpl.get('company_name') or comp.get('name', ''))
+
+        non_sc_lines = [
+            l for l in (context.get('lines') or [])
+            if l.get('line_type') != 'SERVICE_CHARGES' and 'service charges' not in (l.get('description') or '').lower()
+        ]
+        auto_base = sum(_dec(l.get('line_subtotal')) for l in non_sc_lines).quantize(Decimal('0.01'))
+        if not non_sc_lines:
+            auto_base = _dec(context.get('subtotal')).quantize(Decimal('0.01'))
+        total_qty = _dec(sc.get('quantity')) or sum(_dec(l.get('quantity')) for l in non_sc_lines) or Decimal('1')
+
+        # Page 1 numbers
+        sc_amt = _dec(fd.get('service_charges_override')) if str(fd.get('service_charges_override') or '').strip() != '' else _dec(sc.get('amount'))
+        sc_per = _dec(sc.get('per_guard')) or (sc_amt / total_qty if (sc_amt > 0 and total_qty > 0) else Decimal('0'))
+        tax_rate = _dec(sc.get('sales_tax_rate') or context.get('tax_rate'))
+        p1_tax = _dec(context.get('tax_amount'))
+        p1_net = (sc_amt + p1_tax).quantize(Decimal('0.01'))
+        p1_rate_str = f"{tax_rate:g}%" if tax_rate > 0 else "0%"
+
+        # Page 2 numbers
+        gross_wages = _dec(fd.get('gross_wages_override')) if str(fd.get('gross_wages_override') or '').strip() != '' else auto_base
+        overtime = _dec(fd.get('overtime'))
+        arrears_wages = _dec(fd.get('arrears_wages'))
+        arrears_ot = _dec(fd.get('arrears_ot'))
+        sub_total = gross_wages + overtime + arrears_wages + arrears_ot
+
+        allowances = _dec(fd.get('allowances'))
+        eff_rates = context.get('effective_statutory_rates') or context.get('client_statutory_rates') or {}
+        rates_configured = bool(eff_rates.get('configured', False))
+        eobi_rate_eff = _dec(eff_rates.get('eobi_rate')) if rates_configured else _dec(tpl.get('corp_eobi_rate'))
+        pessi_rate_eff = _dec(eff_rates.get('sessi_rate')) if rates_configured else _dec(tpl.get('corp_pessi_rate'))
+        gli_rate_eff = _dec(eff_rates.get('gli_rate')) if rates_configured else _dec(tpl.get('corp_gli_rate'))
+        eobi = _dec(fd.get('eobi')) if str(fd.get('eobi') or '').strip() != '' else (eobi_rate_eff * total_qty)
+        pessi = _dec(fd.get('pessi')) if str(fd.get('pessi') or '').strip() != '' else (pessi_rate_eff * total_qty)
+        gli = _dec(fd.get('gli')) if str(fd.get('gli') or '').strip() != '' else (gli_rate_eff * total_qty)
+        canteen_ded = abs(_dec(fd.get('canteen_deduction')))
+        conveyance_ded = abs(_dec(fd.get('conveyance_deduction')))
+        grand_total = sub_total + allowances + eobi + pessi + gli - canteen_ded - conveyance_ded
+
+        others_items = [
+            ("Workers' Conveyance", _dec(fd.get('workers_conveyance'))),
+            ("Workers' Gratuity", _dec(fd.get('workers_gratuity'))),
+            ("Workers' Uniforms", _dec(fd.get('workers_uniforms'))),
+            ("Medical Screening", _dec(fd.get('medical_screening'))),
+            ("Hygienic Check-up", _dec(fd.get('hygienic_checkup'))),
+            ("Education Cess", _dec(fd.get('education_cess'))),
+            ("Workers' Canteen", _dec(fd.get('workers_canteen'))),
+            ("Drivers (Conveyance,Meal,Toll Taxes)", _dec(fd.get('drivers_charges'))),
+            ("Others:(Workers Hand Book)charges", _dec(fd.get('workers_handbook_charges'))),
+        ]
+        others_sum = sum((v for _, v in others_items), Decimal('0'))
+        total_with_others = grand_total + others_sum
+        reimb_tax_rate = _dec(fd.get('reimb_sales_tax_rate'))
+        reimb_tax_amt = (total_with_others * reimb_tax_rate / Decimal('100')).quantize(Decimal('0.01')) if reimb_tax_rate > 0 else Decimal('0')
+        net_wages = total_with_others + reimb_tax_amt
+
+        def _header():
+            logo_block = f'<img src="{raw_esc(logo_src)}" alt="Logo" style="max-height: 70px; max-width: 140px; object-fit: contain;" />' if (tpl.get('show_logo') and logo_src) else f'<div style="font-size: 16px; font-weight: 800;">{esc(tpl.get("company_name") or comp["name"])}</div>'
+            return f"""
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px;">
+                <div>{logo_block}</div>
+                <div style="text-align: right; max-width: 65%; font-family: Arial, 'Segoe UI', sans-serif;">
+                    <div style="font-size: 19px; font-weight: 800;">{esc(tpl.get('company_name') or comp['name'])}</div>
+                    <div style="font-size: 11px;">{esc(tpl.get('address') or comp.get('address', ''))}</div>
+                    <div style="font-size: 11px;">{esc(tpl.get('phone') or comp.get('phone', ''))}</div>
+                    <div style="font-size: 11px;">{esc(tpl.get('website') or comp.get('website', ''))} {(" | " + esc(tpl.get('email') or comp.get('email', ''))) if (tpl.get('email') or comp.get('email')) else ""}</div>
+                </div>
+            </div>
+            """
+
+        def _meta_block():
+            return f"""
+            <tr>
+                <td style="width: 44%; border-right: 1px solid #0f172a; border-bottom: 1.5px solid #0f172a; padding: 6px 8px; vertical-align: top; font-size: 11px; line-height: 1.4;">
+                    <div>To,</div>
+                    <div style="font-weight: 800; margin-top: 2px;">{esc(client['name'])}</div>
+                    <div style="white-space: pre-line; margin-top: 2px;">{esc(client.get('billing_address') or '')}</div>
+                    <div style="margin-top: 4px;">NTN: {esc(client.get('ntn') or '')}</div>
+                    <div>GST: {esc(client.get('strn') or '')}</div>
+                </td>
+                <td colspan="2" style="border-bottom: 1.5px solid #0f172a; padding: 4px 8px; vertical-align: top; font-size: 11px;">
+                    <table style="width: 100%; border-collapse: collapse; font-size: 11px;">
+                        <tr><td style="width: 42%; padding: 1px 0;">Account Code:</td><td style="font-weight: 700;">{esc(acc_code)}</td></tr>
+                        <tr><td style="padding: 1px 0;">Invoice No.:</td><td style="font-weight: 700;">{esc(context.get('invoice_number') or '')}</td></tr>
+                        <tr><td style="padding: 1px 0;">Invoice Date:</td><td style="font-weight: 700;">{esc(inv_date_disp)}</td></tr>
+                        <tr><td style="padding: 1px 0;">Billing Month:</td><td style="font-weight: 700;">{esc(bm_disp)}</td></tr>
+                        <tr><td style="padding: 1px 0;">Bank Name:</td><td style="font-weight: 700;">{esc(b_name)}</td></tr>
+                        <tr><td style="padding: 1px 0;">Bank A/c No.:</td><td style="font-weight: 700;">{esc(b_no)}</td></tr>
+                        <tr><td style="padding: 1px 0;">Sales Tax Number:</td><td style="font-weight: 700;">{esc(tpl.get('strn') or comp.get('strn', ''))}</td></tr>
+                        <tr><td style="padding: 1px 0;">NTN Number:</td><td style="font-weight: 700;">{esc(tpl.get('ntn') or comp.get('ntn', ''))}</td></tr>
+                    </table>
+                </td>
+            </tr>
+            """
+
+        left_sig_img = f'<img src="{raw_esc(left_sig["image_data"])}" alt="" style="max-height: 36px; max-width: 140px; object-fit: contain; display: block; margin-top: 4px;" />' if left_sig else ''
+        right_sig_img = f'<img src="{raw_esc(right_sig["image_data"])}" alt="" style="max-height: 22px; max-width: 110px; object-fit: contain; vertical-align: middle;" />' if right_sig else ''
+
+        def _footer_box():
+            return f"""
+            <table style="width: 100%; border-collapse: collapse;">
+                <tr>
+                    <td style="width: 48%; padding: 14px 10px 10px 10px; vertical-align: top; font-size: 11.5px;">
+                        <div style="font-style: italic; font-weight: 700;">For,</div>
+                        <div style="font-weight: 800; margin-top: 8px;">{esc(for_company)}</div>
+                        {left_sig_img}
+                    </td>
+                    <td style="width: 52%; padding: 10px 0 0 0; vertical-align: top;">
+                        <div style="border-top: 1.5px solid #0f172a; border-left: 1.5px solid #0f172a; border-bottom: 1px solid #0f172a; text-align: center; font-style: italic; font-weight: 800; font-size: 11px; padding: 3px;">For Official Use Only</div>
+                        <div style="border-left: 1.5px solid #0f172a; padding: 8px 10px; font-size: 11px; line-height: 2.1;">
+                            <div>Checked By: &nbsp;&nbsp;...................................................</div>
+                            <div>Verified by: &nbsp;&nbsp;...................................................</div>
+                            <div>Approved by: {right_sig_img or '...................................................'}</div>
+                        </div>
+                    </td>
+                </tr>
+            </table>
+            """
+
+        others_rows_html = "".join(
+            f'<tr><td colspan="2" style="padding: 2px 8px; font-size: 11px;">{esc(lbl)}</td><td style="border-left: 1px solid #0f172a; padding: 2px 8px; text-align: right; font-size: 11px;">{_fmt(val)}</td></tr>'
+            for lbl, val in others_items
+        )
+        m_tag = f"({prev_m_disp})" if prev_m_disp else ""
+        sc_line_lbl = f"{tpl.get('service_charges_label') or 'Service Charges'} @Rs:{sc_per:,.0f}" if sc_per > 0 else (tpl.get('service_charges_label') or 'Service Charges')
+
+        return f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="utf-8"/>
+            <title>Corporate Invoice {raw_esc(context.get('invoice_number') or '')}</title>
+            <style>@page{{size:A4;margin:8mm;}} .page-break{{page-break-after:always;break-after:page;}}</style>
+        </head>
+        <body style="font-family: Arial, 'Segoe UI', sans-serif; background: #ffffff; color: #0f172a; margin: 0; padding: 14px;">
+            <!-- PAGE 1: Sales Tax Invoice -->
+            <div style="max-width: 780px; margin: 0 auto;" class="page-break">
+                {_header()}
+                <div style="border: 1.5px solid #0f172a;">
+                    <div style="text-align: center; font-weight: 800; font-size: 14px; padding: 4px; border-bottom: 1px solid #0f172a;">{esc(tpl.get('corp_page1_title') or 'Sales Tax Invoice')}</div>
+                    <table style="width: 100%; border-collapse: collapse;">
+                        {_meta_block()}
+                        <tr>
+                            <td colspan="2" style="padding: 8px; height: 470px; vertical-align: top; font-size: 11.5px; font-weight: 600;">{esc(sc_line_lbl)}</td>
+                            <td style="width: 115px; border-left: 1px solid #0f172a; padding: 8px; vertical-align: top; text-align: right; font-size: 11.5px; font-weight: 600;">{_fmt(sc_amt)}</td>
+                        </tr>
+                        <tr>
+                            <td colspan="2" style="border-top: 1px solid #0f172a; padding: 4px 8px; font-weight: 800; font-size: 11.5px;">Total</td>
+                            <td style="border-top: 1px solid #0f172a; border-left: 1px solid #0f172a; border-bottom: 3px double #0f172a; padding: 4px 8px; text-align: right; font-weight: 800; font-size: 11.5px;">{_fmt(sc_amt)}</td>
+                        </tr>
+                        <tr>
+                            <td colspan="2" style="padding: 4px 8px; font-style: italic; font-weight: 700; font-size: 11.5px;">{esc(tpl.get('sales_tax_label') or 'Sales Tax')} @ {esc(p1_rate_str)}</td>
+                            <td style="border-left: 1px solid #0f172a; padding: 4px 8px; text-align: right; font-size: 11.5px;">{_fmt(p1_tax)}</td>
+                        </tr>
+                        <tr>
+                            <td colspan="2" style="border-top: 1px solid #0f172a; border-bottom: 1.5px solid #0f172a; padding: 5px 8px; font-weight: 800; font-size: 12px;">Net</td>
+                            <td style="border-top: 1px solid #0f172a; border-left: 1px solid #0f172a; border-bottom: 1.5px solid #0f172a; padding: 5px 8px; text-align: right; font-weight: 800; font-size: 12px;">{_fmt(p1_net)}</td>
+                        </tr>
+                        <tr>
+                            <td colspan="3" style="border-bottom: 1.5px solid #0f172a; padding: 6px 8px; font-weight: 800; font-size: 11.5px;">Rupees: {esc(amount_to_words_pkr(p1_net))}</td>
+                        </tr>
+                    </table>
+                    {_footer_box()}
+                </div>
+            </div>
+
+            <!-- PAGE 2: Reimbursable Invoice -->
+            <div style="max-width: 780px; margin: 24px auto 0 auto;">
+                {_header()}
+                <div style="border: 1.5px solid #0f172a;">
+                    <div style="text-align: center; font-weight: 800; font-size: 14px; padding: 4px; border-bottom: 1px solid #0f172a;">{esc(tpl.get('corp_page2_title') or 'Reimbursable Invoice')}</div>
+                    <table style="width: 100%; border-collapse: collapse;">
+                        {_meta_block()}
+                        <tr><td colspan="2" style="padding: 2px 8px; font-size: 11px;">Gross Wages</td><td style="width: 115px; border-left: 1px solid #0f172a; padding: 2px 8px; text-align: right; font-size: 11px;">{_fmt(gross_wages)}</td></tr>
+                        <tr><td colspan="2" style="padding: 2px 8px; font-size: 11px;">Overtime</td><td style="border-left: 1px solid #0f172a; padding: 2px 8px; text-align: right; font-size: 11px;">{_fmt(overtime)}</td></tr>
+                        <tr><td colspan="2" style="padding: 2px 8px; font-size: 11px;">Arrears - Wages</td><td style="border-left: 1px solid #0f172a; padding: 2px 8px; text-align: right; font-size: 11px;">{_fmt(arrears_wages)}</td></tr>
+                        <tr><td colspan="2" style="padding: 2px 8px; font-size: 11px;">Arrears - Overtime</td><td style="border-left: 1px solid #0f172a; padding: 2px 8px; text-align: right; font-size: 11px;">{_fmt(arrears_ot)}</td></tr>
+                        <tr><td colspan="2" style="padding: 4px 8px; font-weight: 800; font-size: 11px;">Sub-Total</td><td style="border-left: 1px solid #0f172a; border-top: 1px solid #0f172a; border-bottom: 3px double #0f172a; padding: 4px 8px; text-align: right; font-weight: 800; font-size: 11px;">{_fmt(sub_total)}</td></tr>
+                        <tr><td colspan="2" style="padding: 2px 8px; font-size: 11px;">Allowances</td><td style="border-left: 1px solid #0f172a; padding: 2px 8px; text-align: right; font-size: 11px;">{_fmt(allowances)}</td></tr>
+                        <tr><td colspan="2" style="padding: 2px 8px; font-size: 11px;">EOBI{esc(m_tag)}</td><td style="border-left: 1px solid #0f172a; padding: 2px 8px; text-align: right; font-size: 11px;">{_fmt(eobi)}</td></tr>
+                        <tr><td colspan="2" style="padding: 2px 8px; font-size: 11px;">PESSI{esc(m_tag)}</td><td style="border-left: 1px solid #0f172a; padding: 2px 8px; text-align: right; font-size: 11px;">{_fmt(pessi)}</td></tr>
+                        <tr><td colspan="2" style="padding: 2px 8px; font-size: 11px;">GLI {esc(m_tag)}</td><td style="border-left: 1px solid #0f172a; padding: 2px 8px; text-align: right; font-size: 11px;">{_fmt(gli)}</td></tr>
+                        <tr><td colspan="2" style="padding: 2px 8px; font-size: 11px;">Canteen Deduction (Guards)</td><td style="border-left: 1px solid #0f172a; padding: 2px 8px; text-align: right; font-size: 11px;">{_fmt_ded(canteen_ded)}</td></tr>
+                        <tr><td colspan="2" style="padding: 2px 8px; font-size: 11px;">Conveyance Deduction</td><td style="border-left: 1px solid #0f172a; padding: 2px 8px; text-align: right; font-size: 11px;">{_fmt_ded(conveyance_ded)}</td></tr>
+                        <tr><td colspan="2" style="padding: 4px 8px; font-weight: 800; font-size: 11px;">Grand Total</td><td style="border-left: 1px solid #0f172a; border-top: 1px solid #0f172a; border-bottom: 3px double #0f172a; padding: 4px 8px; text-align: right; font-weight: 800; font-size: 11px;">{_fmt(grand_total)}</td></tr>
+                        <tr><td colspan="2" style="padding: 4px 8px; font-weight: 800; text-decoration: underline; font-size: 11px;">Others:</td><td style="border-left: 1px solid #0f172a; padding: 4px 8px;"></td></tr>
+                        {others_rows_html}
+                        <tr><td colspan="2" style="padding: 4px 8px;"></td><td style="border-left: 1px solid #0f172a; border-top: 1px solid #0f172a; border-bottom: 3px double #0f172a; padding: 4px 8px; text-align: right; font-weight: 800; font-size: 11px;">{_fmt(total_with_others)}</td></tr>
+                        <tr><td colspan="2" style="padding: 3px 8px; font-weight: 800; font-size: 11px;">Gross Wages</td><td style="border-left: 1px solid #0f172a; padding: 3px 8px; text-align: right; font-size: 11px;">{_fmt(total_with_others)}</td></tr>
+                        <tr><td colspan="2" style="padding: 3px 8px; font-style: italic; font-weight: 700; font-size: 11px;">Sales Tax @ {esc(f"{reimb_tax_rate:g}%" if reimb_tax_rate > 0 else p1_rate_str)}</td><td style="border-left: 1px solid #0f172a; padding: 3px 8px; text-align: right; font-size: 11px;">{_fmt(reimb_tax_amt)}</td></tr>
+                        <tr><td colspan="2" style="border-top: 1px solid #0f172a; border-bottom: 1.5px solid #0f172a; padding: 4px 8px; font-weight: 800; font-size: 11.5px;">Net Wages</td><td style="border-top: 1px solid #0f172a; border-left: 1px solid #0f172a; border-bottom: 1.5px solid #0f172a; padding: 4px 8px; text-align: right; font-weight: 800; font-size: 11.5px;">{_fmt(net_wages)}</td></tr>
+                        <tr><td colspan="3" style="border-bottom: 1.5px solid #0f172a; padding: 6px 8px; font-weight: 800; font-size: 11.5px;">Rupees: {esc(amount_to_words_pkr(net_wages))}</td></tr>
+                    </table>
+                    {_footer_box()}
+                </div>
+            </div>
+        </body>
+        </html>
+        """
+
+    @classmethod
+    def _generate_two_page_summary_html(
+        cls,
+        context: Dict[str, Any],
+        tpl: Dict[str, Any],
+        resolved_bank: Dict[str, Any],
+        left_sig: Optional[Dict[str, Any]],
+        right_sig: Optional[Dict[str, Any]],
+        use_resolved_bank: bool,
+    ) -> str:
+        from collections import OrderedDict
+        from datetime import date as _date
+
+        raw_esc = html_escape.escape
+
+        def esc(val):
+            s = raw_esc(str(val or ''))
+            return re.sub(
+                r'(\d[\d,./:%-]*\d|\d+)',
+                r'<span style="font-family: Arial, \'Segoe UI\', sans-serif; font-variant-numeric: lining-nums tabular-nums;">\1</span>',
+                s,
+            )
+
+        comp = context['company']
+        client = context['client']
+        sc = context['service_charges']
+        curr = tpl.get('currency_label') or context['currency'] or 'PKR'
+        logo_src = tpl.get('custom_logo_url') or comp.get('logo_url') or ''
+
+        inv_date_iso = context.get('invoice_date') or ''
+        inv_date_disp = inv_date_iso
+        if len(inv_date_iso) == 10 and inv_date_iso.count('-') == 2:
+            y, m, d = inv_date_iso.split('-')
+            inv_date_disp = f"{d}/{m}/{y}"
+
+        bm_str = context.get('billing_month') or ''
+        month_disp = bm_str
+        if len(bm_str) == 7 and '-' in bm_str:
+            y, m = bm_str.split('-')
+            try:
+                month_disp = f"{_date(int(y), int(m), 1).strftime('%B')}- {y}"
+            except Exception:
+                month_disp = bm_str
+
+        period_str = ''
+        ps_iso = context.get('period_start') or ''
+        pe_iso = context.get('period_end') or ''
+        if len(ps_iso) == 10 and len(pe_iso) == 10:
+            try:
+                ps_d = _date.fromisoformat(ps_iso)
+                pe_d = _date.fromisoformat(pe_iso)
+                if ps_d == pe_d:
+                    period_str = ps_d.strftime('%B %d, %Y').replace(' 0', ' ')
+                else:
+                    period_str = f"{ps_d.strftime('%B %d, %Y').replace(' 0', ' ')} to {pe_d.strftime('%B %d, %Y').replace(' 0', ' ')}"
+            except Exception:
+                period_str = context.get('period_display') or ''
+        else:
+            period_str = context.get('period_display') or ''
+
+        def _render_header():
+            if not tpl.get('show_header', True):
+                return ''
+            logo_block = (
+                f'<img src="{raw_esc(logo_src)}" alt="Logo" style="max-height: 76px; max-width: 140px; object-fit: contain;" />'
+                if (tpl.get('show_logo') and logo_src)
+                else f'<div style="font-size: 16px; font-weight: 800; color: #0f172a;">{esc(tpl.get("company_name") or comp["name"])}</div>'
+            )
+            return f"""
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 14px;">
+                <div>{logo_block}</div>
+                <div style="text-align: right; max-width: 65%; font-family: Arial, 'Segoe UI', sans-serif;">
+                    <div style="font-size: 20px; font-weight: 800; color: #0f172a; letter-spacing: 0.3px;">{esc(tpl.get('company_name') or comp['name'])}</div>
+                    <div style="font-size: 11.5px; color: #1e293b; margin-top: 2px;">{esc(tpl.get('address') or comp.get('address', ''))}</div>
+                    <div style="font-size: 11.5px; color: #1e293b;">{esc(tpl.get('phone') or comp.get('phone', ''))}</div>
+                    <div style="font-size: 11.5px; color: #0f172a;">
+                        {esc(tpl.get('website') or comp.get('website', ''))}
+                        {(" | " + esc(tpl.get('email') or comp.get('email', ''))) if (tpl.get('email') or comp.get('email')) else ""}
+                    </div>
+                </div>
+            </div>
+            """
+
+        display_lines = context.get('lines') or []
+        summary_items = [
+            l for l in display_lines
+            if l.get('line_type') != 'SERVICE_CHARGES' and 'service charges' not in (l.get('description') or '').lower()
+        ]
+        if not summary_items:
+            summary_items = [{
+                'site_name': (context.get('invoice') or {}).get('location_group_name') or 'Main Site',
+                'description': 'Security Personnel Services',
+                'quantity': 1,
+                'unit_rate': float(context.get('subtotal') or 0),
+                'line_subtotal': float(context.get('subtotal') or 0),
+            }]
+
+        grouped = OrderedDict()
+        for ln in summary_items:
+            site_name = (ln.get('site_name') or '').strip() or 'Main Location'
+            grouped.setdefault(site_name, []).append(ln)
+
+        base_total = sum(Decimal(str(l.get('line_subtotal') or 0)) for l in summary_items).quantize(Decimal('0.01'))
+        total_qty = Decimal(str(sc.get('quantity') or 0))
+        if total_qty <= 0:
+            total_qty = sum(
+                Decimal(str(l.get('quantity') or 0))
+                for l in summary_items
+                if l.get('line_type') not in ('FOOD_ALLOWANCE', 'ALLOWANCE')
+            ) or Decimal('1')
+
+        sc_amt = Decimal(str(sc.get('amount') or 0)).quantize(Decimal('0.01'))
+        if sc_amt > base_total:
+            sc_amt = Decimal('0.00')
+        sc_per_guard = Decimal(str(sc.get('per_guard') or 0)).quantize(Decimal('0.01'))
+        if sc_amt > 0 and sc_per_guard <= 0 and total_qty > 0:
+            sc_per_guard = (sc_amt / total_qty).quantize(Decimal('0.01'))
+
+        salary_plus_allowance = (base_total - sc_amt).quantize(Decimal('0.01'))
+        tax_amt = Decimal(str(context.get('tax_amount') or 0)).quantize(Decimal('0.01'))
+        tax_rate = Decimal(str(sc.get('sales_tax_rate') or context.get('tax_rate') or 0))
+        grand_total = (base_total + tax_amt).quantize(Decimal('0.01'))
+
+        # Page 1 rows (rowSpan by location)
+        p1_rows = ""
+        for g_idx, (loc_name, loc_lines) in enumerate(grouped.items(), 1):
+            span = len(loc_lines)
+            for l_idx, ln in enumerate(loc_lines):
+                desc = re.sub(r'\s*\(CRM Rate[^)]*\)', '', ln.get('description') or '').replace(' @ ', ' (at) ').strip()
+                desc = re.sub(r'\bCRM Retainer Security\b', 'Security Services', desc, flags=re.IGNORECASE)
+                qty_disp = f"{float(ln.get('quantity') or 0):g}"
+                rate_disp = f"{float(ln.get('unit_rate') or 0):,.0f}"
+                sub_disp = f"{float(ln.get('line_subtotal') or 0):,.0f}"
+                p1_rows += "<tr>"
+                if l_idx == 0:
+                    p1_rows += f'<td rowspan="{span}" style="border: 1px solid #0f172a; padding: 6px; text-align: center; vertical-align: middle;">{esc(g_idx)}</td>'
+                    p1_rows += f'<td rowspan="{span}" style="border: 1px solid #0f172a; padding: 6px 8px; font-weight: 700; vertical-align: middle;">{esc(loc_name)}</td>'
+                p1_rows += f'<td style="border: 1px solid #0f172a; padding: 6px 8px;">{esc(desc)}</td>'
+                p1_rows += f'<td style="border: 1px solid #0f172a; padding: 6px; text-align: center;">{esc(qty_disp)}</td>'
+                p1_rows += f'<td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{esc(rate_disp)}</td>'
+                p1_rows += f'<td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{esc(sub_disp)}</td>'
+                p1_rows += "</tr>"
+
+        # Page 2 location rows
+        svc_prefix = tpl.get('page2_service_line_prefix') or 'Security Guarding Service'
+        p2_loc_rows = ""
+        for g_idx, (loc_name, loc_lines) in enumerate(grouped.items(), 1):
+            loc_sum = sum(Decimal(str(l.get('line_subtotal') or 0)) for l in loc_lines).quantize(Decimal('0.01'))
+            p2_loc_rows += f"""
+            <tr>
+                <td style="border: 1px solid #0f172a; padding: 6px; text-align: center;">{esc(g_idx)}</td>
+                <td style="border: 1px solid #0f172a; padding: 6px 8px; font-weight: 700;">{esc(loc_name)}</td>
+                <td style="border: 1px solid #0f172a; padding: 6px 8px;">{esc(svc_prefix)}<br/>For the M/o {esc(month_disp.replace('- ', '-'))}</td>
+                <td style="border: 1px solid #0f172a; padding: 6px; text-align: center;"></td>
+                <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;"></td>
+                <td style="border: 1px solid #0f172a; padding: 6px 8px; text-align: right;">{esc(f"{loc_sum:,.0f}")}</td>
+            </tr>
+            """
+
+        sno = len(grouped) + 1
+        p2_split_rows = f"""
+        <tr>
+            <td style="border: 1px solid #0f172a; padding: 5px; text-align: center;">{esc(sno)}</td>
+            <td style="border: 1px solid #0f172a; padding: 5px 8px;"></td>
+            <td style="border: 1px solid #0f172a; padding: 5px 8px;">{esc(tpl.get('page2_salary_allowance_label') or 'Salary+Allowance')}</td>
+            <td style="border: 1px solid #0f172a; padding: 5px; text-align: center;"></td>
+            <td style="border: 1px solid #0f172a; padding: 5px 8px; text-align: right;"></td>
+            <td style="border: 1px solid #0f172a; padding: 5px 8px; text-align: right;">{esc(f"{salary_plus_allowance:,.0f}")}</td>
+        </tr>
+        """
+        sno += 1
+        if sc_amt > 0:
+            p2_split_rows += f"""
+            <tr>
+                <td style="border: 1px solid #0f172a; padding: 5px; text-align: center;">{esc(sno)}</td>
+                <td style="border: 1px solid #0f172a; padding: 5px 8px;"></td>
+                <td style="border: 1px solid #0f172a; padding: 5px 8px;">{esc(tpl.get('service_charges_label') or 'Service Charges')}</td>
+                <td style="border: 1px solid #0f172a; padding: 5px; text-align: center;">{esc(f"{total_qty:g}")}</td>
+                <td style="border: 1px solid #0f172a; padding: 5px 8px; text-align: right;">{esc(f"{sc_per_guard:,.0f}")}</td>
+                <td style="border: 1px solid #0f172a; padding: 5px 8px; text-align: right;">{esc(f"{sc_amt:,.0f}")}</td>
+            </tr>
+            """
+            sno += 1
+
+        p2_tax_row = ""
+        if tax_amt > 0 or tax_rate > 0:
+            rate_str = f"{tax_rate:g}%"
+            tax_lbl = f"{tpl.get('sales_tax_label') or 'Add:Sales Tax on Service'} {rate_str}".strip()
+            p2_tax_row = f"""
+            <tr>
+                <td style="border: 1px solid #0f172a; padding: 5px; text-align: center;">{esc(sno)}</td>
+                <td style="border: 1px solid #0f172a; padding: 5px 8px;"></td>
+                <td style="border: 1px solid #0f172a; padding: 5px 8px;">{esc(tax_lbl)}</td>
+                <td style="border: 1px solid #0f172a; padding: 5px; text-align: center;"></td>
+                <td style="border: 1px solid #0f172a; padding: 5px 8px; text-align: right;">{esc(rate_str)}</td>
+                <td style="border: 1px solid #0f172a; padding: 5px 8px; text-align: right;">{esc(f"{tax_amt:,.0f}")}</td>
+            </tr>
+            """
+
+        bank_html = ""
+        if tpl.get('show_bank_details'):
+            if use_resolved_bank:
+                b_title = resolved_bank.get('account_title') or tpl.get('bank_account_title') or context['bank_details'].get('account_title', '')
+                b_no = resolved_bank.get('account_number') or tpl.get('bank_account_number') or context['bank_details'].get('account_number', '')
+                b_name = resolved_bank.get('bank_name') or tpl.get('bank_name') or context['bank_details'].get('bank_name', '')
+                b_iban = resolved_bank.get('iban') or tpl.get('bank_iban') or context['bank_details'].get('iban', '')
+            else:
+                b_title = tpl.get('bank_account_title') or context['bank_details'].get('account_title', '')
+                b_no = tpl.get('bank_account_number') or context['bank_details'].get('account_number', '')
+                b_name = tpl.get('bank_name') or context['bank_details'].get('bank_name', '')
+                b_iban = tpl.get('bank_iban') or context['bank_details'].get('iban', '')
+            iban_row = (
+                f'<tr><td style="border-bottom: 1px solid #0f172a; padding: 3px 6px; font-weight: 700;">IBAN No</td><td style="border-bottom: 1px solid #0f172a; padding: 3px 6px;">: &nbsp;{esc(b_iban)}</td></tr>'
+                if b_iban else ''
+            )
+            bank_html = f"""
+            <div style="margin-top: 10px; width: 420px; font-size: 12.5px;">
+                <div style="font-weight: 800; text-decoration: underline; margin-bottom: 4px; text-align: center;">{esc(tpl.get('bank_section_title') or 'Bank Detail')}</div>
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr><td style="border-top: 1px solid #0f172a; border-bottom: 1px solid #0f172a; padding: 3px 6px; font-weight: 700; width: 130px;">Bank A/C Title</td><td style="border-top: 1px solid #0f172a; border-bottom: 1px solid #0f172a; padding: 3px 6px;">: &nbsp;{esc(b_title)}</td></tr>
+                    <tr><td style="border-bottom: 1px solid #0f172a; padding: 3px 6px; font-weight: 700;">Bank A/C No</td><td style="border-bottom: 1px solid #0f172a; padding: 3px 6px;">: &nbsp;{esc(b_no)}</td></tr>
+                    <tr><td style="border-bottom: 1px solid #0f172a; padding: 3px 6px; font-weight: 700;">Bank Name</td><td style="border-bottom: 1px solid #0f172a; padding: 3px 6px;">: &nbsp;{esc(b_name)}</td></tr>
+                    {iban_row}
+                </table>
+            </div>
+            """
+
+        contract_code = (context.get('contract') or {}).get('contract_number') or (context.get('invoice') or {}).get('contract_code') or ''
+        contract_row = (
+            f'<tr><td style="padding: 1px 6px 1px 0; font-weight: 600;">{esc(tpl.get("contract_label") or "Contract ID No")}</td><td>: &nbsp;<strong>{esc(contract_code)}</strong></td></tr>'
+            if (tpl.get('show_contract_id') and contract_code) else ''
+        )
+        cust_ntn_row = (
+            f'<tr><td style="padding: 1px 6px 1px 0; font-weight: 600;">{esc(tpl.get("customer_ntn_label") or "Customer NTN #")}</td><td>: &nbsp;<strong>{esc(client.get("ntn", ""))}</strong></td></tr>'
+            if tpl.get('show_customer_ntn') else ''
+        )
+        ntn_box = (
+            f'<td style="vertical-align: top; text-align: right; font-size: 12.5px;"><div><strong>NTN:</strong> &nbsp;{esc(tpl.get("ntn") or comp.get("ntn", ""))}</div><div><strong>Sales Tax No:</strong> &nbsp;{esc(tpl.get("strn") or comp.get("strn", ""))}</div></td>'
+            if tpl.get('show_tax_numbers', True) else ''
+        )
+        left_sig_img = f'<img src="{raw_esc(left_sig["image_data"])}" alt="{raw_esc(left_sig.get("name", ""))}" style="max-height: 46px; max-width: 170px; object-fit: contain;" />' if left_sig else ''
+        right_sig_img = f'<img src="{raw_esc(right_sig["image_data"])}" alt="{raw_esc(right_sig.get("name", ""))}" style="max-height: 46px; max-width: 150px; object-fit: contain;" />' if right_sig else ''
+
+        return f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="utf-8"/>
+            <title>{raw_esc(tpl.get('title') or 'SALES TAX INVOICE')} {raw_esc(context.get('invoice_number') or '')}</title>
+            <style>@page{{size:A4;margin:10mm;}} .page-break{{page-break-after:always;break-after:page;}}</style>
+        </head>
+        <body style="font-family: Georgia, 'Times New Roman', serif; background: #ffffff; color: #0f172a; margin: 0; padding: 20px;">
+            <div style="max-width: 780px; margin: 0 auto;" class="page-break">
+                {_render_header()}
+                <div style="text-align: center; font-size: 17px; font-weight: 800; text-decoration: underline; margin: 14px 0 18px 0;">{esc(tpl.get('summary_title') or 'SUMMARY')}</div>
+                <table style="width: 100%; border-collapse: collapse; border: 1.5px solid #0f172a; font-size: 12.5px;">
+                    <thead>
+                        <tr style="background: #d1d5db;">
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 44px;">{esc(tpl.get('col_sno_label') or 'S/No')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 145px;">Location</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px;">{esc(tpl.get('col_description_label') or 'Detail of Security Staff Provided')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 52px;">{esc(tpl.get('col_qty_label') or 'Qty')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 92px;">{esc(tpl.get('col_rate_label') or 'Rate')}<br/><span style="font-size: 10.5px; font-weight: 400;">Per Head</span></th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 108px;">{esc(tpl.get('col_amount_label') or 'Amount')}<br/><span style="font-size: 10.5px; font-weight: 400;">{esc(tpl.get('col_amount_sublabel') or 'PKR Rupees')}</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {p1_rows}
+                        <tr style="background: #d1d5db; height: 10px;">
+                            <td style="border: 1px solid #0f172a; height: 10px;"></td><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td>
+                        </tr>
+                        <tr>
+                            <td colspan="5" style="border: 1px solid #0f172a; border-bottom: none; border-left: 1.5px solid #0f172a; padding: 6px 8px 2px 8px; font-weight: 800;">TOTAL:</td>
+                            <td style="border: 1px solid #0f172a; border-bottom: none; border-right: 1.5px solid #0f172a; padding: 6px 8px 2px 8px; font-weight: 800;">{esc(curr)}</td>
+                        </tr>
+                        <tr>
+                            <td colspan="5" style="border: 1px solid #0f172a; border-top: none; border-bottom: 1.5px solid #0f172a; border-left: 1.5px solid #0f172a; padding: 2px 8px 8px 8px; font-weight: 700;">(Rupees: {esc(amount_to_words_pkr(base_total))})</td>
+                            <td style="border: 1px solid #0f172a; border-top: none; border-bottom: 1.5px solid #0f172a; border-right: 1.5px solid #0f172a; padding: 2px 8px 8px 8px; text-align: right; font-weight: 800; font-size: 14px;">{esc(f"{base_total:,.0f}")}</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 40px; font-weight: 700; font-size: 12.5px;">
+                    <div style="width: 190px; text-align: center;">
+                        <div style="height: 50px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px;">{left_sig_img}</div>
+                        <div style="border-top: 1.5px solid #0f172a; padding-top: 4px;">{esc(tpl.get('summary_left_signature_label') or 'ACCOUNTS OFFICER')}</div>
+                    </div>
+                    <div style="width: 170px; text-align: center;">
+                        <div style="height: 50px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px;">{right_sig_img}</div>
+                        <div style="border-top: 1.5px solid #0f172a; padding-top: 4px;">{esc(tpl.get('summary_right_signature_label') or 'OPS OFFICER')}</div>
+                    </div>
+                </div>
+            </div>
+
+            <div style="max-width: 780px; margin: 28px auto 0 auto;">
+                {_render_header()}
+                <div style="text-align: center; font-size: 18px; font-weight: 800; font-style: italic; text-decoration: underline; margin: 8px 0 12px 0;">{esc(tpl.get('title') or 'SALES TAX INVOICE')}</div>
+                <table style="width: 100%; margin-bottom: 12px; font-size: 12.5px;">
+                    <tr>
+                        <td style="vertical-align: top;">
+                            <table style="border-collapse: collapse;">
+                                <tr><td style="padding: 1px 6px 1px 0; font-weight: 600;">{esc(tpl.get('date_label') or 'S. Tax Invoice Date')}</td><td>: &nbsp;<strong>{esc(inv_date_disp)}</strong></td></tr>
+                                <tr><td style="padding: 1px 6px 1px 0; font-weight: 600;">{esc(tpl.get('invoice_no_label') or 'S. Tax Invoice #')}</td><td>: &nbsp;<strong>{esc(context.get('invoice_number') or '')}</strong></td></tr>
+                                {contract_row}
+                                <tr><td style="padding: 1px 6px 1px 0; font-weight: 600;">{esc(tpl.get('customer_label') or 'Customer Name')}</td><td>: &nbsp;<strong>{esc(client['name'])}</strong></td></tr>
+                                {cust_ntn_row}
+                                <tr><td style="padding: 1px 6px 1px 0; font-weight: 600;">{esc(tpl.get('month_label') or 'Invoice Month')}</td><td>: &nbsp;<strong>{esc(month_disp)}</strong></td></tr>
+                                <tr><td style="padding: 1px 6px 1px 0; font-weight: 600;">{esc(tpl.get('period_label') or 'Invoice Period')}</td><td>: &nbsp;<strong>{esc(period_str)}</strong></td></tr>
+                            </table>
+                        </td>
+                        {ntn_box}
+                    </tr>
+                </table>
+                <table style="width: 100%; border-collapse: collapse; border: 1.5px solid #0f172a; font-size: 12.5px;">
+                    <thead>
+                        <tr style="background: #d1d5db;">
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 44px;">{esc(tpl.get('col_sno_label') or 'S/No')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 145px;">Location</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px;">{esc(tpl.get('page2_col_description_label') or 'Description of Services')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 52px;">{esc(tpl.get('col_qty_label') or 'Qty')}</th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 92px;">{esc(tpl.get('col_rate_label') or 'Rate')}<br/><span style="font-size: 10.5px; font-weight: 400;">Per Head</span></th>
+                            <th style="border: 1.5px solid #0f172a; padding: 6px; width: 108px;">{esc(tpl.get('col_amount_label') or 'Amount')}<br/><span style="font-size: 10.5px; font-weight: 400;">{esc(tpl.get('col_amount_sublabel') or 'PKR Rupees')}</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {p2_loc_rows}
+                        <tr style="font-weight: 800;">
+                            <td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td>
+                            <td style="border: 1px solid #0f172a; padding: 5px 8px; text-align: center;">Total</td>
+                            <td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td>
+                            <td style="border: 1px solid #0f172a; padding: 5px 8px; text-align: right;">{esc(f"{base_total:,.0f}")}</td>
+                        </tr>
+                        {p2_split_rows}
+                        <tr style="font-weight: 800;">
+                            <td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td>
+                            <td style="border: 1px solid #0f172a; padding: 5px 8px; text-align: center;">Total</td>
+                            <td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td>
+                            <td style="border: 1px solid #0f172a; padding: 5px 8px; text-align: right;">{esc(f"{base_total:,.0f}")}</td>
+                        </tr>
+                        {p2_tax_row}
+                        <tr style="background: #d1d5db; height: 10px;">
+                            <td style="border: 1px solid #0f172a; height: 10px;"></td><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td>
+                        </tr>
+                        <tr>
+                            <td colspan="5" style="border: 1px solid #0f172a; border-bottom: none; border-left: 1.5px solid #0f172a; padding: 6px 8px 2px 8px; font-weight: 800;">TOTAL:</td>
+                            <td style="border: 1px solid #0f172a; border-bottom: none; border-right: 1.5px solid #0f172a; padding: 6px 8px 2px 8px; font-weight: 800;">{esc(curr)}</td>
+                        </tr>
+                        <tr>
+                            <td colspan="5" style="border: 1px solid #0f172a; border-top: none; border-bottom: 1.5px solid #0f172a; border-left: 1.5px solid #0f172a; padding: 2px 8px 8px 8px; font-weight: 700;">(Rupees: {esc(amount_to_words_pkr(grand_total))})</td>
+                            <td style="border: 1px solid #0f172a; border-top: none; border-bottom: 1.5px solid #0f172a; border-right: 1.5px solid #0f172a; padding: 2px 8px 8px 8px; text-align: right; font-weight: 800; font-size: 14px;">{esc(f"{grand_total:,.0f}")}</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div style="font-weight: 700; font-size: 12.5px; margin-top: 8px;">{esc(tpl.get('footer_note') or 'Note: With Holding Tax will be deducted on services charges')}</div>
+                <div style="font-size: 12px; margin-top: 10px;"><strong>{esc(tpl.get('page2_nb_label') or 'N.B:')}</strong><div style="padding-left: 28px; margin-top: 2px;">{esc(tpl.get('page2_nb_text') or 'Details are attached.')}</div></div>
+                <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 26px; font-weight: 700; font-size: 12.5px;">
+                    <div style="width: 190px; text-align: center;">
+                        <div style="height: 48px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px;">{left_sig_img}</div>
+                        <div style="border-top: 1.5px solid #0f172a; padding-top: 4px;">{esc(tpl.get('left_signature_label') or 'ACCOUNTS OFFICER')}</div>
+                    </div>
+                    <div style="width: 160px; text-align: center;">
+                        <div style="height: 48px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px;">{right_sig_img}</div>
+                        <div style="border-top: 1.5px solid #0f172a; padding-top: 4px;">{esc(tpl.get('right_signature_label') or 'G.M')}</div>
+                    </div>
+                </div>
+                <hr style="border: none; border-top: 2px dashed #0f172a; margin: 12px 0;" />
+                {bank_html}
+            </div>
+        </body>
+        </html>
+        """
+
+    @classmethod
+    def generate_invoice_html(
+        cls,
+        invoice: ClientInvoice,
+        bank_account_id: Optional[str] = None,
+        left_signature_id: Optional[str] = None,
+        right_signature_id: Optional[str] = None,
+    ) -> str:
+        """
+        Generates multi-tenant branded HTML invoice body matching the tenant's
+        editable CASH ('INVOICE') or CHEQUE ('SALES TAX INVOICE') template,
+        with optional per-invoice bank account and digital signature overrides.
+        """
+        from billing.services.invoice_template_service import (
+            resolve_bank_account_details,
+            resolve_signature_by_id,
+        )
+
+        context = cls.render_invoice_context(invoice)
+        mode = context.get('template_mode', 'CASH')
+        if mode == 'TWO_PAGE_SUMMARY':
+            tpl = context['templates']['two_page_summary']
+        elif mode == 'COMPACT_SERVICES_PO':
+            tpl = context['templates']['compact_services_po']
+        elif mode == 'COST_BREAKDOWN_MIN_WAGE':
+            tpl = context['templates']['cost_breakdown_min_wage']
+        elif mode == 'TWO_PAGE_SST_REIMBURSEMENT':
+            tpl = context['templates']['two_page_sst_reimbursement']
+        elif mode == 'TWO_PAGE_CORPORATE_REIMBURSABLE':
+            tpl = context['templates']['two_page_corporate_reimbursable']
+        elif mode == 'CHEQUE':
+            tpl = context['templates']['cheque']
+        else:
+            tpl = context['templates']['cash']
+        comp = context['company']
+        client = context['client']
+        sc = context['service_charges']
+        curr = tpl.get('currency_label') or context['currency'] or 'PKR'
+        signatures_lib = context.get('digital_signatures') or []
+
+        chosen_bank_id = bank_account_id if bank_account_id is not None else tpl.get('selected_bank_account_id')
+        resolved_bank = resolve_bank_account_details(invoice.company, chosen_bank_id, fallback=context['bank_details'])
+        left_sig_id = left_signature_id if left_signature_id is not None else tpl.get('left_signature_id')
+        right_sig_id = right_signature_id if right_signature_id is not None else tpl.get('right_signature_id')
+        left_sig = resolve_signature_by_id(signatures_lib, left_sig_id)
+        right_sig = resolve_signature_by_id(signatures_lib, right_sig_id)
+
+        if mode == 'TWO_PAGE_SUMMARY':
+            return cls._generate_two_page_summary_html(
+                context=context,
+                tpl=tpl,
+                resolved_bank=resolved_bank,
+                left_sig=left_sig,
+                right_sig=right_sig,
+                use_resolved_bank=bool(bank_account_id or tpl.get('selected_bank_account_id')),
+            )
+        if mode == 'COMPACT_SERVICES_PO':
+            return cls._generate_compact_services_po_html(
+                context=context,
+                tpl=tpl,
+                resolved_bank=resolved_bank,
+                left_sig=left_sig,
+                right_sig=right_sig,
+                use_resolved_bank=bool(bank_account_id or tpl.get('selected_bank_account_id')),
+            )
+        if mode == 'COST_BREAKDOWN_MIN_WAGE':
+            return cls._generate_cost_breakdown_min_wage_html(
+                context=context,
+                tpl=tpl,
+                resolved_bank=resolved_bank,
+                left_sig=left_sig,
+                right_sig=right_sig,
+                use_resolved_bank=bool(bank_account_id or tpl.get('selected_bank_account_id')),
+            )
+        if mode == 'TWO_PAGE_SST_REIMBURSEMENT':
+            return cls._generate_two_page_sst_reimbursement_html(
+                context=context,
+                tpl=tpl,
+                resolved_bank=resolved_bank,
+                left_sig=left_sig,
+                right_sig=right_sig,
+                use_resolved_bank=bool(bank_account_id or tpl.get('selected_bank_account_id')),
+            )
+        if mode == 'TWO_PAGE_CORPORATE_REIMBURSABLE':
+            return cls._generate_two_page_corporate_reimbursable_html(
+                context=context,
+                tpl=tpl,
+                resolved_bank=resolved_bank,
+                left_sig=left_sig,
+                right_sig=right_sig,
+                use_resolved_bank=bool(bank_account_id or tpl.get('selected_bank_account_id')),
+            )
 
         raw_esc = html_escape.escape
 
@@ -1090,10 +2842,16 @@ class InvoiceGeneratorService:
 
         bank_html = ""
         if tpl.get('show_bank_details'):
-            b_title = tpl.get('bank_account_title') or context['bank_details'].get('account_title', '')
-            b_no = tpl.get('bank_account_number') or context['bank_details'].get('account_number', '')
-            b_name = tpl.get('bank_name') or context['bank_details'].get('bank_name', '')
-            b_iban = tpl.get('bank_iban') or context['bank_details'].get('iban', '')
+            if bank_account_id or tpl.get('selected_bank_account_id'):
+                b_title = resolved_bank.get('account_title') or tpl.get('bank_account_title') or context['bank_details'].get('account_title', '')
+                b_no = resolved_bank.get('account_number') or tpl.get('bank_account_number') or context['bank_details'].get('account_number', '')
+                b_name = resolved_bank.get('bank_name') or tpl.get('bank_name') or context['bank_details'].get('bank_name', '')
+                b_iban = resolved_bank.get('iban') or tpl.get('bank_iban') or context['bank_details'].get('iban', '')
+            else:
+                b_title = tpl.get('bank_account_title') or context['bank_details'].get('account_title', '')
+                b_no = tpl.get('bank_account_number') or context['bank_details'].get('account_number', '')
+                b_name = tpl.get('bank_name') or context['bank_details'].get('bank_name', '')
+                b_iban = tpl.get('bank_iban') or context['bank_details'].get('iban', '')
             bank_html = f"""
             <div style="margin-top: 18px; width: 420px; font-size: 13px;">
                 <div style="font-weight: 700; text-decoration: underline; margin-bottom: 6px;">{esc(tpl.get('bank_section_title', 'Bank Detail'))}</div>
@@ -1202,9 +2960,19 @@ class InvoiceGeneratorService:
                     </tbody>
                 </table>
 
-                <div style="display: flex; justify-content: space-between; margin-top: 64px; font-weight: 700; font-size: 13px;">
-                    <div style="border-top: 1px solid #0f172a; width: 180px; padding-top: 4px;">{esc(tpl.get('left_signature_label', 'ACCOUNTS OFFICER'))}</div>
-                    <div style="border-top: 1px solid #0f172a; width: 140px; text-align: center; padding-top: 4px;">{esc(tpl.get('right_signature_label', 'G.M'))}</div>
+                <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 32px; font-weight: 700; font-size: 13px;">
+                    <div style="width: 190px; text-align: center;">
+                        <div style="height: 52px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px;">
+                            {(f'<img src="{raw_esc(left_sig["image_data"])}" alt="{raw_esc(left_sig.get("name", ""))}" style="max-height: 48px; max-width: 170px; object-fit: contain;" />') if left_sig else ''}
+                        </div>
+                        <div style="border-top: 1px solid #0f172a; padding-top: 4px;">{esc(tpl.get('left_signature_label', 'ACCOUNTS OFFICER'))}</div>
+                    </div>
+                    <div style="width: 160px; text-align: center;">
+                        <div style="height: 52px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px;">
+                            {(f'<img src="{raw_esc(right_sig["image_data"])}" alt="{raw_esc(right_sig.get("name", ""))}" style="max-height: 48px; max-width: 150px; object-fit: contain;" />') if right_sig else ''}
+                        </div>
+                        <div style="border-top: 1px solid #0f172a; padding-top: 4px;">{esc(tpl.get('right_signature_label', 'G.M'))}</div>
+                    </div>
                 </div>
 
                 {('<hr style="border: none; border-top: 2px dashed #0f172a; margin: 16px 0;" />' if mode == 'CHEQUE' else '<div style="margin-top: 18px;"></div>')}
@@ -1226,6 +2994,9 @@ class InvoiceGeneratorService:
         to_email: Optional[str] = None,
         subject: Optional[str] = None,
         body_html: Optional[str] = None,
+        bank_account_id: Optional[str] = None,
+        left_signature_id: Optional[str] = None,
+        right_signature_id: Optional[str] = None,
     ) -> OutboundEmail:
         """
         Dispatches ClientInvoice to client via universal communications engine.
@@ -1286,7 +3057,12 @@ class InvoiceGeneratorService:
             )
 
         mail_subject = subject or f"Security Services Invoice {invoice.invoice_number} - {invoice.company.name}"
-        mail_html = body_html or cls.generate_invoice_html(invoice)
+        mail_html = body_html or cls.generate_invoice_html(
+            invoice,
+            bank_account_id=bank_account_id,
+            left_signature_id=left_signature_id,
+            right_signature_id=right_signature_id,
+        )
 
         # Dispatch through universal communications EmailDeliveryService
         outbound = OutboundEmail.objects.create(

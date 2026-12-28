@@ -109,7 +109,7 @@ function printFinanceAdvanceSheet(sheet: AdvanceSheetItem) {
           <tr>
             <td colspan="7" class="sig-td">
               <div style="display:flex;justify-content:space-between;font-size:10.5px;font-weight:700;">
-                <span>Prepared By (Ops): ${escapeHtml(sheet.prepared_by_name || 'Operations')}</span>
+                <span>Prepared By (${sheet.sheet_scope === 'INDIRECT' ? 'HR' : 'Ops'}): ${escapeHtml(sheet.prepared_by_name || (sheet.sheet_scope === 'INDIRECT' ? 'HR' : 'Operations'))}</span>
                 <span>Finance Officer: _____________________</span>
                 <span>Approved By: _____________________</span>
               </div>
@@ -124,6 +124,7 @@ function printFinanceAdvanceSheet(sheet: AdvanceSheetItem) {
 }
 
 export const FinanceAdvanceSheetsTab: React.FC = () => {
+  const [sheetScope, setSheetScope] = useState<'DIRECT' | 'INDIRECT'>('DIRECT');
   const [sheets, setSheets] = useState<AdvanceSheetItem[]>([]);
   const [loadingList, setLoadingList] = useState(false);
   const [activeSheet, setActiveSheet] = useState<AdvanceSheetItem | null>(null);
@@ -139,10 +140,10 @@ export const FinanceAdvanceSheetsTab: React.FC = () => {
   const [paymentReference, setPaymentReference] = useState('');
   const [processing, setProcessing] = useState(false);
 
-  const loadList = async () => {
+  const loadList = async (scopeParam?: 'DIRECT' | 'INDIRECT') => {
     setLoadingList(true);
     try {
-      const list = await fetchFinanceAdvanceSheets();
+      const list = await fetchFinanceAdvanceSheets(scopeParam ?? sheetScope);
       setSheets(list);
     } catch {
       useToastStore.getState().error('Failed to load Advance Sheets.');
@@ -164,9 +165,15 @@ export const FinanceAdvanceSheetsTab: React.FC = () => {
   };
 
   useEffect(() => {
-    loadList();
     loadBanks();
   }, []);
+
+  useEffect(() => {
+    setActiveSheet(null);
+    setSelectedIds({});
+    setSearchQuery('');
+    loadList(sheetScope);
+  }, [sheetScope]);
 
   const openSheet = async (id: string) => {
     setLoadingDetail(true);
@@ -270,21 +277,62 @@ export const FinanceAdvanceSheetsTab: React.FC = () => {
     }
   };
 
+  const isIndirectTab = sheetScope === 'INDIRECT';
+  const sourceLabel = isIndirectTab ? 'HR' : 'Operations';
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', padding: '14px 18px', borderRadius: '10px', border: '1px solid var(--color-border)', background: 'var(--color-surface)' }}>
         <div>
           <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>
-            Advance Sheets (Submitted by Operations)
+            {isIndirectTab ? 'Indirect Staff Advance Sheets (Submitted by HR)' : 'Direct Staff Advance Sheets (Submitted by Operations)'}
           </h2>
           <p style={{ margin: '2px 0 0', fontSize: '12.5px', color: 'var(--color-text-muted)' }}>
-            Uneditable monthly advance sheets created by Operations. Approve &amp; Pay selected or all requests from Treasury — paid advances deduct automatically in the corresponding month&apos;s Salary Sheet.
+            {isIndirectTab
+              ? 'Uneditable monthly Indirect Staff advance sheets created by HR. Approve & Pay selected or all requests from Treasury — paid advances deduct automatically in HR Indirect Staff Salary Sheet.'
+              : 'Uneditable monthly Direct Staff advance sheets created by Operations. Approve & Pay selected or all requests from Treasury — paid advances deduct automatically in the corresponding month\'s Salary Sheet.'}
           </p>
         </div>
-        <Button size="sm" variant="secondary" onClick={loadList} loading={loadingList}>
-          <i className="bx bx-refresh" style={{ marginRight: '5px' }}></i>
-          Refresh
-        </Button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'inline-flex', background: 'var(--color-surface-secondary)', padding: '3px', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
+            <button
+              type="button"
+              onClick={() => setSheetScope('DIRECT')}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '6px',
+                border: 'none',
+                fontWeight: 700,
+                fontSize: '12.5px',
+                cursor: 'pointer',
+                background: sheetScope === 'DIRECT' ? 'var(--color-primary)' : 'transparent',
+                color: sheetScope === 'DIRECT' ? '#fff' : 'var(--color-text)',
+              }}
+            >
+              Direct Staff Advances (Ops)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSheetScope('INDIRECT')}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '6px',
+                border: 'none',
+                fontWeight: 700,
+                fontSize: '12.5px',
+                cursor: 'pointer',
+                background: sheetScope === 'INDIRECT' ? 'var(--color-primary)' : 'transparent',
+                color: sheetScope === 'INDIRECT' ? '#fff' : 'var(--color-text)',
+              }}
+            >
+              Indirect Staff Advances (HR)
+            </button>
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => loadList(sheetScope)} loading={loadingList}>
+            <i className="bx bx-refresh" style={{ marginRight: '5px' }}></i>
+            Refresh
+          </Button>
+        </div>
       </div>
 
       {!activeSheet ? (
@@ -293,7 +341,7 @@ export const FinanceAdvanceSheetsTab: React.FC = () => {
             <div style={{ padding: '44px', textAlign: 'center', color: 'var(--color-text-muted)' }}>Loading Advance Sheets...</div>
           ) : sheets.length === 0 ? (
             <div style={{ padding: '44px', textAlign: 'center', color: 'var(--color-text-muted)' }}>
-              No Advance Sheets submitted from Operations yet.
+              No {isIndirectTab ? 'Indirect Staff' : 'Direct Staff'} Advance Sheets submitted from {sourceLabel} yet.
             </div>
           ) : (
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
@@ -301,7 +349,7 @@ export const FinanceAdvanceSheetsTab: React.FC = () => {
                 <tr style={{ background: 'var(--color-surface-secondary)', borderBottom: '1px solid var(--color-border)' }}>
                   <th style={{ padding: '10px 12px', textAlign: 'left' }}>Sheet #</th>
                   <th style={{ padding: '10px 12px', textAlign: 'left' }}>Month</th>
-                  <th style={{ padding: '10px 12px', textAlign: 'left' }}>Prepared By (Ops)</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'left' }}>Prepared By ({isIndirectTab ? 'HR' : 'Ops'})</th>
                   <th style={{ padding: '10px 12px', textAlign: 'center' }}>Employees</th>
                   <th style={{ padding: '10px 12px', textAlign: 'right' }}>Requested</th>
                   <th style={{ padding: '10px 12px', textAlign: 'right' }}>Paid</th>
@@ -316,7 +364,7 @@ export const FinanceAdvanceSheetsTab: React.FC = () => {
                   <tr key={s.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
                     <td style={{ padding: '10px 12px', fontFamily: 'monospace', fontWeight: 700 }}>{s.sheet_number}</td>
                     <td style={{ padding: '10px 12px', fontWeight: 700 }}>{s.month}</td>
-                    <td style={{ padding: '10px 12px', fontSize: '12px' }}>{s.prepared_by_name || 'Operations'}</td>
+                    <td style={{ padding: '10px 12px', fontSize: '12px' }}>{s.prepared_by_name || sourceLabel}</td>
                     <td style={{ padding: '10px 12px', textAlign: 'center' }}>{s.total_employees}</td>
                     <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 700 }}>{fmtPkr(s.total_requested_amount)}</td>
                     <td style={{ padding: '10px 12px', textAlign: 'right', color: '#15803d', fontWeight: 700 }}>{fmtPkr(s.total_paid_amount)}</td>
@@ -348,7 +396,7 @@ export const FinanceAdvanceSheetsTab: React.FC = () => {
               <div>
                 <div style={{ fontWeight: 800, fontSize: '14px' }}>{activeSheet.sheet_number} &bull; {activeSheet.title}</div>
                 <div style={{ fontSize: '11.5px', color: 'var(--color-text-muted)' }}>
-                  Uneditable Operations Sheet &bull; Prepared By: <strong>{activeSheet.prepared_by_name || 'Operations'}</strong> &bull; Pending: <strong>{pendingLines.length}</strong>
+                  Uneditable {sourceLabel} Sheet &bull; Prepared By: <strong>{activeSheet.prepared_by_name || sourceLabel}</strong> &bull; Pending: <strong>{pendingLines.length}</strong>
                 </div>
               </div>
             </div>

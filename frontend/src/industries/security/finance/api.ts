@@ -530,6 +530,10 @@ export interface InvoiceTemplateConfig {
   contract_label: string;
   customer_label: string;
   show_customer_ntn: boolean;
+  show_customer_address?: boolean;
+  show_po_number?: boolean;
+  po_label?: string;
+  po_number_default?: string;
   customer_ntn_label: string;
   month_label: string;
   period_label: string;
@@ -546,12 +550,102 @@ export interface InvoiceTemplateConfig {
   footer_note: string;
   left_signature_label: string;
   right_signature_label: string;
+  left_signature_id?: string;
+  right_signature_id?: string;
+  selected_bank_account_id?: string;
   show_bank_details: boolean;
   bank_section_title: string;
   bank_account_title: string;
   bank_account_number: string;
   bank_name: string;
   bank_iban: string;
+  bank_swift_code?: string;
+  secondary_footer_note?: string;
+  summary_title?: string;
+  summary_left_signature_label?: string;
+  summary_right_signature_label?: string;
+  page2_col_description_label?: string;
+  page2_service_line_prefix?: string;
+  page2_salary_allowance_label?: string;
+  page2_nb_label?: string;
+  page2_nb_text?: string;
+  breakdown_min_wage_label?: string;
+  breakdown_min_wage_rate?: string;
+  breakdown_eobi_label?: string;
+  breakdown_eobi_rate?: string;
+  breakdown_sessi_label?: string;
+  breakdown_sessi_rate?: string;
+  sst_service_desc?: string;
+  sst_reimbursement_desc?: string;
+  sst_col_excl_label?: string;
+  sst_col_rate_label?: string;
+  sst_col_tax_label?: string;
+  sst_col_incl_label?: string;
+  corp_account_code_default?: string;
+  corp_for_company_label?: string;
+  corp_eobi_rate?: string;
+  corp_pessi_rate?: string;
+  corp_gli_rate?: string;
+  corp_page1_title?: string;
+  corp_page2_title?: string;
+}
+
+export interface CorporateFormatData {
+  account_code?: string;
+  gross_wages_override?: string;
+  service_charges_override?: string;
+  overtime?: string;
+  arrears_wages?: string;
+  arrears_ot?: string;
+  allowances?: string;
+  eobi?: string;
+  pessi?: string;
+  gli?: string;
+  canteen_deduction?: string;
+  conveyance_deduction?: string;
+  workers_conveyance?: string;
+  workers_gratuity?: string;
+  workers_uniforms?: string;
+  medical_screening?: string;
+  hygienic_checkup?: string;
+  education_cess?: string;
+  workers_canteen?: string;
+  drivers_charges?: string;
+  workers_handbook_charges?: string;
+  reimb_sales_tax_rate?: string;
+}
+
+export type InvoiceTemplateMode =
+  | 'CASH'
+  | 'CHEQUE'
+  | 'TWO_PAGE_SUMMARY'
+  | 'COMPACT_SERVICES_PO'
+  | 'COST_BREAKDOWN_MIN_WAGE'
+  | 'TWO_PAGE_SST_REIMBURSEMENT'
+  | 'TWO_PAGE_CORPORATE_REIMBURSABLE';
+
+export interface InvoiceFormatCatalogItem {
+  code: InvoiceTemplateMode;
+  label: string;
+  description?: string;
+}
+
+export interface InvoiceBankAccountOption {
+  id: string;
+  account_type: BankAccountType | string;
+  account_type_display?: string;
+  account_title: string;
+  bank_name: string;
+  branch_name?: string;
+  account_number: string;
+  iban: string;
+}
+
+export interface DigitalSignatureItem {
+  id: string;
+  name: string;
+  designation?: string;
+  image_data: string;
 }
 
 export interface InvoiceCompanyDefaults {
@@ -570,10 +664,49 @@ export interface InvoiceCompanyDefaults {
   bank_iban: string;
 }
 
+export interface ClientStatutoryRates {
+  eobi_rate: number;
+  sessi_rate: number;
+  gli_rate: number;
+  configured?: boolean;
+  updated_at?: string;
+  updated_by?: string;
+}
+
+export interface InvoiceFinalSnapshot {
+  format_mode?: InvoiceTemplateMode;
+  eobi_rate?: number;
+  sessi_rate?: number;
+  gli_rate?: number;
+  eobi_amount?: number;
+  sessi_amount?: number;
+  gli_amount?: number;
+  total_qty?: number;
+  orig_subtotal?: string;
+  orig_tax_amount?: string;
+  orig_grand_total?: string;
+  orig_invoice_mode?: string;
+  final_subtotal?: number;
+  final_tax_amount?: number;
+  final_grand_total?: number;
+  page1_net?: number;
+  page2_net_wages?: number;
+  locked_at?: string;
+}
+
 export interface InvoiceTemplatesBundle {
   cash: InvoiceTemplateConfig;
   cheque: InvoiceTemplateConfig;
+  two_page_summary?: InvoiceTemplateConfig;
+  compact_services_po?: InvoiceTemplateConfig;
+  cost_breakdown_min_wage?: InvoiceTemplateConfig;
+  two_page_sst_reimbursement?: InvoiceTemplateConfig;
+  two_page_corporate_reimbursable?: InvoiceTemplateConfig;
+  available_formats?: InvoiceFormatCatalogItem[];
   company_defaults: InvoiceCompanyDefaults;
+  bank_accounts?: InvoiceBankAccountOption[];
+  digital_signatures?: DigitalSignatureItem[];
+  client_statutory_rates?: ClientStatutoryRates;
 }
 
 export interface InvoicePreviewContext {
@@ -599,7 +732,7 @@ export interface InvoicePreviewContext {
   grand_total?: number;
   paid_amount?: number;
   balance_due?: number;
-  template_mode: 'CASH' | 'CHEQUE';
+  template_mode: InvoiceTemplateMode;
   calculation_mode?: 'CONTRACT_RATE' | 'ATTENDANCE_RATE';
   amount_in_words: string;
   food_allowance_per_guard?: number;
@@ -652,6 +785,8 @@ export interface InvoicePreviewContext {
     id: string;
     invoice_number: string;
     contract_code?: string;
+    po_number?: string;
+    format_data?: CorporateFormatData;
     billing_sheet_number?: string;
     period_start: string;
     period_end: string;
@@ -670,7 +805,7 @@ export interface InvoicePreviewContext {
     status_display?: string;
     notes: string;
     terms_and_conditions: string;
-    template_mode?: 'CASH' | 'CHEQUE';
+    template_mode?: InvoiceTemplateMode;
     calculation_mode?: 'CONTRACT_RATE' | 'ATTENDANCE_RATE';
   };
   lines: Array<{
@@ -701,6 +836,19 @@ export interface InvoicePreviewContext {
     iban: string;
     branch?: string;
     branch_code?: string;
+  };
+  bank_accounts?: InvoiceBankAccountOption[];
+  digital_signatures?: DigitalSignatureItem[];
+  client_statutory_rates?: ClientStatutoryRates;
+  effective_statutory_rates?: ClientStatutoryRates;
+  final_snapshot?: InvoiceFinalSnapshot | null;
+  is_format_locked?: boolean;
+  format_computed_totals?: {
+    subtotal: number;
+    tax_amount: number;
+    grand_total: number;
+    page1_net?: number;
+    page2_net_wages?: number;
   };
   templates: InvoiceTemplatesBundle;
 }
@@ -820,6 +968,9 @@ export async function sendClientInvoiceEmail(
     to_email?: string;
     subject?: string;
     body_html?: string;
+    bank_account_id?: string;
+    left_signature_id?: string;
+    right_signature_id?: string;
   }
 ): Promise<{ success: boolean; email_id?: string; error?: string; invoice_status?: string }> {
   const resp = await axios.post(`${BILLING_API_BASE}/client-invoices/${id}/send-email/`, data || {}, getAuthHeaders());
@@ -1107,9 +1258,29 @@ export async function fetchInvoiceTemplates(): Promise<InvoiceTemplatesBundle> {
   return resp.data;
 }
 
+export async function fetchClientStatutoryRates(): Promise<ClientStatutoryRates> {
+  const resp = await axios.get(`${BILLING_API_BASE}/client-invoices/client-statutory-rates/`, getAuthHeaders());
+  return resp.data;
+}
+
+export async function saveClientStatutoryRates(payload: {
+  eobi_rate: number;
+  sessi_rate: number;
+  gli_rate: number;
+}): Promise<ClientStatutoryRates> {
+  const resp = await axios.put(`${BILLING_API_BASE}/client-invoices/client-statutory-rates/`, payload, getAuthHeaders());
+  return resp.data;
+}
+
 export async function saveInvoiceTemplates(payload: {
   cash?: Partial<InvoiceTemplateConfig>;
   cheque?: Partial<InvoiceTemplateConfig>;
+  two_page_summary?: Partial<InvoiceTemplateConfig>;
+  compact_services_po?: Partial<InvoiceTemplateConfig>;
+  cost_breakdown_min_wage?: Partial<InvoiceTemplateConfig>;
+  two_page_sst_reimbursement?: Partial<InvoiceTemplateConfig>;
+  two_page_corporate_reimbursable?: Partial<InvoiceTemplateConfig>;
+  digital_signatures?: DigitalSignatureItem[];
 }): Promise<InvoiceTemplatesBundle> {
   const resp = await axios.put(`${BILLING_API_BASE}/client-invoices/invoice-templates/`, payload, getAuthHeaders());
   return resp.data;
@@ -1117,11 +1288,16 @@ export async function saveInvoiceTemplates(payload: {
 
 export async function setInvoiceTemplateMode(
   invoiceId: string,
-  template_mode: 'CASH' | 'CHEQUE'
+  template_mode: InvoiceTemplateMode,
+  po_number?: string,
+  format_data?: CorporateFormatData
 ): Promise<InvoicePreviewContext> {
+  const body: Record<string, any> = { template_mode };
+  if (po_number !== undefined) body.po_number = po_number;
+  if (format_data !== undefined) body.format_data = format_data;
   const resp = await axios.post(
     `${BILLING_API_BASE}/client-invoices/${invoiceId}/set-template-mode/`,
-    { template_mode },
+    body,
     getAuthHeaders()
   );
   return resp.data;
@@ -1457,10 +1633,18 @@ export interface TreasuryDashboardData {
     account_type: string;
     account_type_display: string;
     bank_name: string;
+    branch_name?: string;
     account_number: string;
+    iban?: string;
+    chart_of_account?: string | null;
+    chart_of_account_code?: string;
+    chart_of_account_name?: string;
+    opening_balance?: number;
     current_balance: number;
     currency: string;
+    currency_id?: string | null;
     is_opening_balance_locked: boolean;
+    is_active?: boolean;
   }>;
   recent_transactions: Array<{
     id: string;
@@ -4241,6 +4425,7 @@ export interface AdvanceSheetLineItem {
 export interface AdvanceSheetItem {
   id: string;
   sheet_number: string;
+  sheet_scope?: 'DIRECT' | 'INDIRECT';
   month: string;
   title: string;
   period_start: string;
@@ -4261,8 +4446,11 @@ export interface AdvanceSheetItem {
   lines?: AdvanceSheetLineItem[];
 }
 
-export async function fetchFinanceAdvanceSheets(): Promise<AdvanceSheetItem[]> {
-  const resp = await axios.get(`${API_BASE}/advance-sheets/`, getAuthHeaders());
+export async function fetchFinanceAdvanceSheets(sheetScope?: 'DIRECT' | 'INDIRECT'): Promise<AdvanceSheetItem[]> {
+  const resp = await axios.get(`${API_BASE}/advance-sheets/`, {
+    ...getAuthHeaders(),
+    params: sheetScope ? { sheet_scope: sheetScope } : undefined,
+  });
   return Array.isArray(resp.data) ? resp.data : (resp.data?.results || []);
 }
 

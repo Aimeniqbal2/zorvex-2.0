@@ -4923,9 +4923,13 @@ class AdvanceSheetViewSet(BaseFinanceViewSet):
 
     def get_queryset(self):
         company = self.get_company()
+        AdvanceSheetService._ensure_sheet_scope_column()
         qs = AdvanceSheet.objects.filter(is_deleted=False)
         if company:
             qs = qs.filter(company=company)
+        scope_param = (self.request.query_params.get('sheet_scope') or '').strip().upper()
+        if scope_param in ('DIRECT', 'INDIRECT'):
+            qs = qs.filter(sheet_scope=scope_param)
         if getattr(self, 'action', None) == 'retrieve':
             qs = qs.prefetch_related('lines', 'lines__voucher', 'lines__treasury_account', 'lines__cleared_in_salary_sheet')
         return qs.order_by('-month', '-created_at')

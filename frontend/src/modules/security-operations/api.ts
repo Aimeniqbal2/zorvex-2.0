@@ -1756,44 +1756,61 @@ export interface OpsAdvanceSheetItem {
   lines?: OpsAdvanceSheetLine[];
 }
 
-export const fetchOpsAdvanceBuilder = async (month?: string): Promise<OpsAdvanceBuilderResponse> => {
-  const res = await apiClient.get('/api/operations/advance-sheets/live-builder/', {
+export const fetchOpsAdvanceBuilder = async (
+  month?: string,
+  baseUrl: string = '/api/operations/advance-sheets'
+): Promise<OpsAdvanceBuilderResponse> => {
+  const res = await apiClient.get(`${baseUrl}/live-builder/`, {
     params: month ? { month } : undefined,
   });
   return res.data;
 };
 
-export const updateOpsAdvanceDraft = async (data: {
-  month: string;
-  employee_id: string;
-  amount: number;
-  notes?: string;
-}) => {
-  const res = await apiClient.post('/api/operations/advance-sheets/update-draft/', data);
+export const updateOpsAdvanceDraft = async (
+  data: {
+    month: string;
+    employee_id: string;
+    amount: number;
+    notes?: string;
+  },
+  baseUrl: string = '/api/operations/advance-sheets'
+) => {
+  const res = await apiClient.post(`${baseUrl}/update-draft/`, data);
   return res.data as { success: boolean; amount: number };
 };
 
-export const makeOpsAdvanceSheet = async (data: {
-  month: string;
-  overrides?: Array<{ employee_id: string; amount: number; notes?: string }>;
-  notes?: string;
-}): Promise<OpsAdvanceSheetItem> => {
-  const res = await apiClient.post('/api/operations/advance-sheets/make-sheet/', data);
+export const makeOpsAdvanceSheet = async (
+  data: {
+    month: string;
+    overrides?: Array<{ employee_id: string; amount: number; notes?: string }>;
+    notes?: string;
+  },
+  baseUrl: string = '/api/operations/advance-sheets'
+): Promise<OpsAdvanceSheetItem> => {
+  const res = await apiClient.post(`${baseUrl}/make-sheet/`, data);
   return res.data;
 };
 
-export const fetchOpsAdvanceSheets = async (): Promise<OpsAdvanceSheetItem[]> => {
-  const res = await apiClient.get('/api/operations/advance-sheets/');
+export const fetchOpsAdvanceSheets = async (
+  baseUrl: string = '/api/operations/advance-sheets'
+): Promise<OpsAdvanceSheetItem[]> => {
+  const res = await apiClient.get(`${baseUrl}/`);
   return Array.isArray(res.data) ? res.data : (res.data?.results || []);
 };
 
-export const fetchOpsAdvanceSheetDetail = async (sheetId: string): Promise<OpsAdvanceSheetItem> => {
-  const res = await apiClient.get(`/api/operations/advance-sheets/${sheetId}/`);
+export const fetchOpsAdvanceSheetDetail = async (
+  sheetId: string,
+  baseUrl: string = '/api/operations/advance-sheets'
+): Promise<OpsAdvanceSheetItem> => {
+  const res = await apiClient.get(`${baseUrl}/${sheetId}/`);
   return res.data;
 };
 
-export const deleteOpsAdvanceSheet = async (sheetId: string) => {
-  const res = await apiClient.delete(`/api/operations/advance-sheets/${sheetId}/`);
+export const deleteOpsAdvanceSheet = async (
+  sheetId: string,
+  baseUrl: string = '/api/operations/advance-sheets'
+) => {
+  const res = await apiClient.delete(`${baseUrl}/${sheetId}/`);
   return res.data as { success: boolean };
 };
 
@@ -1809,11 +1826,15 @@ export interface OpsAdvanceImportResult {
   message: string;
 }
 
-export const importOpsAdvanceExcel = async (month: string, file: File): Promise<OpsAdvanceImportResult> => {
+export const importOpsAdvanceExcel = async (
+  month: string,
+  file: File,
+  baseUrl: string = '/api/operations/advance-sheets'
+): Promise<OpsAdvanceImportResult> => {
   const formData = new FormData();
   formData.append('file', file);
   if (month) formData.append('month', month);
-  const res = await apiClient.post('/api/operations/advance-sheets/import-excel/', formData, {
+  const res = await apiClient.post(`${baseUrl}/import-excel/`, formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
   });
   return res.data;

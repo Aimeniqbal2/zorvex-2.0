@@ -28,6 +28,51 @@ class StaffSalaryService:
       Holds/Unholds salaries, and pays Full or Partial (+ Hold remaining) via Treasury.
     """
 
+    INDIRECT_DUTY_OVERTIME_RATE = Decimal('1000')
+    _DUTY_DOUBLE_STATUSES = {'PO', 'POD', 'WP', 'WORKED_WEEKLY_OFF', 'WORKED_OFF', 'GAZETTED_G1', 'G1'}
+    _DUTY_TRIPLE_STATUSES = {'GAZETTED_G2', 'G2'}
+    _DUTY_OT_ONLY_STATUSES = {'OVERTIME', 'O', 'OVERTIME_DOZING', 'OD'}
+    _DUTY_HALF_STATUSES = {'HALF_DAY', 'HD'}
+    _DUTY_SKIP_STATUSES = {'ABSENT', 'A', 'UNPAID_LEAVE', 'L', 'LEAVE', 'WEEK_OFF', 'W', 'WEEKLY_OFF', 'GAZETTED_G0', 'G0'}
+
+    @classmethod
+    def _compute_indirect_muster_duty_shifts(cls, company, emp_ids: List[Any], period_start: date, period_end: date) -> Dict[str, Decimal]:
+        """
+        Calculates location duties worked by Indirect staff from Monthly Duty Muster (DailyDutyPay).
+        One day Present / single duty = 1 (Rs. 1,000); double duty (PO / POD / WP / G1 or 2 rows) = 2 (Rs. 2,000).
+        """
+        from operations.models import DailyDutyPay, DutyType
+
+        shifts_by_emp: Dict[str, Decimal] = defaultdict(Decimal)
+        if not emp_ids:
+            return shifts_by_emp
+
+        dp_rows = DailyDutyPay.objects.filter(
+            company=company,
+            employee_id__in=emp_ids,
+            duty_date__gte=period_start,
+            duty_date__lte=period_end,
+            is_deleted=False,
+        ).values_list('employee_id', 'duty_type', 'attendance_status')
+
+        for emp_id, duty_type, att_status in dp_rows:
+            att = str(att_status or '').upper().strip()
+            dt = str(duty_type or '').upper().strip()
+            if dt == DutyType.OVERTIME or att in cls._DUTY_OT_ONLY_STATUSES:
+                shifts_by_emp[str(emp_id)] += Decimal('1')
+            elif att in cls._DUTY_DOUBLE_STATUSES:
+                shifts_by_emp[str(emp_id)] += Decimal('2')
+            elif att in cls._DUTY_TRIPLE_STATUSES:
+                shifts_by_emp[str(emp_id)] += Decimal('3')
+            elif att in cls._DUTY_HALF_STATUSES:
+                shifts_by_emp[str(emp_id)] += Decimal('0.5')
+            elif att in cls._DUTY_SKIP_STATUSES:
+                continue
+            else:
+                shifts_by_emp[str(emp_id)] += Decimal('1')
+
+        return shifts_by_emp
+
     @classmethod
     def _recalculate_sheet_totals(cls, sheet, lines: List[Any]):
         t_gross = Decimal('0')
@@ -157,6 +202,7 @@ class StaffSalaryService:
                 adv_by_emp[str(adv['employee_id'])] += _q2(adv['outstanding_balance'])
 
         arrears_map = cls._pending_arrears_by_emp(company, ym)
+        duty_shifts_map = cls._compute_indirect_muster_duty_shifts(company, emp_ids, period_start, period_end)
 
         rows = []
         t_gross = Decimal('0')
@@ -195,7 +241,14 @@ class StaffSalaryService:
 
             auto_arrears = _round_pkr(arrears_map.get(eid, {}).get('amount', Decimal('0')))
             arrears = _round_pkr(ex_ln.arrears_amount) if ex_ln else auto_arrears
-            ot_pay = _round_pkr(ex_ln.overtime_payable) if ex_ln else Decimal('0')
+            auto_duty_shifts = duty_shifts_map.get(eid, Decimal('0'))
+            auto_duty_ot = _round_pkr(auto_duty_shifts * cls.INDIRECT_DUTY_OVERTIME_RATE)
+            if ex_ln and ex_ln.payment_status == 'PAID':
+                ot_pay = _round_pkr(ex_ln.overtime_payable)
+            elif ex_ln and _round_pkr(ex_ln.overtime_payable) > Decimal('0'):
+                ot_pay = _round_pkr(ex_ln.overtime_payable)
+            else:
+                ot_pay = auto_duty_ot
             fin_add = _round_pkr(ex_ln.finance_additions) if ex_ln else Decimal('0')
 
             gross = basic + hr + conv + maint + dist + arrears + ot_pay + fin_add
@@ -241,6 +294,8 @@ class StaffSalaryService:
                 'absent_days': comp['absent_days'],
                 'arrears_amount': float(arrears),
                 'auto_arrears_amount': float(auto_arrears),
+                'auto_duty_shifts': float(auto_duty_shifts),
+                'auto_duty_overtime': float(auto_duty_ot),
                 'overtime_payable': float(ot_pay),
                 'finance_additions': float(fin_add),
                 'gross_salary_payable': float(gross),
@@ -639,6 +694,21 @@ class StaffSalaryService:
                 src_ids = arrears_map.get(str(ln.employee_id), {}).get('source_line_ids', [])
                 if src_ids and (ln.arrears_amount or 0) > 0:
                     StaffSalarySheetLine.objects.filter(id__in=src_ids).update(arrears_settled_in_sheet_id=sheet.id)
+
+                if (ln.advance_amount or 0) > 0:
+                    from finance.models import AdvanceSheetLine
+                    AdvanceSheetLine.objects.filter(
+                        company=company,
+                        employee=ln.employee,
+                        payment_status='PAID',
+                        deduction_status='NOT_DEDUCTED',
+                        advance_sheet__sheet_scope='INDIRECT',
+                        advance_sheet__period_end__lte=sheet.period_end,
+                        is_deleted=False,
+                    ).update(
+                        deduction_status='CLEARED',
+                        cleared_at=now_ts,
+                    )
 
         cls._recalculate_sheet_totals(sheet, list(sheet.lines.filter(is_deleted=False)))
         return {

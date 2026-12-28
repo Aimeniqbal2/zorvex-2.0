@@ -98,6 +98,7 @@ def ensure_payroll_schema_synced():
             "ALTER TABLE IF EXISTS finance_salarysheetline ADD COLUMN IF NOT EXISTS fnf_paid_amount numeric(12, 2) DEFAULT 0;",
             "ALTER TABLE IF EXISTS finance_salarysheetline ALTER COLUMN locations_text TYPE text;",
             "ALTER TABLE IF EXISTS finance_advancesheetline ALTER COLUMN location_deployed TYPE text;",
+            "ALTER TABLE IF EXISTS finance_advancesheet ADD COLUMN IF NOT EXISTS sheet_scope varchar(20) DEFAULT 'DIRECT';",
 
             # 3. MonthlyPayrollDraftInput & SalaryHold & Snapshot columns
             "ALTER TABLE IF EXISTS finance_monthlypayrolldraftinput ADD COLUMN IF NOT EXISTS food_allowance_override numeric(12, 2);",
@@ -516,10 +517,12 @@ class SalarySheetService:
                 }
 
         all_emp_ids = list(set(emp_stats.keys()) | doc_charge_emp_ids)
+        # Monthly Salary Sheet in Finance is strictly for Direct staff (Guards).
+        # Indirect staff salary sheets come exclusively from HR -> Staff Salary Sheet (Indirect).
         employees_map = {
             str(e.id): e for e in Employee.objects.filter(
                 company=company, id__in=all_emp_ids, is_deleted=False
-            ).select_related('designation', 'department')
+            ).exclude(classification='INDIRECT').select_related('designation', 'department')
         }
 
         # Sticky Preferences & Draft Inputs
@@ -1238,6 +1241,7 @@ class SalarySheetService:
                 employee_id__in=deducted_emp_ids,
                 payment_status='PAID',
                 deduction_status='NOT_DEDUCTED',
+                advance_sheet__sheet_scope='DIRECT',
                 advance_sheet__period_end__lte=sheet.period_end,
                 is_deleted=False,
             ).update(
@@ -1399,6 +1403,7 @@ class SalarySheetService:
                 employee_id__in=deducted_unpaid_eids,
                 payment_status='PAID',
                 deduction_status='NOT_DEDUCTED',
+                advance_sheet__sheet_scope='DIRECT',
                 advance_sheet__period_end__lte=sheet.period_end,
                 is_deleted=False,
             ).update(

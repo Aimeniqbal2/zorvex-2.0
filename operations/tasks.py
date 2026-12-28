@@ -19,15 +19,31 @@ def run_daily_auto_attendance_task(self):
     try:
         active_companies = Company.objects.filter(is_active=True)
         executed_count = 0
+        failed_count = 0
         for company in active_companies:
-            config = AutoAttendanceConfig.objects.filter(company=company).first()
-            if config and not config.is_enabled:
-                continue
-            did_run = MonthlyMusterService.check_and_trigger_daily_auto_attendance(company)
-            if did_run:
-                executed_count += 1
-        logger.info(f"Finished run_daily_auto_attendance_task. Executed for {executed_count} companies.")
-        return {'status': 'success', 'executed_companies': executed_count}
+            try:
+                config = AutoAttendanceConfig.objects.filter(company=company, is_deleted=False).first()
+                if config and not config.is_enabled:
+                    continue
+                did_run = MonthlyMusterService.check_and_trigger_daily_auto_attendance(
+                    company,
+                    from_scheduler=True
+                )
+                if did_run:
+                    executed_count += 1
+            except Exception as comp_exc:
+                failed_count += 1
+                logger.error(
+                    "Error running auto-attendance for company %s (%s): %s",
+                    getattr(company, 'name', company),
+                    getattr(company, 'id', ''),
+                    comp_exc,
+                    exc_info=True
+                )
+        logger.info(
+            f"Finished run_daily_auto_attendance_task. Executed for {executed_count} companies, failed: {failed_count}."
+        )
+        return {'status': 'success', 'executed_companies': executed_count, 'failed_companies': failed_count}
     except Exception as exc:
         logger.error(f"Error in run_daily_auto_attendance_task: {exc}", exc_info=True)
         raise self.retry(exc=exc)

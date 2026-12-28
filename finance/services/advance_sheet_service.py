@@ -33,14 +33,28 @@ def _round_pkr(val: Any) -> Decimal:
 class AdvanceSheetService:
     ABSENT_OR_OFF_STATUSES = {'ABSENT', 'A', 'UNPAID_LEAVE', 'LEAVE', 'L', 'WEEK_OFF', 'W'}
 
+    @staticmethod
+    def normalize_scope(scope: Optional[str]) -> str:
+        val = (scope or 'DIRECT').strip().upper()
+        return 'INDIRECT' if val == 'INDIRECT' else 'DIRECT'
+
+    @classmethod
+    def _ensure_sheet_scope_column(cls) -> None:
+        from finance.services.salary_sheet_service import ensure_payroll_schema_synced
+        ensure_payroll_schema_synced()
+
     @classmethod
     def resolve_month_context(
         cls,
         company,
         month_param: Optional[str] = None,
+        scope: Optional[str] = None,
     ) -> Tuple[str, str, List[str], date, date]:
         from operations.models import DailyDutyPay
         from finance.models import AdvanceSheet, AdvanceDraftInput
+
+        cls._ensure_sheet_scope_column()
+        norm_scope = cls.normalize_scope(scope) if scope else None
 
         today = timezone.localdate()
         current_month = f"{today.year:04d}-{today.month:02d}"
@@ -52,10 +66,18 @@ class AdvanceSheetService:
         avail_set = {current_month, prev_month}
         for d in DailyDutyPay.objects.filter(company=company, is_deleted=False).dates('duty_date', 'month', order='DESC')[:24]:
             avail_set.add(f"{d.year:04d}-{d.month:02d}")
-        for m in AdvanceSheet.objects.filter(company=company, is_deleted=False).values_list('month', flat=True):
+        sheet_qs = AdvanceSheet.objects.filter(company=company, is_deleted=False)
+        if norm_scope:
+            sheet_qs = sheet_qs.filter(sheet_scope=norm_scope)
+        for m in sheet_qs.values_list('month', flat=True):
             if m and len(str(m)) == 7:
                 avail_set.add(str(m))
-        for m in AdvanceDraftInput.objects.filter(company=company, is_deleted=False).values_list('month', flat=True):
+        draft_qs = AdvanceDraftInput.objects.filter(company=company, is_deleted=False)
+        if norm_scope == 'INDIRECT':
+            draft_qs = draft_qs.filter(employee__classification='INDIRECT')
+        elif norm_scope == 'DIRECT':
+            draft_qs = draft_qs.exclude(employee__classification='INDIRECT')
+        for m in draft_qs.values_list('month', flat=True):
             if m and len(str(m)) == 7:
                 avail_set.add(str(m))
 
@@ -142,27 +164,36 @@ class AdvanceSheetService:
         return resolved
 
     @classmethod
-    def build_live_advance_builder(cls, company, month_param: Optional[str] = None) -> Dict[str, Any]:
+    def build_live_advance_builder(
+        cls,
+        company,
+        month_param: Optional[str] = None,
+        scope: str = 'DIRECT',
+    ) -> Dict[str, Any]:
         from hrm.models import Employee
         from finance.models import AdvanceDraftInput, AdvanceSheet, AdvanceSheetLine
 
+        norm_scope = cls.normalize_scope(scope)
         selected_month, current_month, available_months, period_start, period_end = cls.resolve_month_context(
-            company, month_param
+            company, month_param, scope=norm_scope
         )
 
-        # Include all active employees plus anyone with drafts/attendance/advance lines in this month
-        draft_rows = {
-            str(d.employee_id): d
-            for d in AdvanceDraftInput.objects.filter(
-                company=company, month=selected_month, is_deleted=False
-            )
-        }
+        # Include all active employees in the requested scope plus anyone with drafts/advance lines in this month
+        draft_qs = AdvanceDraftInput.objects.filter(
+            company=company, month=selected_month, is_deleted=False
+        )
+        if norm_scope == 'INDIRECT':
+            draft_qs = draft_qs.filter(employee__classification='INDIRECT')
+        else:
+            draft_qs = draft_qs.exclude(employee__classification='INDIRECT')
+        draft_rows = {str(d.employee_id): d for d in draft_qs}
 
         submitted_lines_by_emp: Dict[str, List[AdvanceSheetLine]] = defaultdict(list)
         for ln in (
             AdvanceSheetLine.objects.filter(
                 company=company,
                 advance_sheet__month=selected_month,
+                advance_sheet__sheet_scope=norm_scope,
                 advance_sheet__is_deleted=False,
                 is_deleted=False,
             )
@@ -172,10 +203,14 @@ class AdvanceSheetService:
             submitted_lines_by_emp[str(ln.employee_id)].append(ln)
 
         extra_emp_ids = list(set(draft_rows.keys()) | set(submitted_lines_by_emp.keys()))
+        emp_qs = Employee.objects.filter(company=company, is_deleted=False)
+        if norm_scope == 'INDIRECT':
+            emp_qs = emp_qs.filter(classification='INDIRECT')
+        else:
+            emp_qs = emp_qs.exclude(classification='INDIRECT')
         employees = list(
-            Employee.objects.filter(company=company, is_deleted=False)
-            .filter(Q(is_active=True, employment_status='ACTIVE') | Q(id__in=extra_emp_ids))
-            .select_related('designation')
+            emp_qs.filter(Q(is_active=True, employment_status='ACTIVE') | Q(id__in=extra_emp_ids))
+            .select_related('designation', 'department')
         )
 
         def _code_sort_key(emp_obj):
@@ -190,7 +225,7 @@ class AdvanceSheetService:
 
         existing_sheets = list(
             AdvanceSheet.objects.filter(
-                company=company, month=selected_month, is_deleted=False
+                company=company, month=selected_month, sheet_scope=norm_scope, is_deleted=False
             ).order_by('-created_at')
         )
 
@@ -217,14 +252,18 @@ class AdvanceSheetService:
             oss_code = getattr(emp, 'display_code', None) or emp.employee_code or eid[:6]
             emp_name = f"{emp.first_name} {emp.last_name}".strip()
 
+            resolved_loc = locations_map.get(eid, 'Unassigned')
+            if norm_scope == 'INDIRECT' and resolved_loc == 'Unassigned':
+                resolved_loc = (emp.department.name if emp.department else '') or 'Head Office'
+
             rows.append({
                 'serial_no': idx,
                 'employee_id': eid,
                 'oss_code': oss_code,
                 'employee_name': emp_name,
                 'father_name': emp.father_name or '',
-                'designation_name': emp.designation.name if emp.designation else 'Security Guard',
-                'location_deployed': locations_map.get(eid, 'Unassigned'),
+                'designation_name': emp.designation.name if emp.designation else ('Staff' if norm_scope == 'INDIRECT' else 'Security Guard'),
+                'location_deployed': resolved_loc,
                 'draft_amount': float(draft_amt),
                 'notes': draft.notes if draft else '',
                 'submitted_total': float(sub_total),
@@ -260,10 +299,20 @@ class AdvanceSheetService:
 
     @classmethod
     @transaction.atomic
-    def update_draft(cls, company, month: str, employee_id: str, amount: Any, notes: str = '') -> Dict[str, Any]:
+    def update_draft(
+        cls,
+        company,
+        month: str,
+        employee_id: str,
+        amount: Any,
+        notes: str = '',
+        scope: str = 'DIRECT',
+    ) -> Dict[str, Any]:
         from hrm.models import Employee
         from finance.models import AdvanceDraftInput
 
+        cls._ensure_sheet_scope_column()
+        norm_scope = cls.normalize_scope(scope)
         month = (month or '').strip()
         if not month or not employee_id:
             raise ValidationError("month and employee_id are required.")
@@ -271,6 +320,10 @@ class AdvanceSheetService:
         emp = Employee.objects.filter(id=employee_id, company=company, is_deleted=False).first()
         if not emp:
             raise ValidationError("Employee not found.")
+        if norm_scope == 'INDIRECT' and emp.classification != 'INDIRECT':
+            raise ValidationError("HR Advance Sheets only allow Indirect Staff.")
+        if norm_scope == 'DIRECT' and emp.classification == 'INDIRECT':
+            raise ValidationError("Operations Advance Sheets only allow Direct Staff. Use HR Advance Sheets for Indirect Staff.")
 
         amt = max(Decimal('0'), _round_pkr(amount))
         draft, _ = AdvanceDraftInput.objects.get_or_create(
@@ -291,10 +344,14 @@ class AdvanceSheetService:
         month_param: str,
         overrides: Optional[List[Dict[str, Any]]] = None,
         notes: str = '',
+        scope: str = 'DIRECT',
     ) -> 'AdvanceSheet':
         from finance.models import AdvanceDraftInput, AdvanceSheet, AdvanceSheetLine
 
-        selected_month, _, _, period_start, period_end = cls.resolve_month_context(company, month_param)
+        norm_scope = cls.normalize_scope(scope)
+        selected_month, _, _, period_start, period_end = cls.resolve_month_context(
+            company, month_param, scope=norm_scope
+        )
 
         if overrides:
             for ov in overrides:
@@ -305,15 +362,21 @@ class AdvanceSheetService:
                         ov['employee_id'],
                         ov.get('amount', 0),
                         ov.get('notes', ''),
+                        scope=norm_scope,
                     )
 
-        drafts = list(
-            AdvanceDraftInput.objects.filter(
-                company=company, month=selected_month, is_deleted=False, amount__gt=0
-            ).select_related('employee', 'employee__designation')
+        drafts_qs = AdvanceDraftInput.objects.filter(
+            company=company, month=selected_month, is_deleted=False, amount__gt=0
         )
+        if norm_scope == 'INDIRECT':
+            drafts_qs = drafts_qs.filter(employee__classification='INDIRECT')
+        else:
+            drafts_qs = drafts_qs.exclude(employee__classification='INDIRECT')
+
+        drafts = list(drafts_qs.select_related('employee', 'employee__designation', 'employee__department'))
         if not drafts:
-            raise ValidationError(f"Please enter an Advance Amount (> 0) for at least one employee for {selected_month}.")
+            label = 'Indirect Staff' if norm_scope == 'INDIRECT' else 'Direct Staff'
+            raise ValidationError(f"Please enter an Advance Amount (> 0) for at least one {label} employee for {selected_month}.")
 
         def _code_sort_key(d):
             raw = getattr(d.employee, 'display_code', None) or getattr(d.employee, 'employee_code', '') or ''
@@ -330,10 +393,17 @@ class AdvanceSheetService:
         if user:
             prepared_by_name = (user.get_full_name() or '').strip() or getattr(user, 'username', '') or getattr(user, 'email', '')
 
+        sheet_title = (
+            f"INDIRECT STAFF ADVANCE SHEET FOR THE MONTH OF {month_label}"
+            if norm_scope == 'INDIRECT'
+            else f"ADVANCE SHEET FOR THE MONTH OF {month_label}"
+        )
+
         sheet = AdvanceSheet.objects.create(
             company=company,
+            sheet_scope=norm_scope,
             month=selected_month,
-            title=f"ADVANCE SHEET FOR THE MONTH OF {month_label}"[:255],
+            title=sheet_title[:255],
             period_start=period_start,
             period_end=period_end,
             status='SUBMITTED',
@@ -351,6 +421,9 @@ class AdvanceSheetService:
             total_req += amt
             oss_code = getattr(emp, 'display_code', None) or emp.employee_code or str(emp.id)[:6]
             emp_name = f"{emp.first_name} {emp.last_name}".strip()
+            resolved_loc = locations_map.get(str(emp.id), 'Unassigned') or 'Unassigned'
+            if norm_scope == 'INDIRECT' and resolved_loc == 'Unassigned':
+                resolved_loc = (emp.department.name if emp.department else '') or 'Head Office'
             lines_to_create.append(
                 AdvanceSheetLine(
                     company=company,
@@ -360,8 +433,8 @@ class AdvanceSheetService:
                     oss_code=(oss_code or '')[:60],
                     employee_name=(emp_name or '')[:255],
                     father_name=(emp.father_name or '')[:255],
-                    designation_name=(emp.designation.name if emp.designation else 'Security Guard')[:150],
-                    location_deployed=locations_map.get(str(emp.id), 'Unassigned') or 'Unassigned',
+                    designation_name=(emp.designation.name if emp.designation else ('Staff' if norm_scope == 'INDIRECT' else 'Security Guard'))[:150],
+                    location_deployed=resolved_loc,
                     amount=amt,
                     payment_status='PENDING',
                     deduction_status='NOT_DEDUCTED',
@@ -373,19 +446,28 @@ class AdvanceSheetService:
         sheet.total_requested_amount = total_req
         sheet.save(update_fields=['total_requested_amount'])
 
-        # Clear drafts so they cannot accidentally be re-submitted twice
-        AdvanceDraftInput.objects.filter(
+        # Clear drafts ONLY for this scope so Operations and HR never wipe each other's drafts
+        clear_qs = AdvanceDraftInput.objects.filter(
             company=company, month=selected_month, is_deleted=False, amount__gt=0
-        ).update(amount=Decimal('0'))
+        )
+        if norm_scope == 'INDIRECT':
+            clear_qs = clear_qs.filter(employee__classification='INDIRECT')
+        else:
+            clear_qs = clear_qs.exclude(employee__classification='INDIRECT')
+        clear_qs.update(amount=Decimal('0'))
 
         return sheet
 
     @classmethod
     @transaction.atomic
-    def delete_advance_sheet(cls, company, sheet_id: str) -> Dict[str, Any]:
+    def delete_advance_sheet(cls, company, sheet_id: str, scope: Optional[str] = None) -> Dict[str, Any]:
         from finance.models import AdvanceSheet
 
-        sheet = AdvanceSheet.objects.filter(id=sheet_id, company=company, is_deleted=False).first()
+        cls._ensure_sheet_scope_column()
+        qs = AdvanceSheet.objects.filter(id=sheet_id, company=company, is_deleted=False)
+        if scope:
+            qs = qs.filter(sheet_scope=cls.normalize_scope(scope))
+        sheet = qs.first()
         if not sheet:
             raise ValidationError("Advance Sheet not found.")
         if sheet.lines.filter(payment_status='PAID', is_deleted=False).exists() or (sheet.total_paid_amount or 0) > 0:
@@ -490,6 +572,7 @@ class AdvanceSheetService:
             v_type = VoucherType.BANK_PAYMENT
             p_method = PaymentMethod.BANK_TRANSFER
 
+        source_label = "HR Indirect Staff" if sheet.sheet_scope == 'INDIRECT' else "Operations"
         voucher = FinancialVoucher.objects.create(
             company=company,
             voucher_type=v_type,
@@ -500,7 +583,7 @@ class AdvanceSheetService:
             payment_method=p_method,
             bank_account=treasury_acc,
             payee_name=f"Advance Sheet {sheet.sheet_number} ({sheet.month})",
-            description=f"Operations Advance Sheet {sheet.sheet_number} disbursement ({len(target_lines)} employees)",
+            description=f"{source_label} Advance Sheet {sheet.sheet_number} disbursement ({len(target_lines)} employees)",
             source_module='FINANCE_ADVANCE',
             source_document_type='ADVANCE_SHEET',
             source_document_id=str(sheet.id),
@@ -603,11 +686,12 @@ class AdvanceSheetService:
         company,
         month_param: Optional[str],
         file_obj,
+        scope: str = 'DIRECT',
     ) -> Dict[str, Any]:
         """
         Imports Employee Advance amounts from an uploaded Excel (.xlsx/.xlsm) file.
         Strictly extracts ONLY two columns:
-          1. Employee Code / Employee No (matched against Zorvex Employee codes)
+          1. Employee Code / Employee No (matched against Zorvex Employee codes in scope)
           2. Advance amount (entered into AdvanceDraftInput for verification before Make Sheet)
         Does NOT insert or modify any other employee or operational data.
         """
@@ -619,7 +703,8 @@ class AdvanceSheetService:
         if not file_obj:
             raise ValidationError("Please select an Excel file (.xlsx / .xlsm) to upload.")
 
-        selected_month, _cm, _avail, _ps, _pe = cls.resolve_month_context(company, month_param)
+        norm_scope = cls.normalize_scope(scope)
+        selected_month, _cm, _avail, _ps, _pe = cls.resolve_month_context(company, month_param, scope=norm_scope)
 
         try:
             wb = openpyxl.load_workbook(file_obj, data_only=True, read_only=True)
@@ -686,9 +771,12 @@ class AdvanceSheetService:
         # Build Employee code index (exact match prioritized over normalized / zero-stripped codes)
         exact_map: Dict[str, Employee] = {}
         norm_map: Dict[str, Employee] = {}
-        employees = list(
-            Employee.objects.filter(company=company, is_deleted=False).order_by('-is_active', 'created_at')
-        )
+        emp_qs = Employee.objects.filter(company=company, is_deleted=False)
+        if norm_scope == 'INDIRECT':
+            emp_qs = emp_qs.filter(classification='INDIRECT')
+        else:
+            emp_qs = emp_qs.exclude(classification='INDIRECT')
+        employees = list(emp_qs.order_by('-is_active', 'created_at'))
         # Iterate inactive first then active so active employees overwrite duplicates cleanly
         employees_ordered = sorted(employees, key=lambda e: (1 if (e.is_active and e.employment_status == 'ACTIVE') else 0))
         for emp in employees_ordered:
