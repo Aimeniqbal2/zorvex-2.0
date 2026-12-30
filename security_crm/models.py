@@ -310,8 +310,8 @@ class ProposalVersion(BaseModel):
 
     @property
     def total_invoice_amount(self):
-        """Col AI: Total Gross Invoiced Amount = Total Monthly Sale + Sales Tax."""
-        return self.total_monthly_sale + self.sales_tax_amount
+        """Col AI: Total Gross Invoiced Amount = Total Monthly Sale + Service Charges + Food Allowance + Sales Tax."""
+        return self.cheque_invoice_amount
 
     @property
     def multiplied_service_charges(self):

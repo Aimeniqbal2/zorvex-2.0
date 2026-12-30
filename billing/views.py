@@ -817,8 +817,8 @@ class ClientInvoiceViewSet(TenantModelViewSet):
             shifts = Decimal(str(item.get('fulfilled_shifts') or 0))
             daily_rate = Decimal(str(item.get('guard_daily_bill_rate') or 0))
             att_sub = Decimal(str(item.get('attendance_monthly_amount') or (shifts * daily_rate))).quantize(Decimal('0.01'))
-            if att_sub <= Decimal('0.00') and subtotal > total_food:
-                att_sub = subtotal - total_food
+            if att_sub <= Decimal('0.00') and subtotal > (total_sc + total_food):
+                att_sub = subtotal - total_sc - total_food
             eff_rate = ((guard_tax / att_sub) * Decimal('100.00')).quantize(Decimal('0.01')) if (att_sub > 0 and guard_tax > 0) else Decimal('0.00')
             ClientInvoiceLine.objects.create(
                 company=company,
@@ -924,7 +924,59 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                 total_amount=total_food
             )
 
-        # 3. Service Charges are NOT added as invoice lines (Cheque Invoice = Base Sale + Food Allowance + Sales Tax)
+        # 3. Location Service Charges Line(s): Strength x Service Charges Per Guard (CHEQUE only)
+        if not is_cash:
+            sc_breakdown = item.get('sc_breakdown') or []
+            if sc_breakdown:
+                rem_sc_tax = sc_tax
+                total_sc_parts = sum(Decimal(str(sb.get('line_subtotal') or 0)).quantize(Decimal('0.01')) for sb in sc_breakdown)
+                for sb_idx, sb in enumerate(sc_breakdown):
+                    sb_sub = Decimal(str(sb.get('line_subtotal') or 0)).quantize(Decimal('0.01'))
+                    if sb_sub <= 0:
+                        continue
+                    if sb_idx == len(sc_breakdown) - 1:
+                        sb_tax = rem_sc_tax
+                    elif total_sc_parts > 0:
+                        sb_tax = (sc_tax * (sb_sub / total_sc_parts)).quantize(Decimal('0.01'))
+                        rem_sc_tax -= sb_tax
+                    else:
+                        sb_tax = Decimal('0.00')
+                    sb_eff_rate = ((sb_tax / sb_sub) * Decimal('100.00')).quantize(Decimal('0.01')) if (sb_sub > 0 and sb_tax > 0) else Decimal('0.00')
+                    ClientInvoiceLine.objects.create(
+                        company=company,
+                        invoice=invoice,
+                        line_type='SERVICE_CHARGES',
+                        description=sb.get('description') or f"Service Charges ({site_name})",
+                        site_id=sid,
+                        quantity=Decimal(str(sb.get('quantity') or 1)),
+                        unit_rate=Decimal(str(sb.get('unit_rate') or sb_sub)),
+                        line_subtotal=sb_sub,
+                        tax_rate=sb_eff_rate,
+                        tax_amount=sb_tax,
+                        total_amount=sb_sub + sb_tax,
+                    )
+            elif total_sc > 0:
+                sc_qty = Decimal(str(heads if heads > 0 else 1))
+                sc_unit = sc_rate if (heads > 0 and sc_rate > 0) else total_sc
+                eff_sc_rate = ((sc_tax / total_sc) * Decimal('100.00')).quantize(Decimal('0.01')) if (total_sc > 0 and sc_tax > 0) else Decimal('0.00')
+                sc_desc = (
+                    f"Service Charges ({site_name}): {heads} Guards (at) Rs {sc_unit:,.0f} = Rs {total_sc:,.0f}"
+                    if (heads > 0 and sc_unit > 0)
+                    else f"Service Charges ({site_name})"
+                )
+                ClientInvoiceLine.objects.create(
+                    company=company,
+                    invoice=invoice,
+                    line_type='SERVICE_CHARGES',
+                    description=sc_desc,
+                    site_id=sid,
+                    quantity=sc_qty,
+                    unit_rate=sc_unit,
+                    line_subtotal=total_sc,
+                    tax_rate=eff_sc_rate,
+                    tax_amount=sc_tax,
+                    total_amount=total_sc + sc_tax,
+                )
 
     @staticmethod
     def _write_temporary_invoice_lines(
@@ -950,6 +1002,14 @@ class ClientInvoiceViewSet(TenantModelViewSet):
         raw_venue = (ts_obj.site_name if ts_obj else '') or t_data.get('venue', '')
         clean_venue = re.sub(r'--\s*temporary service.*$', '', raw_venue, flags=re.IGNORECASE).strip()
         ts_lines = list(ts_obj.lines.all().select_related('designation')) if ts_obj else []
+
+        # Append Service Charges line for Temporary Services on Cheque invoices
+        is_cash_ts = (
+            str(getattr(invoice, 'invoice_mode', '') or '').upper() == 'CASH'
+            or bool(re.search(r'\[FMT:CASH\]', invoice.notes or '', re.IGNORECASE))
+        )
+        ts_sc_total = Decimal(str(getattr(ts_obj, 'total_service_charges', 0) or t_data.get('total_service_charges') or 0)).quantize(Decimal('0.01')) if (ts_obj or t_data) else Decimal('0.00')
+        base_ts_sub = (Decimal(str(t_sub)) - ts_sc_total).quantize(Decimal('0.01')) if (not is_cash_ts and ts_sc_total > Decimal('0.00') and Decimal(str(t_sub)) > ts_sc_total) else Decimal(str(t_sub)).quantize(Decimal('0.01'))
 
         if ts_lines:
             rem_tax = Decimal(str(t_tax))
@@ -999,11 +1059,11 @@ class ClientInvoiceViewSet(TenantModelViewSet):
             rem_tax = Decimal(str(t_tax))
             for g_idx, (d_name, d_cnt) in enumerate(guards_by_desig.items()):
                 headcount = Decimal(str(d_cnt))
-                l_tot = (Decimal(str(t_sub)) * headcount / Decimal(str(total_g))).quantize(Decimal('0.01')) if total_g > 0 else Decimal(str(t_sub))
+                l_tot = (base_ts_sub * headcount / Decimal(str(total_g))).quantize(Decimal('0.01')) if total_g > 0 else base_ts_sub
                 if g_idx == len(guards_by_desig) - 1:
                     l_tax = rem_tax
-                elif Decimal(str(t_sub)) > 0:
-                    l_tax = (Decimal(str(t_tax)) * (l_tot / Decimal(str(t_sub)))).quantize(Decimal('0.01'))
+                elif base_ts_sub > 0:
+                    l_tax = (Decimal(str(t_tax)) * (l_tot / base_ts_sub)).quantize(Decimal('0.01'))
                     rem_tax -= l_tax
                 else:
                     l_tax = Decimal('0.00')
@@ -1031,11 +1091,37 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                 description=line_desc,
                 site=site_obj,
                 quantity=Decimal('1.00'),
-                unit_rate=t_sub,
-                line_subtotal=t_sub,
+                unit_rate=base_ts_sub,
+                line_subtotal=base_ts_sub,
                 tax_rate=t_rate,
                 tax_amount=t_tax,
-                total_amount=t_total
+                total_amount=base_ts_sub + t_tax
+            )
+
+        if not is_cash_ts and ts_sc_total > Decimal('0.00'):
+            ts_sc_per_guard = Decimal(str(getattr(ts_obj, 'service_charges_per_guard', 0) or t_data.get('service_charges_per_guard') or 0)).quantize(Decimal('0.01')) if (ts_obj or t_data) else Decimal('0.00')
+            ts_mp_qty = sum(int(tl.required_headcount or 0) for tl in ts_lines if tl.line_type == 'MANPOWER') if ts_lines else 0
+            if ts_mp_qty <= 0 and ts_sc_per_guard > 0:
+                ts_mp_qty = int((ts_sc_total / ts_sc_per_guard).to_integral_value()) or 1
+            sc_qty = Decimal(str(ts_mp_qty if ts_mp_qty > 0 else 1))
+            sc_unit = ts_sc_per_guard if (ts_sc_per_guard > 0 and ts_mp_qty > 0) else ts_sc_total
+            sc_desc = (
+                f"Service Charges ({clean_venue}): {int(sc_qty)} Guards (at) Rs {sc_unit:,.0f} = Rs {ts_sc_total:,.0f}"
+                if (clean_venue and sc_unit > 0 and ts_mp_qty > 0)
+                else (f"Service Charges ({clean_venue})" if clean_venue else "Service Charges")
+            )
+            ClientInvoiceLine.objects.create(
+                company=company,
+                invoice=invoice,
+                line_type='SERVICE_CHARGES',
+                description=sc_desc,
+                site=site_obj,
+                quantity=sc_qty,
+                unit_rate=sc_unit,
+                line_subtotal=ts_sc_total,
+                tax_rate=Decimal('0.00'),
+                tax_amount=Decimal('0.00'),
+                total_amount=ts_sc_total,
             )
 
     @staticmethod
@@ -1701,8 +1787,8 @@ class ClientInvoiceViewSet(TenantModelViewSet):
 
                 payment_terms = (getattr(prop_ver, 'payment_terms', None) if prop_ver else None) or 'NET_30'
 
-            crm_total_inv = (contract_monthly_rate + food_allowance + crm_tax_amt).quantize(Decimal('0.01'))
-            att_total_inv = (attendance_amount + food_allowance + att_tax_amt).quantize(Decimal('0.01'))
+            crm_total_inv = (contract_monthly_rate + total_sc + food_allowance + crm_tax_amt).quantize(Decimal('0.01'))
+            att_total_inv = (attendance_amount + total_sc + food_allowance + att_tax_amt).quantize(Decimal('0.01'))
             cash_crm_total_inv = (contract_monthly_rate + food_allowance).quantize(Decimal('0.01'))
             cash_att_total_inv = (attendance_amount + food_allowance).quantize(Decimal('0.01'))
 
@@ -1786,7 +1872,9 @@ class ClientInvoiceViewSet(TenantModelViewSet):
             tid = str(t.id)
             existing_inv = inv_by_tsr.get(tid)
             raw_dt = t.start_datetime.date().isoformat() if t.start_datetime else selected_month
-            sub_amt = Decimal(str(t.total_manpower_cost or 0)) + Decimal(str(t.total_equipment_cost or 0))
+            base_amt = Decimal(str(t.total_manpower_cost or 0)) + Decimal(str(t.total_equipment_cost or 0))
+            sc_amt_t = Decimal(str(getattr(t, 'total_service_charges', 0) or 0)) if Decimal(str(t.tax_amount or 0)) > 0 else Decimal('0.00')
+            sub_amt = (base_amt + sc_amt_t).quantize(Decimal('0.01'))
             if sub_amt <= 0 and Decimal(str(t.grand_total or 0)) > 0:
                 sub_amt = Decimal(str(t.grand_total or 0)) - Decimal(str(t.tax_amount or 0))
             temporary_items.append({
@@ -2055,7 +2143,7 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                                 exp_wht_amt = Decimal('0.00')
                             else:
                                 exp_sc = total_sc.quantize(Decimal('0.01'))
-                                exp_sub = (base_sub + food_all).quantize(Decimal('0.01'))
+                                exp_sub = (base_sub + exp_sc + food_all).quantize(Decimal('0.01'))
                                 exp_tax = Decimal(str(
                                     item.get('attendance_tax_amount' if inv_mode == 'ATTENDANCE_RATE' else 'sales_tax_amount') or 0
                                 )).quantize(Decimal('0.01'))
@@ -2084,13 +2172,17 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                                 or existing_inv.food_allowance_amount != food_all
                             )
 
-                            has_stale_sc_line = existing_inv.lines.filter(is_deleted=False, line_type='SERVICE_CHARGES').exists()
+                            has_sc_mismatch = (
+                                existing_inv.lines.filter(is_deleted=False, line_type='SERVICE_CHARGES').exists()
+                                if is_cash
+                                else (exp_sc > 0 and not existing_inv.lines.filter(is_deleted=False, line_type='SERVICE_CHARGES').exists())
+                            )
                             if exp_sub > 0 and (
                                 existing_inv.subtotal != exp_sub
                                 or existing_inv.tax_amount != exp_tax
                                 or existing_inv.grand_total != exp_total
                                 or has_stale_food_qty
-                                or has_stale_sc_line
+                                or has_sc_mismatch
                                 or has_mid_month_diff
                                 or needs_meta_sync
                             ):
@@ -2152,13 +2244,14 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                         use_mode = 'ATTENDANCE_RATE'
                         base_val = att_val.quantize(Decimal('0.01'))
 
-                    subtotal = (base_val + food_all).quantize(Decimal('0.01'))
-                    if subtotal <= 0:
-                        continue
-
                     tax_amt = Decimal(str(
                         item.get('attendance_tax_amount' if use_mode == 'ATTENDANCE_RATE' else 'sales_tax_amount') or 0
                     )).quantize(Decimal('0.01'))
+                    is_cash_new = (tax_amt <= Decimal('0.00'))
+                    subtotal = (base_val + (Decimal('0.00') if is_cash_new else total_sc) + food_all).quantize(Decimal('0.01'))
+                    if subtotal <= 0:
+                        continue
+
                     tax_rate = Decimal(str(item.get('nominal_tax_rate') or item.get('tax_rate') or 0)).quantize(Decimal('0.01')) if tax_amt > 0 else Decimal('0.00')
                     grand_total = (subtotal + tax_amt).quantize(Decimal('0.01'))
                     client = client_lookup.get(str(item['client_id']))
@@ -2167,7 +2260,6 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                     if not client or not site_obj:
                         continue
 
-                    is_cash_new = (tax_amt <= Decimal('0.00'))
                     fmt_tag = '[FMT:CASH]' if is_cash_new else '[FMT:CHEQUE]'
                     mode_tag = f"[MODE:{use_mode}] [SITE:{site_obj.id}] {fmt_tag}"
                     new_wht_rate = Decimal('0.00') if is_cash_new else Decimal(str(item.get('wht_rate') or 0)).quantize(Decimal('0.01'))
@@ -2307,6 +2399,7 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                     clean_title = re.sub(r'--\s*temporary service.*$', '', t['title'], flags=re.IGNORECASE).strip()
                     clean_venue = re.sub(r'--\s*temporary service.*$', '', t['venue'], flags=re.IGNORECASE).strip()
 
+                    ts_sc_val = Decimal(str(t.get('total_service_charges') or 0)).quantize(Decimal('0.01')) if t_tax > 0 else Decimal('0.00')
                     inv = ClientInvoice.objects.create(
                         company=company,
                         invoice_number=ClientInvoice.generate_next_invoice_number(company),
@@ -2320,8 +2413,8 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                         payment_terms='NET_15',
                         invoice_mode='CHEQUE' if t_tax > 0 else 'CASH',
                         billing_method='TEMPORARY',
-                        base_service_amount=t_sub,
-                        service_charges_amount=Decimal(str(t.get('total_service_charges') or 0)).quantize(Decimal('0.01')),
+                        base_service_amount=(t_sub - ts_sc_val).quantize(Decimal('0.01')) if t_sub >= ts_sc_val else t_sub,
+                        service_charges_amount=ts_sc_val,
                         crm_wht_rate=Decimal(str(t.get('wht_rate') or 0)).quantize(Decimal('0.01')),
                         crm_wht_basis=str(t.get('wht_basis') or 'INVOICE_AMOUNT').upper(),
                         crm_wht_amount=Decimal(str(t.get('wht_amount') or 0)).quantize(Decimal('0.01')),
@@ -2416,7 +2509,7 @@ class ClientInvoiceViewSet(TenantModelViewSet):
             base_sub = Decimal(str(matched['contract_monthly_rate'] or 0)).quantize(Decimal('0.01'))
             matched_for_write = matched
 
-        subtotal = (base_sub + food_all).quantize(Decimal('0.01'))
+        subtotal = (base_sub + total_sc + food_all).quantize(Decimal('0.01'))
 
         if is_cash:
             tax_rate = Decimal('0.00')
@@ -2746,7 +2839,53 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                     'has_explicit_tax': False,
                 })
 
-            # Service Charges are NOT added to Cheque Invoice lines/totals (Cheque Invoice = Base Sale + Food Allowance + Sales Tax)
+            # Append Location Service Charges Line(s) for Cheque Invoices
+            if not is_cash_mode:
+                sc_rate = Decimal(str(s_item.get('service_charges_per_guard') or 0)).quantize(Decimal('0.01'))
+                total_sc_val = Decimal(str(s_item.get('total_service_charges') or (sc_rate * Decimal(str(heads))))).quantize(Decimal('0.01'))
+                if sc_breakdown:
+                    for sb in sc_breakdown:
+                        sb_sub = Decimal(str(sb.get('line_subtotal') or 0)).quantize(Decimal('0.01'))
+                        if sb_sub <= 0:
+                            continue
+                        lines_list.append({
+                            'line_type': 'SERVICE_CHARGES',
+                            'description': sb.get('description') or f"Service Charges ({site_label})",
+                            'site': s_obj,
+                            'quantity': Decimal(str(sb.get('quantity') or 1)),
+                            'unit_rate': Decimal(str(sb.get('unit_rate') or sb_sub)),
+                            'line_subtotal': sb_sub,
+                            'tax_rate': Decimal('0.00'),
+                            'tax_amount': Decimal('0.00'),
+                            'total_amount': sb_sub,
+                            'tag': tag,
+                            'site_label': site_label,
+                            'contract_id': s_item.get('contract_id'),
+                            'has_explicit_tax': False,
+                        })
+                elif total_sc_val > 0:
+                    sc_qty = Decimal(str(heads if heads > 0 else 1))
+                    sc_unit = sc_rate if (heads > 0 and sc_rate > 0) else total_sc_val
+                    sc_desc = (
+                        f"Service Charges ({site_label}): {heads} Guards (at) Rs {sc_unit:,.0f} = Rs {total_sc_val:,.0f}"
+                        if (heads > 0 and sc_unit > 0)
+                        else f"Service Charges ({site_label})"
+                    )
+                    lines_list.append({
+                        'line_type': 'SERVICE_CHARGES',
+                        'description': sc_desc,
+                        'site': s_obj,
+                        'quantity': sc_qty,
+                        'unit_rate': sc_unit,
+                        'line_subtotal': total_sc_val,
+                        'tax_rate': Decimal('0.00'),
+                        'tax_amount': Decimal('0.00'),
+                        'total_amount': total_sc_val,
+                        'tag': tag,
+                        'site_label': site_label,
+                        'contract_id': s_item.get('contract_id'),
+                        'has_explicit_tax': False,
+                    })
             return lines_list
 
         def _parse_service_lines(s):
@@ -3433,7 +3572,7 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                         if it.get('contract_id') and not contract_id_hint:
                             contract_id_hint = it['contract_id']
 
-                    subtotal = (base_amt + food_amt).quantize(Decimal('0.01'))
+                    subtotal = (base_amt + sc_amt + food_amt).quantize(Decimal('0.01'))
                     if subtotal <= Decimal('0.00'):
                         continue
 
@@ -3503,7 +3642,7 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                         it_base = Decimal(str(it.get('attendance_monthly_amount' if billing_method == 'ATTENDANCE_RATE' else 'contract_monthly_rate') or 0)).quantize(Decimal('0.01'))
                         it_sc = Decimal('0.00') if is_cash else Decimal(str(it.get('total_service_charges') or 0)).quantize(Decimal('0.01'))
                         it_food = Decimal(str(it.get('food_allowance') or 0)).quantize(Decimal('0.01'))
-                        it_sub = (it_base + it_food).quantize(Decimal('0.01'))
+                        it_sub = (it_base + it_sc + it_food).quantize(Decimal('0.01'))
                         if it_sub <= Decimal('0.00'):
                             continue
                         it_tax = Decimal('0.00') if is_cash else Decimal(str(it.get('attendance_tax_amount' if billing_method == 'ATTENDANCE_RATE' else 'sales_tax_amount') or 0)).quantize(Decimal('0.01'))
@@ -4049,7 +4188,7 @@ class ClientInvoiceViewSet(TenantModelViewSet):
                         )).quantize(Decimal('0.01'))
                         tax_rate = Decimal(str(matched.get('nominal_tax_rate') or matched.get('tax_rate') or 0)).quantize(Decimal('0.01')) if tax_amt > 0 else Decimal('0.00')
 
-                    subtotal = (base_sub + food_all).quantize(Decimal('0.01'))
+                    subtotal = (base_sub + total_sc + food_all).quantize(Decimal('0.01'))
                     grand_total = (subtotal + tax_amt).quantize(Decimal('0.01'))
 
                     invoice.lines.filter(is_deleted=False).delete()

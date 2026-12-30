@@ -4207,6 +4207,7 @@ export interface SalarySheetItem {
   total_deductions: number | string;
   total_net_payable: number | string;
   total_paid: number | string;
+  crm_rules_snapshot?: Record<string, any>;
   notes: string;
   created_at: string;
   branding?: CompanyBrandingInfo;

@@ -306,9 +306,9 @@ class InvoiceGeneratorService:
             grand_out = (p1_net + p2_net_wages).quantize(Decimal('0.01'))
         else:
             # CHEQUE, TWO_PAGE_SUMMARY, COMPACT_SERVICES_PO
-            sub_out = base_total
+            sub_out = (base_total + sc_raw).quantize(Decimal('0.01'))
             tax_out = tax_amt
-            grand_out = (base_total + tax_amt).quantize(Decimal('0.01'))
+            grand_out = (sub_out + tax_out).quantize(Decimal('0.01'))
 
         result = {
             'format_mode': mode,
@@ -1021,7 +1021,78 @@ class InvoiceGeneratorService:
 
             final_display_tax_rate = sc_tax_rate if (total_service_charges > 0) else (nominal_tax_rate if nominal_tax_rate > 0 else effective_tax_rate)
 
-            # Service Charges are display-only in context.service_charges and MUST NOT be added into invoice subtotal/grand_total.
+            # Ensure Service Charges (strength * per_guard) is included in flat_lines for CHEQUE/tax invoices
+            sc_matching_lines = [
+                l for l in flat_lines
+                if l.get('line_type') == 'SERVICE_CHARGES' or 'service charges' in (l.get('description') or '').lower()
+            ]
+            site_sc_label = primary_site.name if primary_site else 'Location'
+            sc_desc_full = (
+                f"Service Charges ({site_sc_label}): {int(total_guard_qty)} Guards (at) Rs {sc_per_guard:,.0f} = Rs {total_service_charges:,.0f}"
+                if (sc_per_guard > 0 and total_guard_qty > 0)
+                else f"Service Charges ({site_sc_label})"
+            )
+            if not sc_matching_lines and total_service_charges > 0:
+                sc_qty_val = total_guard_qty if total_guard_qty > 0 else Decimal('1')
+                sc_rate_val = sc_per_guard if (sc_per_guard > 0 and total_guard_qty > 0) else total_service_charges
+                sc_dict = {
+                    'id': f"sc-{invoice.id}",
+                    'line_type': 'SERVICE_CHARGES',
+                    'line_type_display': 'Service Charges',
+                    'description': sc_desc_full,
+                    'site_name': primary_site.name if primary_site else 'General Site',
+                    'designation': None,
+                    'billing_unit': 'MONTHLY',
+                    'quantity': float(sc_qty_val),
+                    'unit_price': float(sc_rate_val),
+                    'unit_rate': float(sc_rate_val),
+                    'line_subtotal': float(total_service_charges),
+                    'subtotal': float(total_service_charges),
+                    'tax_rate': 0.0,
+                    'tax_amount': 0.0,
+                    'total_amount': float(total_service_charges),
+                }
+                flat_lines.append(sc_dict)
+                if invoice.status == ClientInvoiceStatus.DRAFT:
+                    try:
+                        ClientInvoiceLine.objects.create(
+                            company=company,
+                            invoice=invoice,
+                            line_type='SERVICE_CHARGES',
+                            description=sc_dict['description'],
+                            site=primary_site,
+                            quantity=sc_qty_val,
+                            unit_rate=sc_rate_val,
+                            line_subtotal=total_service_charges,
+                            tax_rate=Decimal('0.00'),
+                            tax_amount=Decimal('0.00'),
+                            total_amount=total_service_charges,
+                        )
+                    except Exception:
+                        pass
+            elif len(sc_matching_lines) == 1 and total_service_charges > 0 and Decimal(str(sc_matching_lines[0].get('line_subtotal') or 0)).quantize(Decimal('0.01')) != total_service_charges:
+                existing_sc_line = sc_matching_lines[0]
+                sc_qty_val = total_guard_qty if total_guard_qty > 0 else Decimal('1')
+                sc_rate_val = sc_per_guard if (sc_per_guard > 0 and total_guard_qty > 0) else total_service_charges
+                existing_sc_line['description'] = sc_desc_full
+                existing_sc_line['quantity'] = float(sc_qty_val)
+                existing_sc_line['unit_price'] = float(sc_rate_val)
+                existing_sc_line['unit_rate'] = float(sc_rate_val)
+                existing_sc_line['line_subtotal'] = float(total_service_charges)
+                existing_sc_line['subtotal'] = float(total_service_charges)
+                existing_sc_line['total_amount'] = float(total_service_charges)
+                if invoice.status == ClientInvoiceStatus.DRAFT:
+                    try:
+                        db_sc = invoice.lines.filter(is_deleted=False, line_type='SERVICE_CHARGES').first()
+                        if db_sc:
+                            db_sc.description = sc_desc_full
+                            db_sc.quantity = sc_qty_val
+                            db_sc.unit_rate = sc_rate_val
+                            db_sc.line_subtotal = total_service_charges
+                            db_sc.total_amount = total_service_charges
+                            db_sc.save(update_fields=['description', 'quantity', 'unit_rate', 'line_subtotal', 'total_amount', 'updated_at'])
+                    except Exception:
+                        pass
 
         # Ensure Food Allowance (strength * food_per_guard) is accurately represented in flat_lines
         existing_food_line = next(
@@ -1100,7 +1171,6 @@ class InvoiceGeneratorService:
 
         calc_subtotal = sum(
             Decimal(str(l['line_subtotal'])) for l in flat_lines
-            if l.get('line_type') != 'SERVICE_CHARGES' and 'service charges' not in (l.get('description') or '').lower()
         ).quantize(Decimal('0.01'))
         calc_tax = Decimal('0.00') if is_cash_mode else Decimal(str(invoice.tax_amount or 0)).quantize(Decimal('0.01'))
         calc_grand = (calc_subtotal + calc_tax).quantize(Decimal('0.01'))
@@ -1330,17 +1400,20 @@ class InvoiceGeneratorService:
 
         display_lines = [
             l for l in (context.get('lines') or [])
-            if l.get('line_type') != 'SERVICE_CHARGES'
-            and 'service charges' not in (l.get('description') or '').lower()
-            and not (
+            if not (
                 re.match(r'^CRM Retainer Security', str(l.get('description') or '').strip(), re.IGNORECASE)
                 and float(l.get('unit_rate') or 0) == 0
                 and float(l.get('line_subtotal') or 0) == 0
             )
         ]
-        subtotal = sum(Decimal(str(l.get('line_subtotal') or 0)) for l in display_lines).quantize(Decimal('0.01'))
+        has_sc_line_cp = any(
+            l.get('line_type') == 'SERVICE_CHARGES' or 'service charges' in (l.get('description') or '').lower()
+            for l in display_lines
+        )
+        sc_fallback_cp = Decimal('0.00') if has_sc_line_cp else Decimal(str(sc.get('amount') or 0)).quantize(Decimal('0.01'))
+        subtotal = (sum(Decimal(str(l.get('line_subtotal') or 0)) for l in display_lines) + sc_fallback_cp).quantize(Decimal('0.01'))
         if not display_lines:
-            subtotal = Decimal(str(context.get('subtotal') or 0)).quantize(Decimal('0.01'))
+            subtotal = (Decimal(str(context.get('subtotal') or 0)) + sc_fallback_cp).quantize(Decimal('0.01'))
         tax_amt = Decimal(str(context.get('tax_amount') or 0)).quantize(Decimal('0.01'))
         tax_rate = Decimal(str(sc.get('sales_tax_rate') or context.get('tax_rate') or 0))
         grand_total = (subtotal + tax_amt).quantize(Decimal('0.01'))
@@ -1369,12 +1442,22 @@ class InvoiceGeneratorService:
                 </tr>
                 """
 
+        if sc_fallback_cp > 0:
+            sc_sno_cp = (len(display_lines) + 1) if display_lines else 2
+            rows_html += f"""
+            <tr>
+                <td style="border: 1px solid #0f172a; padding: 7px 6px; text-align: center;">{esc(sc_sno_cp)}</td>
+                <td style="border: 1px solid #0f172a; padding: 7px 10px;">{esc(tpl.get('service_charges_label') or 'Service Charges')}</td>
+                <td style="border: 1px solid #0f172a; padding: 7px 10px; text-align: right;">{esc(f"{sc_fallback_cp:,.0f}")}</td>
+            </tr>
+            """
+
         tax_row = ""
         if tax_amt > 0 or tax_rate > 0:
             rate_int = int(tax_rate) if tax_rate == int(tax_rate) else None
             rate_lbl = f"{rate_int:02d}%" if (rate_int is not None and 0 < rate_int < 10) else f"{tax_rate:g}%"
             tax_desc = f"{tpl.get('sales_tax_label') or 'Add:Sales Tax on Service'} {rate_lbl}".strip()
-            tax_sno = len(display_lines) + 1 if display_lines else 2
+            tax_sno = (len(display_lines) if display_lines else 1) + (1 if sc_fallback_cp > 0 else 0) + 1
             tax_row = f"""
             <tr>
                 <td style="border: 1px solid #0f172a; padding: 7px 6px; text-align: center;">{esc(tax_sno)}</td>
@@ -2370,16 +2453,15 @@ class InvoiceGeneratorService:
             ) or Decimal('1')
 
         sc_amt = Decimal(str(sc.get('amount') or 0)).quantize(Decimal('0.01'))
-        if sc_amt > base_total:
-            sc_amt = Decimal('0.00')
         sc_per_guard = Decimal(str(sc.get('per_guard') or 0)).quantize(Decimal('0.01'))
         if sc_amt > 0 and sc_per_guard <= 0 and total_qty > 0:
             sc_per_guard = (sc_amt / total_qty).quantize(Decimal('0.01'))
 
-        salary_plus_allowance = (base_total - sc_amt).quantize(Decimal('0.01'))
+        salary_plus_allowance = base_total
+        subtotal_with_sc = (base_total + sc_amt).quantize(Decimal('0.01'))
         tax_amt = Decimal(str(context.get('tax_amount') or 0)).quantize(Decimal('0.01'))
         tax_rate = Decimal(str(sc.get('sales_tax_rate') or context.get('tax_rate') or 0))
-        grand_total = (base_total + tax_amt).quantize(Decimal('0.01'))
+        grand_total = (subtotal_with_sc + tax_amt).quantize(Decimal('0.01'))
 
         # Page 1 rows (rowSpan by location)
         p1_rows = ""
@@ -2594,7 +2676,7 @@ class InvoiceGeneratorService:
                             <td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td>
                             <td style="border: 1px solid #0f172a; padding: 5px 8px; text-align: center;">Total</td>
                             <td style="border: 1px solid #0f172a;"></td><td style="border: 1px solid #0f172a;"></td>
-                            <td style="border: 1px solid #0f172a; padding: 5px 8px; text-align: right;">{esc(f"{base_total:,.0f}")}</td>
+                            <td style="border: 1px solid #0f172a; padding: 5px 8px; text-align: right;">{esc(f"{subtotal_with_sc:,.0f}")}</td>
                         </tr>
                         {p2_tax_row}
                         <tr style="background: #d1d5db; height: 10px;">
@@ -3116,21 +3198,24 @@ class InvoiceGeneratorService:
         if existing_inv:
             return existing_inv
 
-        t_sub = (
+        base_sale = (
             Decimal(str(getattr(ts, 'total_manpower_cost', 0) or 0))
             + Decimal(str(getattr(ts, 'total_equipment_cost', 0) or 0))
         ).quantize(Decimal('0.01'))
         t_tax = Decimal(str(getattr(ts, 'tax_amount', 0) or 0)).quantize(Decimal('0.01'))
+        t_sc_total = Decimal(str(getattr(ts, 'total_service_charges', 0) or 0)).quantize(Decimal('0.01'))
+        is_cheque_ts = (t_tax > Decimal('0.00'))
+        t_sub = (base_sale + (t_sc_total if is_cheque_ts else Decimal('0.00'))).quantize(Decimal('0.01'))
         t_total = Decimal(str(getattr(ts, 'grand_total', 0) or 0)).quantize(Decimal('0.01'))
 
-        if t_sub <= Decimal('0.00') and t_total > Decimal('0.00'):
-            t_sub = (t_total - t_tax).quantize(Decimal('0.01'))
+        if base_sale <= Decimal('0.00') and t_total > Decimal('0.00'):
+            base_sale = (t_total - t_tax - (t_sc_total if is_cheque_ts else Decimal('0.00'))).quantize(Decimal('0.01'))
+            t_sub = (base_sale + (t_sc_total if is_cheque_ts else Decimal('0.00'))).quantize(Decimal('0.01'))
         if t_total <= Decimal('0.00'):
             t_total = (t_sub + t_tax).quantize(Decimal('0.01'))
         if t_total <= Decimal('0.00'):
             return None
 
-        t_sc_total = Decimal(str(getattr(ts, 'total_service_charges', 0) or 0)).quantize(Decimal('0.01'))
         t_wht_rate = Decimal(str(getattr(ts, 'withholding_tax_rate', 0) or 0)).quantize(Decimal('0.01'))
         t_wht_basis = str(getattr(ts, 'withholding_tax_basis', 'INVOICE_AMOUNT') or 'INVOICE_AMOUNT').upper()
         t_wht_amt = Decimal(str(getattr(ts, 'wht_amount', 0) or 0)).quantize(Decimal('0.01'))
@@ -3140,8 +3225,8 @@ class InvoiceGeneratorService:
             st_rate_val
             if (st_basis_val != 'MANUAL' and st_rate_val > Decimal('0.00'))
             else (
-                ((t_tax / t_sub) * Decimal('100.00')).quantize(Decimal('0.01'))
-                if (t_sub > Decimal('0.00') and t_tax > Decimal('0.00'))
+                ((t_tax / base_sale) * Decimal('100.00')).quantize(Decimal('0.01'))
+                if (base_sale > Decimal('0.00') and t_tax > Decimal('0.00'))
                 else Decimal('0.00')
             )
         )
@@ -3181,8 +3266,8 @@ class InvoiceGeneratorService:
             payment_terms='NET_15',
             invoice_mode=fmt_mode,
             billing_method='TEMPORARY',
-            base_service_amount=t_sub,
-            service_charges_amount=t_sc_total,
+            base_service_amount=base_sale,
+            service_charges_amount=t_sc_total if is_cheque_ts else Decimal('0.00'),
             crm_wht_rate=t_wht_rate,
             crm_wht_basis=t_wht_basis,
             crm_wht_amount=t_wht_amt,

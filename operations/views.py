@@ -2992,7 +2992,7 @@ class TemporaryServiceRequestViewSet(BaseSecurityOpsViewSet):
                     equip_tax += (base_ln * (Decimal(str(ln.tax_percent or 0)) / Decimal('100.00'))).quantize(Decimal('0.01'))
                 tax_amt = equip_tax.quantize(Decimal('0.01'))
 
-        grand_total = (base_sale + tax_amt).quantize(Decimal('0.01'))
+        grand_total = (base_sale + total_sc + tax_amt).quantize(Decimal('0.01'))
 
         wht_basis = str(getattr(ts, 'withholding_tax_basis', 'INVOICE_AMOUNT') or 'INVOICE_AMOUNT').upper()
         wht_rate = Decimal(str(getattr(ts, 'withholding_tax_rate', 0) or 0))

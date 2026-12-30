@@ -188,18 +188,19 @@ export const TwoPageSummaryInvoiceSheet: React.FC<TwoPageSummaryInvoiceSheetProp
 
   const scLinesSum = lines.filter((l) => isScLine(l)).reduce((acc, l) => acc + Number(l.line_subtotal || 0), 0);
   const rawScAmount = Number(sc.amount || 0) > 0 ? Number(sc.amount) : scLinesSum;
-  // Reconcile inside baseTotal so Salary+Allowance + Service Charges === baseTotal (no double-counting)
-  const scAmount = rawScAmount > 0 && rawScAmount <= baseTotal ? rawScAmount : 0;
+  // Base lines exclude SERVICE_CHARGES, so Salary+Allowance = baseTotal and Subtotal = baseTotal + scAmount (no double-counting)
+  const scAmount = rawScAmount > 0 ? rawScAmount : 0;
   const scPerGuard =
     scAmount > 0
       ? (Number(sc.per_guard || 0) > 0 ? Number(sc.per_guard) : (totalQty > 0 ? scAmount / totalQty : scAmount))
       : 0;
-  const salaryPlusAllowance = Math.max(0, baseTotal - scAmount);
+  const salaryPlusAllowance = baseTotal;
+  const subtotalWithSc = baseTotal + scAmount;
 
   const taxAmount = Number(inv.tax_amount ?? context.tax_amount ?? 0);
   const taxRate = Number(sc.sales_tax_rate > 0 ? sc.sales_tax_rate : (inv.tax_rate ?? context.tax_rate ?? 0));
   const taxRateLabel = taxRate > 0 ? `${taxRate % 1 === 0 ? taxRate.toFixed(0) : taxRate.toFixed(2)}%` : '';
-  const effectiveGrandTotal = baseTotal + taxAmount;
+  const effectiveGrandTotal = subtotalWithSc + taxAmount;
 
   const periodText =
     inv.period_start && inv.period_end
@@ -758,7 +759,7 @@ export const TwoPageSummaryInvoiceSheet: React.FC<TwoPageSummaryInvoiceSheetProp
               <td />
               <td />
               <td style={{ padding: '5px 8px', textAlign: 'right' }}>
-                <span style={NUM_FONT_STYLE}>{fmtMoney(baseTotal)}</span>
+                <span style={NUM_FONT_STYLE}>{fmtMoney(subtotalWithSc)}</span>
               </td>
             </tr>
 

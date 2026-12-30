@@ -133,11 +133,14 @@ export const CompactServicesPoInvoiceSheet: React.FC<CompactServicesPoInvoiceShe
     Number(l.unit_rate || 0) === 0 &&
     Number(l.line_subtotal || 0) === 0;
 
-  const serviceLines = lines.filter((l) => !isScLine(l) && !isZeroPlaceholder(l));
-  const subtotal =
+  const serviceLines = lines.filter((l) => !isZeroPlaceholder(l));
+  const baseSubtotal =
     serviceLines.length > 0
       ? serviceLines.reduce((acc, l) => acc + Number(l.line_subtotal || 0), 0)
       : Number(inv.subtotal ?? context.subtotal ?? 0);
+  const hasScLine = serviceLines.some((l) => isScLine(l));
+  const scFallbackAmt = !hasScLine && Number(sc.amount || 0) > 0 ? Number(sc.amount) : 0;
+  const subtotal = baseSubtotal + scFallbackAmt;
   const taxAmount = Number(inv.tax_amount ?? context.tax_amount ?? 0);
   const taxRate = Number(sc.sales_tax_rate > 0 ? sc.sales_tax_rate : (inv.tax_rate ?? context.tax_rate ?? 0));
   const rateLabel =
@@ -178,7 +181,7 @@ export const CompactServicesPoInvoiceSheet: React.FC<CompactServicesPoInvoiceShe
     return { headline: cleaned, detail: detailParts.join(' - ') };
   };
 
-  const taxSno = serviceLines.length > 0 ? serviceLines.length + 1 : 2;
+  const taxSno = (serviceLines.length > 0 ? serviceLines.length : 1) + (scFallbackAmt > 0 ? 1 : 0) + 1;
 
   return (
     <div
@@ -474,6 +477,21 @@ export const CompactServicesPoInvoiceSheet: React.FC<CompactServicesPoInvoiceShe
                 </tr>
               );
             })
+          )}
+
+          {/* Fallback Service Charges Row (if not already present as a line item) */}
+          {scFallbackAmt > 0 && (
+            <tr>
+              <td style={{ padding: '7px 6px', textAlign: 'center' }}>
+                <span style={NUM_FONT_STYLE}>{serviceLines.length + 1}</span>
+              </td>
+              <td style={{ padding: '7px 10px' }}>
+                {renderCleanNumbers(tpl.service_charges_label || 'Service Charges')}
+              </td>
+              <td style={{ padding: '7px 10px', textAlign: 'right' }}>
+                <span style={NUM_FONT_STYLE}>{fmtMoney(scFallbackAmt)}</span>
+              </td>
+            </tr>
           )}
 
           {/* Subtotal Row */}

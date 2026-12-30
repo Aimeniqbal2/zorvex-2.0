@@ -684,8 +684,8 @@ export const TemporaryServiceModal: React.FC<TemporaryServiceModalProps> = ({
         }
         salesTaxAmount = Math.round(salesTaxAmount * 100) / 100;
 
-        // Cheque Invoice Formula: Base Sale + Sales Tax (Service Charges NOT added to Invoice Amount)
-        const grandTotal = Math.round((baseSale + salesTaxAmount) * 100) / 100;
+        // Cheque Invoice Formula: Base Sale + Service Charges + Sales Tax
+        const grandTotal = Math.round((baseSale + totalServiceCharges + salesTaxAmount) * 100) / 100;
 
         // Withholding Tax (WHT) Engine (same as Fast Costing Grid)
         let whtAmount = 0;

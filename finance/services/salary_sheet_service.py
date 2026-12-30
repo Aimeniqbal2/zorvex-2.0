@@ -321,6 +321,241 @@ class SalarySheetService:
         return cleaned
 
     @classmethod
+    def _resolve_site_monthly_salary(
+        cls,
+        company,
+        site_id: Optional[str],
+        crm_entity_id: Optional[str],
+        site_name: str,
+        desig=None,
+        target_date: Optional[date] = None,
+        dep_monthly_salary: Optional[Decimal] = None,
+        cache: Optional[Dict[Any, Optional[Decimal]]] = None,
+    ) -> Optional[Decimal]:
+        """
+        Resolve the true monthly guard salary (e.g. PKR 43,000) for a worked location
+        without dividing/multiplying by custom range length.
+        Returns None if no explicit monthly salary is configured (no fake fallback).
+        """
+        from security_crm.models import LocationEffectiveRevision, ProposalServiceLine
+        from operations.models import SecurityPost
+
+        desig_id = str(getattr(desig, 'id', '') or '') if desig else ''
+        desig_name = (getattr(desig, 'name', '') or str(desig or '')).strip().lower() if desig else ''
+        nm_clean = (site_name or '').strip()
+        cache_key = (site_id or '', crm_entity_id or '', nm_clean.lower(), desig_id, target_date.isoformat() if target_date else '')
+        if cache is not None and cache_key in cache:
+            return cache[cache_key]
+
+        resolved: Optional[Decimal] = None
+
+        # 1. Date-effective CRM LocationEffectiveRevision snapshot
+        if nm_clean and crm_entity_id:
+            revs = list(
+                LocationEffectiveRevision.objects.filter(
+                    company=company,
+                    customer_id=crm_entity_id,
+                    location__name__iexact=nm_clean,
+                    is_deleted=False,
+                ).order_by('effective_from', 'revision_number', 'created_at')
+            )
+            if revs:
+                eff_dt = target_date or timezone.localdate()
+                chosen = None
+                for r in revs:
+                    if r.effective_from <= eff_dt:
+                        chosen = r
+                    else:
+                        break
+                if chosen is None:
+                    chosen = revs[0]
+                rev_lines = list(chosen.service_lines_snapshot or [])
+                if desig_name:
+                    for rl in rev_lines:
+                        st_name = str(rl.get('service_type_name') or '').lower()
+                        gs = Decimal(str(rl.get('guard_salary') or 0))
+                        if gs > Decimal('0') and (desig_name in st_name or st_name in desig_name):
+                            resolved = gs
+                            break
+                if resolved is None:
+                    for rl in rev_lines:
+                        gs = Decimal(str(rl.get('guard_salary') or 0))
+                        if gs > Decimal('0'):
+                            resolved = gs
+                            break
+
+        # 2. CRM ProposalServiceLine
+        if resolved is None and nm_clean:
+            lines = list(
+                ProposalServiceLine.objects.filter(
+                    company=company, location__name__iexact=nm_clean, is_deleted=False
+                ).select_related('service_type')
+            )
+            if not lines and crm_entity_id:
+                lines = list(
+                    ProposalServiceLine.objects.filter(
+                        company=company, location__customer_id=crm_entity_id, is_deleted=False
+                    ).select_related('service_type')
+                )
+            if desig_name and lines:
+                for l in lines:
+                    st_name = (l.service_type.name if l.service_type else '').lower()
+                    if (desig_name in st_name or st_name in desig_name) and l.guard_salary and l.guard_salary > Decimal('0'):
+                        resolved = Decimal(str(l.guard_salary))
+                        break
+            if resolved is None:
+                for l in lines:
+                    if l.guard_salary and l.guard_salary > Decimal('0'):
+                        resolved = Decimal(str(l.guard_salary))
+                        break
+
+        # 3. Operations SecurityPost monthly_pay_rate
+        if resolved is None and site_id:
+            posts = list(SecurityPost.objects.filter(site_id=site_id, is_active=True, is_deleted=False))
+            if desig_id:
+                p_match = next((p for p in posts if str(p.required_designation_id or '') == desig_id), None)
+                if p_match and p_match.monthly_pay_rate and p_match.monthly_pay_rate > Decimal('0'):
+                    resolved = Decimal(str(p_match.monthly_pay_rate))
+            if resolved is None and posts:
+                for p in posts:
+                    if p.monthly_pay_rate and p.monthly_pay_rate > Decimal('0'):
+                        resolved = Decimal(str(p.monthly_pay_rate))
+                        break
+
+        # 4. Deployment explicit location_monthly_salary
+        if resolved is None and dep_monthly_salary and dep_monthly_salary > Decimal('0'):
+            resolved = Decimal(str(dep_monthly_salary))
+
+        if cache is not None:
+            cache[cache_key] = resolved
+        return resolved
+
+    @classmethod
+    def get_employee_sheet_covered_ranges(
+        cls,
+        company,
+        employee_ids: List[str],
+        exclude_sheet_id: Optional[str] = None,
+        exclude_month: Optional[str] = None,
+    ) -> Dict[str, List[Dict[str, Any]]]:
+        """
+        Return every SalarySheetLine effective date range across ALL months for the given
+        employees. Uses crm_rules_snapshot['custom_date_ranges'][emp_id] when present,
+        otherwise falls back to the parent sheet's (period_start, period_end).
+        """
+        from finance.models import SalarySheetLine
+
+        out: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        if not employee_ids:
+            return out
+
+        qs = SalarySheetLine.objects.filter(
+            company=company,
+            employee_id__in=[str(x) for x in employee_ids],
+            is_deleted=False,
+            salary_sheet__is_deleted=False,
+        ).select_related('salary_sheet')
+        if exclude_sheet_id:
+            qs = qs.exclude(salary_sheet_id=exclude_sheet_id)
+        if exclude_month:
+            qs = qs.exclude(salary_sheet__month=exclude_month)
+
+        for ln in qs:
+            sh = ln.salary_sheet
+            if not sh:
+                continue
+            eid_str = str(ln.employee_id)
+            snap = sh.crm_rules_snapshot if isinstance(sh.crm_rules_snapshot, dict) else {}
+            c_map = snap.get('custom_date_ranges') if isinstance(snap.get('custom_date_ranges'), dict) else {}
+            c_meta = c_map.get(eid_str) if isinstance(c_map.get(eid_str), dict) else None
+            is_custom = False
+            r_start = sh.period_start
+            r_end = sh.period_end
+            if c_meta and c_meta.get('start') and c_meta.get('end'):
+                try:
+                    r_start = date.fromisoformat(str(c_meta['start'])[:10])
+                    r_end = date.fromisoformat(str(c_meta['end'])[:10])
+                    is_custom = True
+                except Exception:
+                    pass
+            if not r_start or not r_end:
+                continue
+            part_amt = Decimal(str(getattr(ln, 'partial_paid_amount', 0) or 0))
+            is_fnf = bool(getattr(ln, 'is_fnf_settled', False))
+            is_paid = (ln.payment_status == 'PAID') or is_fnf
+            is_partial = (not is_paid) and (part_amt > Decimal('0'))
+            out[eid_str].append({
+                'sheet_id': str(sh.id),
+                'sheet_number': sh.sheet_number,
+                'month': sh.month,
+                'start': r_start,
+                'end': r_end,
+                'is_custom_range': is_custom,
+                'payment_status': ln.payment_status,
+                'is_fnf_settled': is_fnf,
+                'partial_paid_amount': float(part_amt),
+                'is_paid_like': is_paid or is_partial,
+                'status_label': (
+                    'PAID (F&F)' if is_fnf
+                    else ('PAID' if is_paid else ('PARTIALLY PAID' if is_partial else 'GENERATED (UNPAID)'))
+                ),
+                'employee_name': ln.employee_name or '',
+                'oss_code': ln.oss_code or '',
+            })
+        return out
+
+    @classmethod
+    def assert_no_date_range_overlap(
+        cls,
+        company,
+        employee_ranges: Dict[str, Tuple[date, date]],
+        exclude_sheet_id: Optional[str] = None,
+        current_month: Optional[str] = None,
+        only_paid: bool = False,
+        emp_labels: Optional[Dict[str, str]] = None,
+    ) -> None:
+        """
+        Validate that none of the requested per-employee date ranges overlap an already
+        PAID, partially paid, F&F-settled, or (when only_paid=False) previously generated
+        SalarySheetLine in another month.
+        """
+        if not employee_ranges:
+            return
+
+        covered_map = cls.get_employee_sheet_covered_ranges(
+            company=company,
+            employee_ids=list(employee_ranges.keys()),
+            exclude_sheet_id=exclude_sheet_id,
+        )
+        conflicts: List[str] = []
+        for eid_str, (req_start, req_end) in employee_ranges.items():
+            for cov in covered_map.get(eid_str, []):
+                # Inside the same month, allow re-adjusting an UNPAID line's own date range
+                if current_month and cov['month'] == current_month and not cov['is_paid_like']:
+                    continue
+                if only_paid and not cov['is_paid_like']:
+                    continue
+                if cov['start'] <= req_end and req_start <= cov['end']:
+                    ov_start = max(cov['start'], req_start)
+                    ov_end = min(cov['end'], req_end)
+                    lbl = (emp_labels or {}).get(eid_str) or (
+                        f"{cov['employee_name']} ({cov['oss_code']})" if cov['oss_code'] else cov['employee_name'] or eid_str[:8]
+                    )
+                    conflicts.append(
+                        f"{lbl}: {ov_start.isoformat()} to {ov_end.isoformat()} is already {cov['status_label']} "
+                        f"on Sheet {cov['sheet_number']} ({cov['month']}, range {cov['start'].isoformat()} to {cov['end'].isoformat()})"
+                    )
+                    break  # One clear conflict per guard is enough
+
+        if conflicts:
+            sample = "; ".join(conflicts[:5])
+            more = f" (+{len(conflicts) - 5} more)" if len(conflicts) > 5 else ""
+            raise ValidationError(
+                f"Cannot use overlapping salary dates — {sample}{more}. "
+                f"Please select dates that do not overlap already generated or paid salary sheets."
+            )
+
+    @classmethod
     def _accumulate_duty_pay_rows(cls, dp_rows, emp_stats: Dict[str, Dict[str, Any]], emp_site_shifts: Dict[str, Dict[str, Dict[str, Any]]]) -> None:
         from operations.models import DutyType
         for dp in dp_rows:
@@ -333,6 +568,7 @@ class SalarySheetService:
                     'raw_ot_earnings': Decimal('0.00'),
                     'raw_duty_earnings': Decimal('0.00'),
                     'daily_rates': [],
+                    'monthly_rate_estimates': [],
                     'worked_locations': [],
                 }
                 emp_stats[eid] = st
@@ -341,6 +577,19 @@ class SalarySheetService:
             duty_type = str(dp['duty_type'] or '').upper().strip()
             amt = _q2(dp['payable_amount'])
             rate = _q2(dp['daily_payable_rate'])
+            dd = dp.get('duty_date')
+            if isinstance(dd, str) and len(dd) >= 10:
+                try:
+                    dd = date.fromisoformat(dd[:10])
+                except Exception:
+                    dd = None
+            dd_month_days = Decimal(calendar.monthrange(dd.year, dd.month)[1]) if dd else None
+
+            def _record_rate():
+                if rate > 0:
+                    st['daily_rates'].append(rate)
+                    if dd_month_days:
+                        st['monthly_rate_estimates'].append(rate * dd_month_days)
 
             site_id_str = str(dp['site_id']) if dp['site_id'] else ''
             site_name = (dp['site__name'] or '').strip()
@@ -361,8 +610,7 @@ class SalarySheetService:
                 st['raw_duty_earnings'] += rate if rate > 0 else amt
                 if rate > 0 and amt > rate:
                     st['raw_ot_earnings'] += (amt - rate)
-                if rate > 0:
-                    st['daily_rates'].append(rate)
+                _record_rate()
             elif att in cls.WORKED_WEEK_OFF_STATUSES:
                 reg_inc = Decimal('1')
                 ot_inc = Decimal('1')
@@ -373,14 +621,12 @@ class SalarySheetService:
                     st['raw_ot_earnings'] += (amt - rate)
                 else:
                     st['raw_duty_earnings'] += (amt if amt > Decimal('0') else (rate * Decimal('2.00')))
-                if rate > 0:
-                    st['daily_rates'].append(rate)
+                _record_rate()
             elif att in cls.GAZETTED_G0_STATUSES:
                 reg_inc = Decimal('1')
                 st['paid_shifts'] += Decimal('1')
                 st['raw_duty_earnings'] += (amt if amt > Decimal('0') else rate)
-                if rate > 0:
-                    st['daily_rates'].append(rate)
+                _record_rate()
             elif att in cls.GAZETTED_G1_STATUSES:
                 reg_inc = Decimal('1')
                 ot_inc = Decimal('1')
@@ -392,8 +638,7 @@ class SalarySheetService:
                 else:
                     st['raw_duty_earnings'] += rate
                     st['raw_ot_earnings'] += rate
-                if rate > 0:
-                    st['daily_rates'].append(rate)
+                _record_rate()
             elif att in cls.GAZETTED_G2_STATUSES:
                 reg_inc = Decimal('1')
                 ot_inc = Decimal('2')
@@ -405,20 +650,17 @@ class SalarySheetService:
                 else:
                     st['raw_duty_earnings'] += rate
                     st['raw_ot_earnings'] += (rate * Decimal('2.00'))
-                if rate > 0:
-                    st['daily_rates'].append(rate)
+                _record_rate()
             elif att in cls.WEEKLY_OFF_STATUSES:
                 reg_inc = Decimal('1')
                 st['paid_shifts'] += Decimal('1')
                 st['raw_duty_earnings'] += (amt if amt > Decimal('0') else rate)
-                if rate > 0:
-                    st['daily_rates'].append(rate)
+                _record_rate()
             elif att in cls.HALF_DAY_STATUSES:
                 reg_inc = Decimal('0.5')
                 st['paid_shifts'] += Decimal('0.5')
                 st['raw_duty_earnings'] += amt
-                if rate > 0:
-                    st['daily_rates'].append(rate)
+                _record_rate()
             elif att in cls.ABSENT_STATUSES:
                 # Absent / Unpaid leave: 0 paid shifts
                 pass
@@ -426,8 +668,7 @@ class SalarySheetService:
                 reg_inc = Decimal('1')
                 st['paid_shifts'] += Decimal('1')
                 st['raw_duty_earnings'] += amt
-                if rate > 0:
-                    st['daily_rates'].append(rate)
+                _record_rate()
 
             if site_name and (reg_inc > 0 or ot_inc > 0):
                 s_key = site_id_str or site_name.lower()
@@ -569,16 +810,18 @@ class SalarySheetService:
 
         # Fallback site assignments for employees without attendance sites
         deploy_site_by_emp = {}
-        for d_eid, d_sid, d_sname, d_cid in Deployment.objects.filter(
+        for d_eid, d_sid, d_sname, d_cid, d_msal in Deployment.objects.filter(
             company=company, is_deleted=False, status='ACTIVE', site__isnull=False
-        ).values_list('employee_id', 'site_id', 'site__name', 'site__crm_entity_id'):
+        ).values_list('employee_id', 'site_id', 'site__name', 'site__crm_entity_id', 'location_monthly_salary'):
             k = str(d_eid)
             if k not in deploy_site_by_emp and d_sname:
                 deploy_site_by_emp[k] = {
                     'site_id': str(d_sid),
                     'site_name': d_sname,
                     'crm_entity_id': str(d_cid or ''),
+                    'location_monthly_salary': d_msal,
                 }
+        site_monthly_salary_cache: Dict[Any, Optional[Decimal]] = {}
 
         all_emp_ids = list(set(emp_stats.keys()) | doc_charge_emp_ids | set(custom_ranges_by_emp.keys()))
         # Monthly Salary Sheet in Finance is strictly for Direct staff (Guards).
@@ -737,6 +980,7 @@ class SalarySheetService:
                 'raw_ot_earnings': Decimal('0.00'),
                 'raw_duty_earnings': Decimal('0.00'),
                 'daily_rates': [],
+                'monthly_rate_estimates': [],
             })
 
             paid_shifts = st['paid_shifts']
@@ -747,13 +991,6 @@ class SalarySheetService:
             emp_period_start = custom_rng[0] if custom_rng else period_start
             emp_period_end = custom_rng[1] if custom_rng else period_end
             emp_total_days = max(1, (emp_period_end - emp_period_start).days + 1) if custom_rng else days_in_month
-
-            # Basic Salary resolution
-            sa = sa_by_emp.get(eid)
-            basic_salary = _round_pkr(sa.base_salary) if (sa and sa.base_salary and sa.base_salary > 0) else Decimal('0')
-            if basic_salary <= 0 and st['daily_rates']:
-                avg_daily = sum(st['daily_rates']) / Decimal(len(st['daily_rates']))
-                basic_salary = _round_pkr(avg_daily * Decimal(emp_total_days))
 
             # Locations Worked & Location-Wise Costing Rules (EOBI / Admin / Insurance / Food Allowance)
             worked_sites = list(emp_site_shifts.get(eid, {}).values())
@@ -767,6 +1004,37 @@ class SalarySheetService:
                     'ot_shifts': Decimal('0'),
                 }]
 
+            sorted_worked_sites = sorted(worked_sites, key=lambda x: x['regular_shifts'] + x['ot_shifts'], reverse=True)
+
+            # Basic Salary resolution
+            sa = sa_by_emp.get(eid)
+            basic_salary = _round_pkr(sa.base_salary) if (sa and sa.base_salary and sa.base_salary > 0) else Decimal('0')
+            if has_custom_range and basic_salary <= 0:
+                # For custom date range guards, resolve TRUE monthly location salary first
+                # (never multiply a 31-day month's daily rate by a 30-day custom range!)
+                prim_ws = sorted_worked_sites[0] if sorted_worked_sites else None
+                dep_meta = deploy_site_by_emp.get(eid) or {}
+                dep_msal = dep_meta.get('location_monthly_salary')
+                if prim_ws:
+                    site_msal = cls._resolve_site_monthly_salary(
+                        company=company,
+                        site_id=prim_ws.get('site_id'),
+                        crm_entity_id=prim_ws.get('crm_entity_id'),
+                        site_name=prim_ws.get('site_name', ''),
+                        desig=emp.designation,
+                        target_date=emp_period_end,
+                        dep_monthly_salary=dep_msal,
+                        cache=site_monthly_salary_cache,
+                    )
+                    if site_msal and site_msal > 0:
+                        basic_salary = _round_pkr(site_msal)
+                if basic_salary <= 0 and st.get('monthly_rate_estimates'):
+                    avg_monthly = sum(st['monthly_rate_estimates']) / Decimal(len(st['monthly_rate_estimates']))
+                    basic_salary = _round_pkr(avg_monthly)
+            if basic_salary <= 0 and st['daily_rates']:
+                avg_daily = sum(st['daily_rates']) / Decimal(len(st['daily_rates']))
+                basic_salary = _round_pkr(avg_daily * Decimal(emp_total_days))
+
             eobi_enabled = False
             eobi_rate_val = crm_rules['eobi_rate']
             admin_enabled = False
@@ -778,8 +1046,6 @@ class SalarySheetService:
             loc_text_parts = []
             primary_site_id = None
             loc_food_allowance = Decimal('0')
-
-            sorted_worked_sites = sorted(worked_sites, key=lambda x: x['regular_shifts'] + x['ot_shifts'], reverse=True)
             for s_idx, ws in enumerate(sorted_worked_sites):
                 if s_idx == 0 and ws['site_id']:
                     primary_site_id = ws['site_id']
@@ -1096,12 +1362,37 @@ class SalarySheetService:
                 ).values_list('employee_id', flat=True)
             }
 
+        eligible_emps = [emp for emp in valid_emps if str(emp.id) not in paid_eids]
+        skipped_paid_count = len(valid_emps) - len(eligible_emps)
+
+        if not eligible_emps:
+            paid_names = ", ".join(
+                f"{f'{e.first_name} {e.last_name}'.strip()} ({getattr(e, 'display_code', None) or e.employee_code or str(e.id)[:6]})"
+                for e in valid_emps[:5]
+            )
+            sh_lbl = existing_sheet.sheet_number if existing_sheet else month
+            raise ValidationError(
+                f"Cannot change date range — salary is already PAID on Sheet {sh_lbl} ({month}) for: {paid_names}."
+            )
+
+        # Block setting a custom date range that overlaps ANY already PAID / partially paid /
+        # F&F settled salary sheet OR any previously generated salary sheet in another month.
+        emp_rng_map = {str(emp.id): (start_dt, end_dt) for emp in eligible_emps}
+        emp_lbl_map = {
+            str(emp.id): f"{f'{emp.first_name} {emp.last_name}'.strip()} ({getattr(emp, 'display_code', None) or emp.employee_code or str(emp.id)[:6]})"
+            for emp in eligible_emps
+        }
+        cls.assert_no_date_range_overlap(
+            company=company,
+            employee_ranges=emp_rng_map,
+            exclude_sheet_id=None,
+            current_month=month,
+            only_paid=False,
+            emp_labels=emp_lbl_map,
+        )
+
         updated_count = 0
-        skipped_paid_count = 0
-        for emp in valid_emps:
-            if str(emp.id) in paid_eids:
-                skipped_paid_count += 1
-                continue
+        for emp in eligible_emps:
             draft, _ = MonthlyPayrollDraftInput.objects.get_or_create(
                 company=company, employee=emp, month=month, defaults={'is_deleted': False}
             )
@@ -1433,6 +1724,21 @@ class SalarySheetService:
             for r in preview['rows']
             if r.get('has_custom_date_range') and r.get('custom_period_start') and r.get('custom_period_end')
         }
+        if custom_date_ranges_snap:
+            cls.assert_no_date_range_overlap(
+                company=company,
+                employee_ranges={
+                    eid: (date.fromisoformat(meta['start']), date.fromisoformat(meta['end']))
+                    for eid, meta in custom_date_ranges_snap.items()
+                },
+                current_month=selected_month,
+                only_paid=False,
+                emp_labels={
+                    str(r['employee_id']): f"{r.get('employee_name', '')} ({r.get('oss_code', '')})"
+                    for r in preview['rows']
+                    if str(r['employee_id']) in custom_date_ranges_snap
+                },
+            )
         rules_snap = dict(preview['crm_rules'] or {})
         if custom_date_ranges_snap:
             rules_snap['custom_date_ranges'] = custom_date_ranges_snap
@@ -1636,6 +1942,24 @@ class SalarySheetService:
             for r in preview['rows']
             if r.get('has_custom_date_range') and r.get('custom_period_start') and r.get('custom_period_end')
         }
+        unpaid_custom_ranges = {
+            eid: (date.fromisoformat(meta['start']), date.fromisoformat(meta['end']))
+            for eid, meta in upd_custom_ranges.items()
+            if eid not in paid_lines_by_emp
+        }
+        if unpaid_custom_ranges:
+            cls.assert_no_date_range_overlap(
+                company=company,
+                employee_ranges=unpaid_custom_ranges,
+                exclude_sheet_id=str(sheet.id),
+                current_month=sheet.month,
+                only_paid=False,
+                emp_labels={
+                    str(r['employee_id']): f"{r.get('employee_name', '')} ({r.get('oss_code', '')})"
+                    for r in preview['rows']
+                    if str(r['employee_id']) in unpaid_custom_ranges
+                },
+            )
         prev_rules_snap = sheet.crm_rules_snapshot if isinstance(sheet.crm_rules_snapshot, dict) else {}
         merged_rules_snap = dict(preview['crm_rules'] or {})
         merged_custom_ranges = {}
@@ -1890,6 +2214,32 @@ class SalarySheetService:
 
         if not payable_lines:
             raise ValidationError("No eligible unpaid, non-hold salary lines with positive net payable were found.")
+
+        # Block paying custom-range lines if those dates overlap any already-PAID sheet line
+        sheet_snap = sheet.crm_rules_snapshot if isinstance(sheet.crm_rules_snapshot, dict) else {}
+        sheet_custom_map = sheet_snap.get('custom_date_ranges') if isinstance(sheet_snap.get('custom_date_ranges'), dict) else {}
+        custom_pay_ranges: Dict[str, Tuple[date, date]] = {}
+        custom_pay_labels: Dict[str, str] = {}
+        for ln in payable_lines:
+            eid_s = str(ln.employee_id)
+            c_meta = sheet_custom_map.get(eid_s) if isinstance(sheet_custom_map.get(eid_s), dict) else None
+            if c_meta and c_meta.get('start') and c_meta.get('end'):
+                try:
+                    custom_pay_ranges[eid_s] = (
+                        date.fromisoformat(str(c_meta['start'])[:10]),
+                        date.fromisoformat(str(c_meta['end'])[:10]),
+                    )
+                    custom_pay_labels[eid_s] = f"{ln.employee_name} ({ln.oss_code})"
+                except Exception:
+                    pass
+        if custom_pay_ranges:
+            cls.assert_no_date_range_overlap(
+                company=company,
+                employee_ranges=custom_pay_ranges,
+                exclude_sheet_id=str(sheet.id),
+                only_paid=True,
+                emp_labels=custom_pay_labels,
+            )
 
         # Validate & calculate partial-day vs full-day disbursement
         pay_days_dec = Decimal(str(pay_days)).quantize(Decimal('0.01')) if pay_days not in (None, '') else None

@@ -252,8 +252,8 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             salesTax = monthlySale * (salesTaxRate / 100);
         }
 
-        // Col AI: Cheque Invoiced Amount = Monthly Sale + (Food Allowance * Strength) + Sales Tax (no Service Charges)
-        const invoiceAmount = monthlySale + totalFoodAllowance + salesTax;
+        // Col AI: Cheque Invoiced Amount = Monthly Sale + (Service Charges * Strength) + (Food Allowance * Strength) + Sales Tax
+        const invoiceAmount = monthlySale + totalServiceCharges + totalFoodAllowance + salesTax;
         // Cash Invoice Amount = Monthly Sale + (Food Allowance * Strength if any). No service charges, no sales tax.
         const cashInvoiceAmount = monthlySale + totalFoodAllowance;
 
@@ -1942,7 +1942,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                                             background: 'rgba(139, 92, 246, 0.06)',
                                             width: '140px',
                                             minWidth: '140px'
-                                        }} title="Cheque Invoice = Monthly Sale + (Strength × Food Allowance) + Sales Tax">
+                                        }} title="Cheque Invoice = Monthly Sale + (Strength × Service Charges) + (Strength × Food Allowance) + Sales Tax">
                                             PKR {Math.round(calc.invoiceAmount).toLocaleString()}
                                         </td>
 

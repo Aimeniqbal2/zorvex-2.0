@@ -57,6 +57,7 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
   const [savingDateRange, setSavingDateRange] = useState(false);
+  const [dateRangeError, setDateRangeError] = useState<string | null>(null);
 
   const [paymentModes, setPaymentModes] = useState<FinancePaymentMode[]>([]);
   const [showPaymentModesModal, setShowPaymentModesModal] = useState(false);
@@ -186,17 +187,21 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
       setCustomStartDate(preset.start || liveData.period_start);
       setCustomEndDate(preset.end || liveData.period_end);
     }
+    setDateRangeError(null);
     setShowDateRangeModal(true);
   };
 
   const handleApplyCustomDateRange = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!liveData || selectedBuilderEmpIds.length === 0) return;
+    setDateRangeError(null);
     if (!customStartDate || !customEndDate) {
+      setDateRangeError('Please select both Start Date and End Date.');
       useToastStore.getState().error('Please select both Start Date and End Date.');
       return;
     }
     if (customEndDate < customStartDate) {
+      setDateRangeError('End Date cannot be earlier than Start Date.');
       useToastStore.getState().error('End Date cannot be earlier than Start Date.');
       return;
     }
@@ -212,10 +217,13 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
         `Applied ${res.period_start} to ${res.period_end} (${res.days_in_range} days) for ${res.updated_count} guard(s).`
         + (res.skipped_paid_count > 0 ? ` (${res.skipped_paid_count} already PAID skipped)` : '')
       );
+      setDateRangeError(null);
       setShowDateRangeModal(false);
       await loadLivePreview(liveData.month);
     } catch (err: any) {
-      useToastStore.getState().error(err?.response?.data?.detail || 'Failed to apply custom date range.');
+      const msg = err?.response?.data?.detail || 'Failed to apply custom date range.';
+      setDateRangeError(msg);
+      useToastStore.getState().error(msg);
     } finally {
       setSavingDateRange(false);
     }
@@ -1563,7 +1571,21 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                           </td>
                           <td style={tdBase}>{ln.serial_no}</td>
                           <td style={{ ...tdBase, fontFamily: 'monospace', fontWeight: 700 }}>{ln.oss_code}</td>
-                          <td style={{ ...tdBase, textAlign: 'left', fontWeight: 600 }}>{ln.employee_name}</td>
+                          <td style={{ ...tdBase, textAlign: 'left', fontWeight: 600 }}>
+                            {ln.employee_name}
+                            {(() => {
+                              const cMeta = activeSheet.crm_rules_snapshot?.custom_date_ranges?.[ln.employee];
+                              if (cMeta?.start && cMeta?.end) {
+                                return (
+                                  <div style={{ fontSize: '9.5px', color: '#0f766e', fontWeight: 700, marginTop: '1px' }}>
+                                    <i className="bx bx-calendar" style={{ marginRight: '2px' }}></i>
+                                    {formatShortRangeDate(cMeta.start)} – {formatShortRangeDate(cMeta.end)} ({cMeta.days || ln.total_shifts}D)
+                                  </div>
+                                );
+                              }
+                              return null;
+                            })()}
+                          </td>
                           <td style={tdBase}>{fmtInt(ln.basic_salary)}</td>
                           <td style={tdBase}>{Number(ln.food_allowance) > 0 ? fmtInt(ln.food_allowance) : '-'}</td>
                           <td style={{ ...tdBase, fontWeight: 700 }}>{fmtInt(ln.total_salary)}</td>
@@ -1983,6 +2005,24 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
               >
                 Only the selected guard(s) will be calculated from their shifts, attendance, overtime, additions, deductions, and advances inside this date range. All other guards remain on the default full month ({liveData.period_start} to {liveData.period_end}).
               </div>
+
+              {dateRangeError && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    fontSize: '12px',
+                    color: '#b91c1c',
+                    fontWeight: 600,
+                    lineHeight: 1.45,
+                  }}
+                >
+                  <i className="bx bx-error-circle" style={{ marginRight: '6px', verticalAlign: 'middle' }}></i>
+                  {dateRangeError}
+                </div>
+              )}
 
               {/* Preview Selected Guards */}
               <div>

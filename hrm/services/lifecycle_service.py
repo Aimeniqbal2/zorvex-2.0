@@ -1664,19 +1664,62 @@ class LifecycleService:
         existing_fnf = fnf_qs.first()
         already_discharged = bool(existing_fnf) or employee.employment_status == 'DISCHARGED'
 
-        # Paid months vs Unpaid SalarySheetLines (strictly up to discharge month YYYY-MM)
+        # Load ALL SalarySheetLines (across all months) to detect custom date ranges cleanly
         discharge_ym = d.strftime('%Y-%m')
-        paid_sheet_months = set(
+        emp_id_str = str(employee.id)
+        all_emp_sheet_lines = list(
             SalarySheetLine.objects.filter(
-                company=employee.company, employee=employee, is_deleted=False, payment_status='PAID'
-            ).values_list('salary_sheet__month', flat=True)
-        )
-        unpaid_lines = list(
-            SalarySheetLine.objects.filter(
-                company=employee.company, employee=employee, is_deleted=False, payment_status='UNPAID',
-                salary_sheet__month__lte=discharge_ym,
+                company=employee.company, employee=employee, is_deleted=False,
+                salary_sheet__is_deleted=False,
             ).select_related('salary_sheet', 'primary_site')
         )
+
+        def _line_effective_range(ln):
+            sh = ln.salary_sheet
+            snap = sh.crm_rules_snapshot if (sh and isinstance(sh.crm_rules_snapshot, dict)) else {}
+            c_map = snap.get('custom_date_ranges') if isinstance(snap.get('custom_date_ranges'), dict) else {}
+            c_meta = c_map.get(emp_id_str) if isinstance(c_map.get(emp_id_str), dict) else None
+            if c_meta and c_meta.get('start') and c_meta.get('end'):
+                try:
+                    return (
+                        date.fromisoformat(str(c_meta['start'])[:10]),
+                        date.fromisoformat(str(c_meta['end'])[:10]),
+                        True,
+                    )
+                except Exception:
+                    pass
+            return (sh.period_start if sh else None, sh.period_end if sh else None, False)
+
+        has_any_custom_range = any(_line_effective_range(ln)[2] for ln in all_emp_sheet_lines)
+
+        paid_date_ranges = []
+        paid_sheet_months = set()
+        unpaid_lines = []
+        for ln in all_emp_sheet_lines:
+            bm_ln = ln.salary_sheet.month if ln.salary_sheet else ''
+            r_start, r_end, _is_cust = _line_effective_range(ln)
+            is_paid_ln = (ln.payment_status == 'PAID') or bool(getattr(ln, 'is_fnf_settled', False))
+            if is_paid_ln:
+                if bm_ln:
+                    paid_sheet_months.add(bm_ln)
+                if r_start and r_end:
+                    paid_date_ranges.append((r_start, r_end))
+            else:
+                if has_any_custom_range:
+                    if r_start and r_start <= d:
+                        unpaid_lines.append(ln)
+                else:
+                    if bm_ln and bm_ln <= discharge_ym:
+                        unpaid_lines.append(ln)
+
+        def _date_in_ranges(dt_val, rng_list):
+            if not dt_val or not rng_list:
+                return False
+            return any(rs <= dt_val <= re for rs, re in rng_list)
+
+        def _ranges_overlap(a_s, a_e, b_s, b_e):
+            return a_s <= b_e and b_s <= a_e
+
         # Check worked DailyDutyPay entries AFTER date_of_discharge for notification + exclusion
         OT_STATUSES = {'OVERTIME', 'O', 'OVERTIME_DOZING', 'OD'}
         PRESENT_PLUS_OT = {'PO', 'POD', 'WP', 'WORKED_WEEKLY_OFF', 'WORKED_OFF', 'GAZETTED_G1', 'G1'}
@@ -1724,30 +1767,62 @@ class LifecycleService:
         }
 
         unpaid_lines_by_month = {}
-        for ln in unpaid_lines:
-            bm_ln = ln.salary_sheet.month if ln.salary_sheet else ''
-            if not bm_ln:
-                continue
-            # If discharge-month SalarySheet includes post-discharge attendance, exclude full-month sheet line
-            # and fall back to DailyDutyPay(duty_date <= d) so post-discharge days are not paid.
-            if bm_ln == discharge_ym and bm_ln in post_months_map:
-                continue
-            unpaid_lines_by_month[bm_ln] = ln
+        covered_unpaid_ranges = []
+        included_unpaid_sheet_line_ids = []
+        if has_any_custom_range:
+            for ln in unpaid_lines:
+                bm_ln = ln.salary_sheet.month if ln.salary_sheet else ''
+                r_start, r_end, _is_cust = _line_effective_range(ln)
+                if not bm_ln or not r_start or not r_end:
+                    continue
+                # Include verbatim ONLY if the line's full effective range ends on/before discharge
+                # date AND does not overlap any already-PAID range. Otherwise DailyDutyPay calculates
+                # strictly the uncovered unpaid dates <= d.
+                if r_end <= d and not any(_ranges_overlap(r_start, r_end, ps, pe) for ps, pe in paid_date_ranges):
+                    unpaid_lines_by_month[bm_ln] = ln
+                    covered_unpaid_ranges.append((r_start, r_end))
+                    included_unpaid_sheet_line_ids.append(str(ln.id))
+        else:
+            for ln in unpaid_lines:
+                bm_ln = ln.salary_sheet.month if ln.salary_sheet else ''
+                if not bm_ln:
+                    continue
+                # If discharge-month SalarySheet includes post-discharge attendance, exclude full-month sheet line
+                # and fall back to DailyDutyPay(duty_date <= d) so post-discharge days are not paid.
+                if bm_ln == discharge_ym and bm_ln in post_months_map:
+                    continue
+                unpaid_lines_by_month[bm_ln] = ln
+                included_unpaid_sheet_line_ids.append(str(ln.id))
 
-        if rate_salary <= 0 and unpaid_lines:
-            rate_salary = _q2(unpaid_lines[0].basic_salary or unpaid_lines[0].total_salary)
+        if rate_salary <= 0 and (unpaid_lines or all_emp_sheet_lines):
+            src_ln = unpaid_lines[0] if unpaid_lines else all_emp_sheet_lines[0]
+            rate_salary = _q2(src_ln.basic_salary or src_ln.total_salary)
 
-        # Duty days from DailyDutyPay up to date_of_discharge for any unpaid month
+        # Duty days from DailyDutyPay up to date_of_discharge for any unpaid month/date
         dp_months = set()
-        for dt in DailyDutyPay.objects.filter(
-            company=employee.company, employee=employee, is_deleted=False, duty_date__lte=d
-        ).dates('duty_date', 'month'):
-            m_str = dt.strftime('%Y-%m')
-            if m_str not in paid_sheet_months:
+        uncovered_dp_by_month = {}
+        if has_any_custom_range:
+            all_excl_ranges = paid_date_ranges + covered_unpaid_ranges
+            for dp_obj in DailyDutyPay.objects.filter(
+                company=employee.company, employee=employee, is_deleted=False, duty_date__lte=d
+            ).select_related('site').order_by('duty_date'):
+                if _date_in_ranges(dp_obj.duty_date, all_excl_ranges):
+                    continue
+                m_str = dp_obj.duty_date.strftime('%Y-%m')
                 dp_months.add(m_str)
-        for m_str in unpaid_lines_by_month.keys():
-            if m_str not in paid_sheet_months:
+                uncovered_dp_by_month.setdefault(m_str, []).append(dp_obj)
+            for m_str in unpaid_lines_by_month.keys():
                 dp_months.add(m_str)
+        else:
+            for dt in DailyDutyPay.objects.filter(
+                company=employee.company, employee=employee, is_deleted=False, duty_date__lte=d
+            ).dates('duty_date', 'month'):
+                m_str = dt.strftime('%Y-%m')
+                if m_str not in paid_sheet_months:
+                    dp_months.add(m_str)
+            for m_str in unpaid_lines_by_month.keys():
+                if m_str not in paid_sheet_months:
+                    dp_months.add(m_str)
 
         present_days_total = Decimal('0.00')
         calculated_salary_total = Decimal('0.00')
@@ -1808,9 +1883,13 @@ class LifecycleService:
                 other_ded_total += oth_m
                 sheet_adv_total += adv_m
                 rem_net_ln = max(Decimal('0.00'), _q2(ln.net_salary_payable) - part_paid_a)
+                ln_rs, ln_re, ln_is_cust = _line_effective_range(ln)
                 unpaid_months_breakdown.append({
                     'month': bm,
                     'source': 'SALARY_SHEET',
+                    'period_start': ln_rs.isoformat() if ln_rs else None,
+                    'period_end': ln_re.isoformat() if ln_re else None,
+                    'is_custom_date_range': ln_is_cust,
                     'present_days': float(p_days),
                     'salary': float(calc_sal),
                     'ot_amount': float(ot_amt),
@@ -1821,15 +1900,26 @@ class LifecycleService:
                     'is_on_hold': bool(ln.is_stop_payment),
                     'hold_reason': ln.stop_payment_reason or '',
                 })
-            else:
+
+            # For custom-range guards, also evaluate any genuinely UNCOVERED DailyDutyPay tail
+            # dates in this calendar month even if `ln` already covered an earlier custom cycle!
+            if (not ln) or (has_any_custom_range and uncovered_dp_by_month.get(bm)):
                 yr_i, mo_i = map(int, bm.split('-'))
                 days_in_m = calendar.monthrange(yr_i, mo_i)[1]
-                m_start = date(yr_i, mo_i, 1)
-                m_end = min(d, date(yr_i, mo_i, days_in_m))
-                dp_rows = list(DailyDutyPay.objects.filter(
-                    company=employee.company, employee=employee,
-                    duty_date__gte=m_start, duty_date__lte=m_end, is_deleted=False
-                ).select_related('site'))
+                if has_any_custom_range:
+                    dp_rows = uncovered_dp_by_month.get(bm, [])
+                    if not dp_rows:
+                        continue
+                    m_start = min(dp.duty_date for dp in dp_rows)
+                    m_end = max(dp.duty_date for dp in dp_rows)
+                else:
+                    m_start = date(yr_i, mo_i, 1)
+                    m_end = min(d, date(yr_i, mo_i, days_in_m))
+                    dp_rows = list(DailyDutyPay.objects.filter(
+                        company=employee.company, employee=employee,
+                        duty_date__gte=m_start, duty_date__lte=m_end, is_deleted=False
+                    ).select_related('site'))
+                month_already_charged_sheet = bool(has_any_custom_range and (ln is not None or bm in paid_sheet_months))
                 p_days = Decimal('0.00')
                 calc_sal = Decimal('0.00')
                 ot_sh = Decimal('0.00')
@@ -2041,13 +2131,13 @@ class LifecycleService:
                     else:
                         m_oth += _q2(ded.amount)
 
-                if draft_in and draft_in.fine_amount:
+                if (not month_already_charged_sheet) and draft_in and draft_in.fine_amount:
                     m_fine += _q2(draft_in.fine_amount)
 
-                # Statutory / CRM Location Deductions (matching SalarySheetService)
-                m_eobi = _round_pkr(eobi_rate_val) if (eobi_enabled and p_days > 0) else Decimal('0.00')
-                m_admin = _round_pkr(m_total_sal * admin_pct_val / Decimal('100')) if (admin_enabled and p_days > 0 and m_total_sal > 0) else Decimal('0.00')
-                m_ins = _round_pkr(m_total_sal * insurance_pct_val / Decimal('100')) if (insurance_enabled and p_days > 0 and m_total_sal > 0) else Decimal('0.00')
+                # Statutory / CRM Location Deductions (matching SalarySheetService; avoid double-charging tail days)
+                m_eobi = Decimal('0.00') if month_already_charged_sheet else (_round_pkr(eobi_rate_val) if (eobi_enabled and p_days > 0) else Decimal('0.00'))
+                m_admin = Decimal('0.00') if month_already_charged_sheet else (_round_pkr(m_total_sal * admin_pct_val / Decimal('100')) if (admin_enabled and p_days > 0 and m_total_sal > 0) else Decimal('0.00'))
+                m_ins = Decimal('0.00') if month_already_charged_sheet else (_round_pkr(m_total_sal * insurance_pct_val / Decimal('100')) if (insurance_enabled and p_days > 0 and m_total_sal > 0) else Decimal('0.00'))
 
                 present_days_total += p_days
                 calculated_salary_total += calc_sal
@@ -2068,6 +2158,9 @@ class LifecycleService:
                     unpaid_months_breakdown.append({
                         'month': bm,
                         'source': 'ATTENDANCE_LIVE',
+                        'period_start': m_start.isoformat() if m_start else None,
+                        'period_end': m_end.isoformat() if m_end else None,
+                        'is_custom_date_range': bool(has_any_custom_range),
                         'present_days': float(p_days),
                         'salary': float(calc_sal),
                         'ot_amount': float(ot_amt),
@@ -2137,6 +2230,9 @@ class LifecycleService:
             'unpaid_salary_sheets': [
                 {
                     'month': ln.salary_sheet.month if ln.salary_sheet else '',
+                    'period_start': _line_effective_range(ln)[0].isoformat() if _line_effective_range(ln)[0] else None,
+                    'period_end': _line_effective_range(ln)[1].isoformat() if _line_effective_range(ln)[1] else None,
+                    'is_custom_date_range': _line_effective_range(ln)[2],
                     'net_salary': float(ln.net_salary_payable or 0),
                     'is_on_hold': bool(ln.is_stop_payment),
                     'hold_reason': ln.stop_payment_reason or '',
@@ -2144,6 +2240,8 @@ class LifecycleService:
                 for ln in unpaid_lines
             ],
             'unpaid_months_breakdown': unpaid_months_breakdown,
+            'included_unpaid_sheet_line_ids': included_unpaid_sheet_line_ids,
+            'has_custom_date_range_history': has_any_custom_range,
             'post_discharge_warning': post_discharge_warning,
             'outstanding_advance_balance': float(advance_deduction),
             'calculation': {
@@ -2378,15 +2476,24 @@ class LifecycleService:
                 processed_at=timezone.now(),
             )
 
-            # 3. Settle unpaid SalarySheetLines (strictly within settled_months <= discharge_date)
+            # 3. Settle unpaid SalarySheetLines (strictly within settled_months <= discharge_date,
+            #    and for custom date range guards strictly only the exact lines covered in preview)
             #    and unpaid PayrollEmployeeFinanceSnapshots so Finance stays 100% synced.
             now_ts = timezone.now()
             from finance.models import PayrollEmployeeFinanceSnapshot
-            unpaid_lines_qs = SalarySheetLine.objects.filter(
-                company=employee.company, employee=employee, is_deleted=False,
-                payment_status='UNPAID', is_stop_payment=False,
-                salary_sheet__month__in=settled_months,
-            ).select_related('salary_sheet')
+            if preview.get('has_custom_date_range_history'):
+                incl_ids = preview.get('included_unpaid_sheet_line_ids') or []
+                unpaid_lines_qs = SalarySheetLine.objects.filter(
+                    company=employee.company, employee=employee, is_deleted=False,
+                    payment_status='UNPAID', is_stop_payment=False,
+                    id__in=incl_ids,
+                ).select_related('salary_sheet') if incl_ids else SalarySheetLine.objects.none()
+            else:
+                unpaid_lines_qs = SalarySheetLine.objects.filter(
+                    company=employee.company, employee=employee, is_deleted=False,
+                    payment_status='UNPAID', is_stop_payment=False,
+                    salary_sheet__month__in=settled_months,
+                ).select_related('salary_sheet')
             touched_sheets = set()
             for ln in unpaid_lines_qs:
                 pre_undo_snapshot['settled_salary_line_ids'].append(str(ln.id))

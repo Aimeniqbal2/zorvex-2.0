@@ -367,7 +367,7 @@ export const InvoiceDocumentSheet: React.FC<InvoiceDocumentSheetProps> = ({
   const effectiveGrandTotal =
     mode === 'CASH' && modeOverride === 'CASH' && lines.length > 0
       ? [...staffLines, ...foodLines].reduce((acc, l) => acc + Number(l.line_subtotal || 0), 0) + (showExtraFood ? foodAllowanceVal : 0)
-      : Math.max(0, grandTotal - scLinesSum);
+      : grandTotal;
 
   const displayTaxRate =
     sc.sales_tax_rate > 0
