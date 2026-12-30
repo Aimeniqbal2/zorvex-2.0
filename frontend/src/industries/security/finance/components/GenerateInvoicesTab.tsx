@@ -118,7 +118,7 @@ export const GenerateInvoicesTab: React.FC<GenerateInvoicesTabProps> = ({ onGene
         }
       }
 
-      const subtotal = baseAmount + foodAllowance;
+      const subtotal = baseAmount + (isCash ? 0 : serviceCharges) + foodAllowance;
       if (subtotal <= 0 && shifts <= 0) return null;
 
       const grandTotal = subtotal + salesTax;
