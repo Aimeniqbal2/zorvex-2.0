@@ -321,6 +321,132 @@ class SalarySheetService:
         return cleaned
 
     @classmethod
+    def _extract_guard_background(cls, text: str) -> Optional[str]:
+        """Detect explicit EX_ARMY vs CIVILIAN qualifier in a designation/service-line/post label."""
+        s = (text or '').lower().replace('_', ' ').replace('-', ' ')
+        tokens = set(s.split())
+        if (
+            'ex army' in s
+            or 'exarmy' in s
+            or 'retired' in tokens
+            or 'retd' in tokens
+            or 'ssg' in tokens
+            or 'military' in tokens
+            or 'army' in tokens
+        ):
+            return 'EX_ARMY'
+        if 'civil' in tokens or 'civilian' in tokens or 'civ' in tokens:
+            return 'CIVILIAN'
+        return None
+
+    @classmethod
+    def _extract_guard_role(cls, text: str) -> Optional[str]:
+        """Normalize primary security role family so Guard never matches Supervisor/CPO/etc."""
+        s = (text or '').lower().replace('_', ' ').replace('-', ' ').replace('.', ' ')
+        s = ' '.join(s.split())
+        if 'sr supervisor' in s or 'senior supervisor' in s:
+            return 'SR_SUPERVISOR'
+        if 'supervisor' in s or 'sup' in s.split():
+            return 'SUPERVISOR'
+        if 'head guard' in s or 'hd gd' in s:
+            return 'HEAD_GUARD'
+        if 'lady' in s or 'searcher' in s:
+            return 'LADY_SEARCHER'
+        if 'cctv' in s:
+            return 'CCTV'
+        if 'cpo' in s or 'close protection' in s:
+            return 'CPO'
+        if 'driver' in s or 'dvr' in s.split():
+            return 'DRIVER'
+        if 'gunman' in s or 'armed guard' in s:
+            return 'ARMED_GUARD'
+        if 'guard' in s or 'gd' in s.split():
+            return 'GUARD'
+        return None
+
+    @classmethod
+    def _pick_best_matching_salary_line(
+        cls,
+        candidates: List[Tuple[str, Decimal]],
+        desig_name: str = '',
+        background_type: Optional[str] = None,
+        post_name: str = '',
+    ) -> Optional[Decimal]:
+        """
+        Select the single best-matching monthly guard salary from (label, salary) pairs.
+        Enforces worked position/role AND Civil vs Ex-Army distinction.
+        Never blindly grabs row[0] when multiple distinct salary rates exist.
+        """
+        valid = [(str(lbl or '').strip(), _q2(sal)) for lbl, sal in candidates if sal and _q2(sal) > Decimal('0')]
+        if not valid:
+            return None
+
+        # If every configured line has the exact same positive salary, no ambiguity exists.
+        unique_salaries = {sal for _, sal in valid}
+        if len(unique_salaries) == 1:
+            return next(iter(unique_salaries))
+
+        # Worked designation/post qualifier takes precedence over employee's default background_type
+        target_bg = (
+            cls._extract_guard_background(desig_name)
+            or cls._extract_guard_background(post_name)
+            or (str(background_type).upper().strip() if background_type else None)
+        )
+        if target_bg not in ('CIVILIAN', 'EX_ARMY'):
+            target_bg = None
+
+        target_role = cls._extract_guard_role(desig_name) or cls._extract_guard_role(post_name)
+        dn_norm = ' '.join((desig_name or '').lower().replace('-', ' ').replace('_', ' ').split())
+        pn_norm = ' '.join((post_name or '').lower().replace('-', ' ').replace('_', ' ').split())
+        dn_tokens = {t for t in dn_norm.replace('(', ' ').replace(')', ' ').split() if len(t) > 1}
+        pn_tokens = {t for t in pn_norm.replace('(', ' ').replace(')', ' ').split() if len(t) > 1}
+
+        best_score = 0
+        best_sal: Optional[Decimal] = None
+        tied = False
+
+        for lbl, sal in valid:
+            lbl_norm = ' '.join(lbl.lower().replace('-', ' ').replace('_', ' ').split())
+            lbl_bg = cls._extract_guard_background(lbl)
+            lbl_role = cls._extract_guard_role(lbl)
+
+            # Hard reject conflicting Civil vs Ex-Army
+            if target_bg and lbl_bg and target_bg != lbl_bg:
+                continue
+            # Hard reject conflicting role family (e.g. Guard must not match Supervisor)
+            if target_role and lbl_role and target_role != lbl_role:
+                continue
+
+            score = 0
+            if dn_norm and lbl_norm == dn_norm:
+                score += 100
+            if target_bg and lbl_bg == target_bg:
+                score += 50
+            if target_role and lbl_role == target_role:
+                score += 30
+            if pn_norm and lbl_norm == pn_norm:
+                score += 40
+            elif dn_norm and (dn_norm in lbl_norm or lbl_norm in dn_norm):
+                score += 10
+
+            lbl_tokens = {t for t in lbl_norm.replace('(', ' ').replace(')', ' ').split() if len(t) > 1}
+            if dn_tokens:
+                score += len(dn_tokens & lbl_tokens) * 5
+            if pn_tokens:
+                score += len(pn_tokens & lbl_tokens) * 4
+
+            if score > best_score:
+                best_score = score
+                best_sal = sal
+                tied = False
+            elif score == best_score and score > 0 and best_sal != sal:
+                tied = True
+
+        if best_score > 0 and not tied:
+            return best_sal
+        return None
+
+    @classmethod
     def _resolve_site_monthly_salary(
         cls,
         company,
@@ -328,29 +454,65 @@ class SalarySheetService:
         crm_entity_id: Optional[str],
         site_name: str,
         desig=None,
+        post_id: Optional[str] = None,
+        post_name: str = '',
+        background_type: Optional[str] = None,
         target_date: Optional[date] = None,
         dep_monthly_salary: Optional[Decimal] = None,
         cache: Optional[Dict[Any, Optional[Decimal]]] = None,
     ) -> Optional[Decimal]:
         """
-        Resolve the true monthly guard salary (e.g. PKR 43,000) for a worked location
-        without dividing/multiplying by custom range length.
-        Returns None if no explicit monthly salary is configured (no fake fallback).
+        Resolve the true monthly guard salary (e.g. PKR 43,000 for Civil vs PKR 48,000 for Ex-Army)
+        strictly matching the guard's worked position/post and Civil/Ex-Army category.
+        Returns None when ambiguous rather than guessing row[0].
         """
         from security_crm.models import LocationEffectiveRevision, ProposalServiceLine
         from operations.models import SecurityPost
 
         desig_id = str(getattr(desig, 'id', '') or '') if desig else ''
-        desig_name = (getattr(desig, 'name', '') or str(desig or '')).strip().lower() if desig else ''
+        desig_name = (getattr(desig, 'name', '') or str(desig or '')).strip() if desig else ''
+        bg_norm = (
+            cls._extract_guard_background(desig_name)
+            or cls._extract_guard_background(post_name)
+            or (str(background_type).upper().strip() if background_type else '')
+        )
         nm_clean = (site_name or '').strip()
-        cache_key = (site_id or '', crm_entity_id or '', nm_clean.lower(), desig_id, target_date.isoformat() if target_date else '')
+        cache_key = (
+            site_id or '',
+            crm_entity_id or '',
+            nm_clean.lower(),
+            desig_id,
+            desig_name.lower(),
+            post_id or '',
+            (post_name or '').strip().lower(),
+            bg_norm,
+            target_date.isoformat() if target_date else '',
+            str(dep_monthly_salary or ''),
+        )
         if cache is not None and cache_key in cache:
             return cache[cache_key]
 
         resolved: Optional[Decimal] = None
 
-        # 1. Date-effective CRM LocationEffectiveRevision snapshot
-        if nm_clean and crm_entity_id:
+        # 0. Exact worked SecurityPost monthly_pay_rate (highest fidelity for position worked)
+        if post_id:
+            worked_post = SecurityPost.objects.filter(
+                id=post_id, company=company, is_deleted=False
+            ).select_related('required_designation').first()
+            if worked_post:
+                if not post_name:
+                    post_name = worked_post.post_name or ''
+                if not desig_name and worked_post.required_designation:
+                    desig_name = worked_post.required_designation.name or ''
+                if worked_post.monthly_pay_rate and worked_post.monthly_pay_rate > Decimal('0'):
+                    resolved = Decimal(str(worked_post.monthly_pay_rate))
+
+        # 1. Explicit Deployment location_monthly_salary (for the worked deployment)
+        if resolved is None and dep_monthly_salary and Decimal(str(dep_monthly_salary)) > Decimal('0'):
+            resolved = Decimal(str(dep_monthly_salary))
+
+        # 2. Date-effective CRM LocationEffectiveRevision snapshot (strict role + Civil/Ex-Army match)
+        if resolved is None and nm_clean and crm_entity_id:
             revs = list(
                 LocationEffectiveRevision.objects.filter(
                     company=company,
@@ -369,22 +531,19 @@ class SalarySheetService:
                         break
                 if chosen is None:
                     chosen = revs[0]
-                rev_lines = list(chosen.service_lines_snapshot or [])
-                if desig_name:
-                    for rl in rev_lines:
-                        st_name = str(rl.get('service_type_name') or '').lower()
-                        gs = Decimal(str(rl.get('guard_salary') or 0))
-                        if gs > Decimal('0') and (desig_name in st_name or st_name in desig_name):
-                            resolved = gs
-                            break
-                if resolved is None:
-                    for rl in rev_lines:
-                        gs = Decimal(str(rl.get('guard_salary') or 0))
-                        if gs > Decimal('0'):
-                            resolved = gs
-                            break
+                rev_candidates = [
+                    (str(rl.get('service_type_name') or ''), Decimal(str(rl.get('guard_salary') or 0)))
+                    for rl in (chosen.service_lines_snapshot or [])
+                    if Decimal(str(rl.get('guard_salary') or 0)) > Decimal('0')
+                ]
+                resolved = cls._pick_best_matching_salary_line(
+                    rev_candidates,
+                    desig_name=desig_name,
+                    background_type=bg_norm,
+                    post_name=post_name,
+                )
 
-        # 2. CRM ProposalServiceLine
+        # 3. CRM ProposalServiceLine (strict role + Civil/Ex-Army match)
         if resolved is None and nm_clean:
             lines = list(
                 ProposalServiceLine.objects.filter(
@@ -397,34 +556,42 @@ class SalarySheetService:
                         company=company, location__customer_id=crm_entity_id, is_deleted=False
                     ).select_related('service_type')
                 )
-            if desig_name and lines:
-                for l in lines:
-                    st_name = (l.service_type.name if l.service_type else '').lower()
-                    if (desig_name in st_name or st_name in desig_name) and l.guard_salary and l.guard_salary > Decimal('0'):
-                        resolved = Decimal(str(l.guard_salary))
-                        break
-            if resolved is None:
-                for l in lines:
-                    if l.guard_salary and l.guard_salary > Decimal('0'):
-                        resolved = Decimal(str(l.guard_salary))
-                        break
+            line_candidates = [
+                (
+                    f"{l.service_type.name if l.service_type else ''} {getattr(l, 'weapon_type', '') or ''}".strip(),
+                    Decimal(str(l.guard_salary or 0)),
+                )
+                for l in lines
+                if l.guard_salary and l.guard_salary > Decimal('0')
+            ]
+            resolved = cls._pick_best_matching_salary_line(
+                line_candidates,
+                desig_name=desig_name,
+                background_type=bg_norm,
+                post_name=post_name,
+            )
 
-        # 3. Operations SecurityPost monthly_pay_rate
+        # 4. Operations SecurityPost monthly_pay_rate (exact designation/post/background match only)
         if resolved is None and site_id:
-            posts = list(SecurityPost.objects.filter(site_id=site_id, is_active=True, is_deleted=False))
-            if desig_id:
-                p_match = next((p for p in posts if str(p.required_designation_id or '') == desig_id), None)
-                if p_match and p_match.monthly_pay_rate and p_match.monthly_pay_rate > Decimal('0'):
-                    resolved = Decimal(str(p_match.monthly_pay_rate))
-            if resolved is None and posts:
-                for p in posts:
-                    if p.monthly_pay_rate and p.monthly_pay_rate > Decimal('0'):
-                        resolved = Decimal(str(p.monthly_pay_rate))
-                        break
-
-        # 4. Deployment explicit location_monthly_salary
-        if resolved is None and dep_monthly_salary and dep_monthly_salary > Decimal('0'):
-            resolved = Decimal(str(dep_monthly_salary))
+            posts = list(
+                SecurityPost.objects.filter(
+                    site_id=site_id, is_active=True, is_deleted=False
+                ).select_related('required_designation')
+            )
+            post_candidates = [
+                (
+                    f"{p.post_name or ''} {p.required_designation.name if p.required_designation else ''}".strip(),
+                    Decimal(str(p.monthly_pay_rate or 0)),
+                )
+                for p in posts
+                if p.monthly_pay_rate and p.monthly_pay_rate > Decimal('0')
+            ]
+            resolved = cls._pick_best_matching_salary_line(
+                post_candidates,
+                desig_name=desig_name,
+                background_type=bg_norm,
+                post_name=post_name,
+            )
 
         if cache is not None:
             cache[cache_key] = resolved
@@ -557,6 +724,7 @@ class SalarySheetService:
 
     @classmethod
     def _accumulate_duty_pay_rows(cls, dp_rows, emp_stats: Dict[str, Dict[str, Any]], emp_site_shifts: Dict[str, Dict[str, Dict[str, Any]]]) -> None:
+        import re
         from operations.models import DutyType
         for dp in dp_rows:
             eid = str(dp['employee_id'])
@@ -569,6 +737,9 @@ class SalarySheetService:
                     'raw_duty_earnings': Decimal('0.00'),
                     'daily_rates': [],
                     'monthly_rate_estimates': [],
+                    'post_shifts': {},
+                    'dep_monthly_salaries': [],
+                    'ref_monthly_salaries': [],
                     'worked_locations': [],
                 }
                 emp_stats[eid] = st
@@ -590,10 +761,38 @@ class SalarySheetService:
                     st['daily_rates'].append(rate)
                     if dd_month_days:
                         st['monthly_rate_estimates'].append(rate * dd_month_days)
+                post_msal = dp.get('post__monthly_pay_rate')
+                if post_msal and _q2(post_msal) > Decimal('0'):
+                    st['dep_monthly_salaries'].append(_q2(post_msal))
+                dep_msal_val = dp.get('home_deployment__location_monthly_salary')
+                if dep_msal_val and _q2(dep_msal_val) > Decimal('0'):
+                    st['dep_monthly_salaries'].append(_q2(dep_msal_val))
+                ref_str = str(dp.get('rate_source_reference') or '')
+                if ref_str:
+                    m_ref = re.search(r'PKR\s+([\d,]+(?:\.\d+)?)\s*/\s*mo', ref_str, re.IGNORECASE)
+                    if m_ref:
+                        try:
+                            ref_val = _q2(m_ref.group(1).replace(',', ''))
+                            if ref_val > Decimal('0'):
+                                st['ref_monthly_salaries'].append(ref_val)
+                        except Exception:
+                            pass
 
             site_id_str = str(dp['site_id']) if dp['site_id'] else ''
             site_name = (dp['site__name'] or '').strip()
             crm_eid = str(dp['site__crm_entity_id'] or dp['client_id'] or '')
+            post_id_str = str(dp.get('post_id') or '')
+            post_name = (dp.get('post__post_name') or '').strip()
+            post_msal_dec = _q2(dp.get('post__monthly_pay_rate')) if dp.get('post__monthly_pay_rate') else Decimal('0')
+            worked_desig_name = (
+                (dp.get('post__required_designation__name') or '')
+                or (dp.get('home_deployment__designation__name') or '')
+            ).strip()
+            worked_desig_id = str(
+                dp.get('post__required_designation_id')
+                or dp.get('home_deployment__designation_id')
+                or ''
+            )
 
             reg_inc = Decimal('0')
             ot_inc = Decimal('0')
@@ -684,6 +883,26 @@ class SalarySheetService:
                     emp_site_shifts[eid][s_key] = s_entry
                 s_entry['regular_shifts'] += reg_inc
                 s_entry['ot_shifts'] += ot_inc
+
+            if reg_inc > 0 and (post_id_str or worked_desig_id or worked_desig_name or post_msal_dec > 0):
+                p_key = (site_id_str, post_id_str, worked_desig_id, worked_desig_name)
+                p_entry = st['post_shifts'].get(p_key)
+                if p_entry is None:
+                    p_entry = {
+                        'site_id': site_id_str,
+                        'site_name': site_name,
+                        'crm_entity_id': crm_eid,
+                        'post_id': post_id_str,
+                        'post_name': post_name,
+                        'desig_id': worked_desig_id,
+                        'desig_name': worked_desig_name,
+                        'post_monthly_salary': post_msal_dec,
+                        'shifts': Decimal('0'),
+                    }
+                    st['post_shifts'][p_key] = p_entry
+                p_entry['shifts'] += reg_inc
+                if post_msal_dec > 0 and p_entry['post_monthly_salary'] <= 0:
+                    p_entry['post_monthly_salary'] = post_msal_dec
 
     @classmethod
     def build_live_salary_sheet_preview(cls, company, month_param: Optional[str] = None) -> Dict[str, Any]:
@@ -776,6 +995,10 @@ class SalarySheetService:
         dp_rows = list(
             dp_qs.values(
                 'employee_id', 'site_id', 'site__name', 'site__crm_entity_id',
+                'post_id', 'post__post_name', 'post__monthly_pay_rate',
+                'post__required_designation_id', 'post__required_designation__name',
+                'home_deployment__designation_id', 'home_deployment__designation__name',
+                'home_deployment__location_monthly_salary', 'rate_source_reference',
                 'client_id', 'duty_type', 'attendance_status',
                 'payable_amount', 'daily_payable_rate', 'duty_date'
             )
@@ -794,6 +1017,10 @@ class SalarySheetService:
                     duty_date__gte=c_start, duty_date__lte=c_end, is_deleted=False
                 ).values(
                     'employee_id', 'site_id', 'site__name', 'site__crm_entity_id',
+                    'post_id', 'post__post_name', 'post__monthly_pay_rate',
+                    'post__required_designation_id', 'post__required_designation__name',
+                    'home_deployment__designation_id', 'home_deployment__designation__name',
+                    'home_deployment__location_monthly_salary', 'rate_source_reference',
                     'client_id', 'duty_type', 'attendance_status',
                     'payable_amount', 'daily_payable_rate', 'duty_date'
                 )
@@ -808,19 +1035,29 @@ class SalarySheetService:
             ).values_list('id', flat=True)
         )
 
-        # Fallback site assignments for employees without attendance sites
+        # Fallback site assignments for employees without attendance sites (+ site-matched metadata)
         deploy_site_by_emp = {}
-        for d_eid, d_sid, d_sname, d_cid, d_msal in Deployment.objects.filter(
+        deploy_by_emp_site = {}
+        for d_eid, d_sid, d_sname, d_cid, d_msal, d_pid, d_pname, d_dname in Deployment.objects.filter(
             company=company, is_deleted=False, status='ACTIVE', site__isnull=False
-        ).values_list('employee_id', 'site_id', 'site__name', 'site__crm_entity_id', 'location_monthly_salary'):
+        ).values_list(
+            'employee_id', 'site_id', 'site__name', 'site__crm_entity_id',
+            'location_monthly_salary', 'post_id', 'post__post_name', 'designation__name'
+        ):
             k = str(d_eid)
+            sid_k = str(d_sid)
+            d_info = {
+                'site_id': sid_k,
+                'site_name': d_sname,
+                'crm_entity_id': str(d_cid or ''),
+                'location_monthly_salary': d_msal,
+                'post_id': str(d_pid or ''),
+                'post_name': (d_pname or '').strip(),
+                'designation_name': (d_dname or '').strip(),
+            }
             if k not in deploy_site_by_emp and d_sname:
-                deploy_site_by_emp[k] = {
-                    'site_id': str(d_sid),
-                    'site_name': d_sname,
-                    'crm_entity_id': str(d_cid or ''),
-                    'location_monthly_salary': d_msal,
-                }
+                deploy_site_by_emp[k] = d_info
+            deploy_by_emp_site[(k, sid_k)] = d_info
         site_monthly_salary_cache: Dict[Any, Optional[Decimal]] = {}
 
         all_emp_ids = list(set(emp_stats.keys()) | doc_charge_emp_ids | set(custom_ranges_by_emp.keys()))
@@ -1010,24 +1247,69 @@ class SalarySheetService:
             sa = sa_by_emp.get(eid)
             basic_salary = _round_pkr(sa.base_salary) if (sa and sa.base_salary and sa.base_salary > 0) else Decimal('0')
             if has_custom_range and basic_salary <= 0:
-                # For custom date range guards, resolve TRUE monthly location salary first
-                # (never multiply a 31-day month's daily rate by a 30-day custom range!)
+                # For custom date range guards, resolve the guard's TRUE monthly salary for the
+                # exact worked position/post and Civil/Ex-Army category (never multiply a 31-day
+                # month's daily rate by a 30-day custom range, and never pick another position's rate!)
                 prim_ws = sorted_worked_sites[0] if sorted_worked_sites else None
-                dep_meta = deploy_site_by_emp.get(eid) or {}
-                dep_msal = dep_meta.get('location_monthly_salary')
-                if prim_ws:
+                prim_site_id = prim_ws.get('site_id') if prim_ws else ''
+                dep_meta = (
+                    deploy_by_emp_site.get((eid, prim_site_id))
+                    or deploy_site_by_emp.get(eid)
+                    or {}
+                )
+                post_shifts_list = sorted(
+                    (st.get('post_shifts') or {}).values(),
+                    key=lambda x: x['shifts'],
+                    reverse=True,
+                )
+                prim_post = post_shifts_list[0] if post_shifts_list else None
+
+                # 1. Exact worked SecurityPost monthly_pay_rate (from DailyDutyPay)
+                if prim_post and prim_post.get('post_monthly_salary', Decimal('0')) > 0:
+                    basic_salary = _round_pkr(prim_post['post_monthly_salary'])
+                # 2. Exact worked Deployment location_monthly_salary (from DailyDutyPay or worked-site deployment)
+                elif st.get('dep_monthly_salaries'):
+                    basic_salary = _round_pkr(sum(st['dep_monthly_salaries']) / Decimal(len(st['dep_monthly_salaries'])))
+                elif dep_meta.get('location_monthly_salary') and Decimal(str(dep_meta['location_monthly_salary'])) > 0:
+                    basic_salary = _round_pkr(dep_meta['location_monthly_salary'])
+                # 3. Explicit monthly salary recorded in DailyDutyPay.rate_source_reference
+                elif st.get('ref_monthly_salaries'):
+                    basic_salary = _round_pkr(sum(st['ref_monthly_salaries']) / Decimal(len(st['ref_monthly_salaries'])))
+
+                # 4. Strict position/post + Civil/Ex-Army CRM lookup (never guesses row[0])
+                if basic_salary <= 0 and prim_ws:
+                    eff_desig_name = (
+                        (prim_post.get('desig_name') if prim_post else '')
+                        or dep_meta.get('designation_name')
+                        or (emp.designation.name if emp.designation else '')
+                    )
+                    eff_post_id = (
+                        (prim_post.get('post_id') if prim_post else '')
+                        or dep_meta.get('post_id')
+                        or None
+                    )
+                    eff_post_name = (
+                        (prim_post.get('post_name') if prim_post else '')
+                        or dep_meta.get('post_name')
+                        or ''
+                    )
                     site_msal = cls._resolve_site_monthly_salary(
                         company=company,
                         site_id=prim_ws.get('site_id'),
                         crm_entity_id=prim_ws.get('crm_entity_id'),
                         site_name=prim_ws.get('site_name', ''),
-                        desig=emp.designation,
+                        desig=eff_desig_name or emp.designation,
+                        post_id=eff_post_id,
+                        post_name=eff_post_name,
+                        background_type=getattr(emp, 'background_type', None),
                         target_date=emp_period_end,
-                        dep_monthly_salary=dep_msal,
+                        dep_monthly_salary=dep_meta.get('location_monthly_salary'),
                         cache=site_monthly_salary_cache,
                     )
                     if site_msal and site_msal > 0:
                         basic_salary = _round_pkr(site_msal)
+
+                # 5. Reconstruct true monthly rate from each worked day's DailyDutyPay rate x its own month's days
                 if basic_salary <= 0 and st.get('monthly_rate_estimates'):
                     avg_monthly = sum(st['monthly_rate_estimates']) / Decimal(len(st['monthly_rate_estimates']))
                     basic_salary = _round_pkr(avg_monthly)
