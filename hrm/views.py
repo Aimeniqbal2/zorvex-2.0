@@ -743,6 +743,46 @@ class EmployeeViewSet(TenantModelViewSet):
             'history': DeploymentListSerializer(deps, many=True).data
         })
 
+    @action(detail=True, methods=['get'], url_path='profile-branding')
+    def profile_branding(self, request, pk=None):
+        """
+        Safe tenant-isolated letterhead branding for printable Employee/Guard Profile PDFs.
+        """
+        employee = self.get_object()
+        company = employee.company
+        if not company:
+            return Response({})
+        try:
+            from billing.services.invoice_template_service import get_company_branding_defaults
+            branding = get_company_branding_defaults(company)
+            return Response({
+                'company_name': branding.get('company_name') or company.name or '',
+                'logo_url': branding.get('logo_url') or '',
+                'address': branding.get('address') or getattr(company, 'address', '') or '',
+                'phone': branding.get('phone') or getattr(company, 'phone', '') or '',
+                'email': branding.get('email') or '',
+                'website': branding.get('website') or '',
+                'ntn': branding.get('ntn') or getattr(company, 'tax_id', '') or '',
+                'strn': branding.get('strn') or '',
+            })
+        except Exception:
+            logo_url = ''
+            try:
+                if getattr(company, 'logo', None) and getattr(company.logo, 'name', ''):
+                    logo_url = company.logo.url
+            except Exception:
+                logo_url = ''
+            return Response({
+                'company_name': company.name or '',
+                'logo_url': logo_url,
+                'address': getattr(company, 'address', '') or '',
+                'phone': getattr(company, 'phone', '') or '',
+                'email': '',
+                'website': '',
+                'ntn': getattr(company, 'tax_id', '') or '',
+                'strn': '',
+            })
+
     @action(detail=True, methods=['post'], url_path='assign-deployment')
     def assign_deployment(self, request, pk=None):
         """

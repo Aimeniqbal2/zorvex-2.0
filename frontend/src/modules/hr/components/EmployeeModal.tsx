@@ -5,6 +5,7 @@ import { Input } from '../../../components/ui/Input';
 import { apiClient } from '../api';
 import type { Employee, Designation, Department, EmployeeNextOfKin, EmployeeDocument, EmployeeTraining, EmployeeReference } from '../types';
 import { EmployeeLifecycleWorkspace } from './EmployeeLifecycleWorkspace';
+import { EmployeeProfilePrintModal } from './EmployeeProfilePrintModal';
 import { useIndustry } from '../../../stores/appStore';
 import { useToastStore } from '../../../stores/toastStore';
 
@@ -49,6 +50,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     const [assignStartDate, setAssignStartDate] = useState(new Date().toISOString().split('T')[0]);
     const [assignNotes, setAssignNotes] = useState('');
     const [isAssigning, setIsAssigning] = useState(false);
+    const [isProfilePrintOpen, setIsProfilePrintOpen] = useState(false);
     
     // Photograph State
     const [photoFile, setPhotoFile] = useState<File | null>(null);
@@ -337,6 +339,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
         setCnicFormatError(null);
         setPhoneError(null);
         setActiveModalTab('GENERAL');
+        setIsProfilePrintOpen(false);
     }, [employee, isOpen, isSecurity]);
 
     useEffect(() => {
@@ -1181,52 +1184,78 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             maxHeight="92vh"
             closeOnOverlayClick={false}
             title={
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <div style={{ 
-                        width: '38px', 
-                        height: '38px', 
-                        borderRadius: '8px', 
-                        background: 'rgba(37, 99, 235, 0.1)', 
-                        color: 'var(--color-primary)', 
-                        display: 'flex', 
-                        alignItems: 'center', 
-                        justifyContent: 'center',
-                        fontSize: '20px'
-                    }}>
-                        <i className={isSecurity ? 'bx bx-shield-quarter' : 'bx bx-user'}></i>
-                    </div>
-                    <div>
-                        <div style={{ fontSize: '16.5px', fontWeight: 700, color: 'var(--color-text)', lineHeight: 1.2, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                            <span>
-                                {isSecurity 
-                                    ? (employee ? `One Security Workforce Master — ${employee.full_name || employee.first_name} (${employee.previous_employee_code || employee.employee_code})` : 'Register New Guard / Staff — Master Profile')
-                                    : (employee ? `Employee Details — ${employee.full_name || employee.first_name} (${employee.employee_code})` : 'Add New Employee')
-                                }
-                            </span>
-                            {formData.is_restricted && (
-                                <span style={{
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: '4px',
-                                    padding: '2px 8px',
-                                    borderRadius: '4px',
-                                    fontSize: '11px',
-                                    fontWeight: 700,
-                                    background: '#fef2f2',
-                                    color: '#b91c1c',
-                                    border: '1px solid #fca5a5'
-                                }}>
-                                    🔒 Restricted Guard
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', width: '100%', paddingRight: '10px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                        <div style={{ 
+                            width: '38px', 
+                            height: '38px', 
+                            borderRadius: '8px', 
+                            background: 'rgba(37, 99, 235, 0.1)', 
+                            color: 'var(--color-primary)', 
+                            display: 'flex', 
+                            alignItems: 'center', 
+                            justifyContent: 'center',
+                            fontSize: '20px'
+                        }}>
+                            <i className={isSecurity ? 'bx bx-shield-quarter' : 'bx bx-user'}></i>
+                        </div>
+                        <div>
+                            <div style={{ fontSize: '16.5px', fontWeight: 700, color: 'var(--color-text)', lineHeight: 1.2, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                <span>
+                                    {isSecurity 
+                                        ? (employee ? `One Security Workforce Master — ${employee.full_name || employee.first_name} (${employee.previous_employee_code || employee.employee_code})` : 'Register New Guard / Staff — Master Profile')
+                                        : (employee ? `Employee Details — ${employee.full_name || employee.first_name} (${employee.employee_code})` : 'Add New Employee')
+                                    }
                                 </span>
-                            )}
-                        </div>
-                        <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', fontWeight: 400, marginTop: '2px' }}>
-                            {employee 
-                                ? `Code: ${employee.previous_employee_code || employee.employee_code} • Station: ${employee.city || 'KHI'} • Dept: ${employee.department_name || 'Operations'} • Site: ${employee.deployed_site_name || 'Undeployed'}` 
-                                : 'Complete mandatory workforce details marked with red asterisk (*)'
-                            }
+                                {formData.is_restricted && (
+                                    <span style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '4px',
+                                        padding: '2px 8px',
+                                        borderRadius: '4px',
+                                        fontSize: '11px',
+                                        fontWeight: 700,
+                                        background: '#fef2f2',
+                                        color: '#b91c1c',
+                                        border: '1px solid #fca5a5'
+                                    }}>
+                                        🔒 Restricted Guard
+                                    </span>
+                                )}
+                            </div>
+                            <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', fontWeight: 400, marginTop: '2px' }}>
+                                {employee 
+                                    ? `Code: ${employee.previous_employee_code || employee.employee_code} • Station: ${employee.city || 'KHI'} • Dept: ${employee.department_name || 'Operations'} • Site: ${employee.deployed_site_name || 'Undeployed'}` 
+                                    : 'Complete mandatory workforce details marked with red asterisk (*)'
+                                }
+                            </div>
                         </div>
                     </div>
+                    {employee?.id && (
+                        <button
+                            type="button"
+                            onClick={() => setIsProfilePrintOpen(true)}
+                            title="Preview and Print / Save Client-Ready PDF Profile with Photo & Uploaded Documents"
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                padding: '7px 14px',
+                                borderRadius: '7px',
+                                border: '1px solid #1d4ed8',
+                                background: '#eff6ff',
+                                color: '#1d4ed8',
+                                fontSize: '12.5px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                            }}
+                        >
+                            <i className="bx bxs-file-pdf" style={{ fontSize: '16px' }}></i>
+                            Print Profile (PDF)
+                        </button>
+                    )}
                 </div>
             }
         >
@@ -3400,7 +3429,17 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                             : '* Fields marked with red asterisk are required.'
                         }
                     </div>
-                    <div style={{ display: 'flex', gap: '10px' }}>
+                    <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                        {employee?.id && (
+                            <Button
+                                type="button"
+                                variant="secondary"
+                                onClick={() => setIsProfilePrintOpen(true)}
+                                title="Open A4 printable PDF profile with photo and uploaded documents"
+                            >
+                                <i className="bx bxs-file-pdf"></i> Print Profile (PDF)
+                            </Button>
+                        )}
                         <Button type="button" variant="secondary" onClick={onClose}>
                             <i className="bx bx-x"></i> Close
                         </Button>
@@ -3412,6 +3451,25 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                     </div>
                 </div>
             </div>
+
+            {employee && isProfilePrintOpen && (
+                <EmployeeProfilePrintModal
+                    isOpen={isProfilePrintOpen}
+                    onClose={() => setIsProfilePrintOpen(false)}
+                    employee={employee}
+                    formData={formData}
+                    photoPreview={photoPreview}
+                    designations={designations}
+                    departments={departments}
+                    documents={documentsList}
+                    trainings={trainingsList}
+                    references={referencesList}
+                    nextOfKin={nextOfKinList}
+                    activeDeployments={activeDeployments}
+                    deploymentHistory={deploymentHistory}
+                    isSecurity={isSecurity}
+                />
+            )}
         </Modal>
     );
 };
