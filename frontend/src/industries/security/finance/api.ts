@@ -3739,6 +3739,11 @@ export interface ExecutiveDashboardData {
     tax_paid_period: number;
     unposted_accounting_items: number;
     reconciliation_exceptions: number;
+    costing_monthly_sale?: number;
+    costing_base_sale?: number;
+    costing_service_charges?: number;
+    costing_food_allowance?: number;
+    costing_strength?: number;
   };
 }
 

@@ -367,7 +367,7 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
 
     // Derived Financial & Force Metrics for Overview (Aggregated Across ALL Active Locations & Proposals)
     const totalGuards = serviceLines.reduce((sum, line) => sum + (Number(line.quantity) || 0), 0);
-    const totalMonthlySale = serviceLines.reduce((sum, line) => {
+    const baseMonthlySale = serviceLines.reduce((sum, line) => {
         const sale = Number(line.line_sale) || ((Number(line.quantity) || 0) * (Number(line.client_rate) || 0));
         return sum + sale;
     }, 0);
@@ -375,7 +375,6 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
         const sal = Number(line.line_salary) || ((Number(line.quantity) || 0) * (Number(line.guard_salary) || 0));
         return sum + sal;
     }, 0);
-    const grossMargin = totalMonthlySale - totalMonthlySalary;
 
     const overheadExpense = allProposalVersions.length > 0
         ? allProposalVersions.reduce((sum, v) => sum + Number(v.total_monthly_expense || 0), 0)
@@ -389,18 +388,22 @@ export const SecurityCustomerDetail: React.FC<Props> = ({ customerId, onBack, on
         ? allProposalVersions.reduce((sum, v) => sum + Number(v.total_food_allowance || 0), 0)
         : 0;
 
+    // Monthly Sale = Total Sale + (Strength * Service Charges) + (Strength * Food Allowance)
+    const totalMonthlySale = baseMonthlySale + serviceCharges + totalFoodAllowance;
+    const grossMargin = totalMonthlySale - totalMonthlySalary;
+
     const salesTax = allProposalVersions.reduce((sum, v) => sum + Number(v.sales_tax_amount || 0), 0);
     const withholdingTax = allProposalVersions.reduce((sum, v) => sum + Number(v.withholding_tax_amount || 0), 0);
     const sessi = allProposalVersions.reduce((sum, v) => sum + Number(v.total_sessi || 0), 0);
     const eobi = allProposalVersions.reduce((sum, v) => sum + Number(v.total_eobi || 0), 0);
 
     const invoiceTotal = allProposalVersions.length > 0
-        ? allProposalVersions.reduce((sum, v) => sum + Number(v.cheque_invoice_amount ?? (Number(v.total_monthly_sale || 0) + Number(v.multiplied_service_charges || 0) + Number(v.total_food_allowance || 0) + Number(v.sales_tax_amount || 0))), 0)
-        : (totalMonthlySale + serviceCharges + totalFoodAllowance + salesTax);
+        ? allProposalVersions.reduce((sum, v) => sum + Number(v.cheque_invoice_amount ?? (Number(v.total_monthly_sale || 0) + Number(v.sales_tax_amount || 0))), 0)
+        : (totalMonthlySale + salesTax);
 
     const cashInvoiceTotal = allProposalVersions.length > 0
-        ? allProposalVersions.reduce((sum, v) => sum + Number(v.cash_invoice_amount ?? (Number(v.total_monthly_sale || 0) + Number(v.total_food_allowance || 0))), 0)
-        : (totalMonthlySale + totalFoodAllowance);
+        ? allProposalVersions.reduce((sum, v) => sum + Number(v.cash_invoice_amount ?? (Number(v.monthly_services_total || 0) + Number(v.total_food_allowance || 0))), 0)
+        : (baseMonthlySale + totalFoodAllowance);
 
     const netProfit = allProposalVersions.length > 0
         ? allProposalVersions.reduce((sum, v) => sum + Number(v.net_profit_loss || 0), 0)

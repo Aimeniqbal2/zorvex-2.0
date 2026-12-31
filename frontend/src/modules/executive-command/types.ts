@@ -40,6 +40,11 @@ export interface ExecutiveKPIs {
     incident_count: number;
     pending_approvals_count: number;
     revenue_per_guard: number;
+    costing_monthly_sale?: number;
+    costing_base_sale?: number;
+    costing_service_charges?: number;
+    costing_food_allowance?: number;
+    costing_strength?: number;
 }
 
 export interface GrowthAdvisorRecommendation {

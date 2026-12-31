@@ -267,6 +267,20 @@ class ExecutiveFinanceDashboardService:
         ).first()
         period_close_status = current_period.status if current_period else 'NO_PERIOD'
 
+        # 8. Fast Costing Grid Contracted Monthly Sale (total_sale + SC*str + FA*str)
+        try:
+            from security_crm.services.costing_totals import get_company_costing_monthly_sale_totals
+            costing_totals = get_company_costing_monthly_sale_totals(company)
+        except Exception:
+            costing_totals = {
+                'monthly_sale': 0.0,
+                'base_sale': 0.0,
+                'service_charges': 0.0,
+                'food_allowance': 0.0,
+                'strength': 0,
+                'locations_count': 0,
+            }
+
         return {
             'period': {
                 'start_date': start_date,
@@ -300,6 +314,11 @@ class ExecutiveFinanceDashboardService:
                 'tax_paid_period': tax_paid_period,
                 'unposted_accounting_items': unposted_count,
                 'reconciliation_exceptions': recon_exceptions,
+                'costing_monthly_sale': costing_totals['monthly_sale'],
+                'costing_base_sale': costing_totals['base_sale'],
+                'costing_service_charges': costing_totals['service_charges'],
+                'costing_food_allowance': costing_totals['food_allowance'],
+                'costing_strength': costing_totals['strength'],
             }
         }
 

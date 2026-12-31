@@ -82,7 +82,7 @@ export const FastCostingPrintModal: React.FC<FastCostingPrintModalProps> = ({
             totalFoodAllowance += calc.totalFoodAllowance ?? (calc.totalStrength * (calc.foodAllowance || 0));
             totalSalesTax += calc.salesTax;
             totalInvoiceAmount += calc.invoiceAmount;
-            totalCashInvoiceAmount += calc.cashInvoiceAmount ?? (calc.monthlySale + (calc.totalFoodAllowance ?? 0));
+            totalCashInvoiceAmount += calc.cashInvoiceAmount ?? ((calc.baseMonthlySale ?? calc.monthlySale) + (calc.totalFoodAllowance ?? 0));
             totalWht += calc.wht;
             totalSessi += calc.sessi;
             totalEobi += calc.eobi;
@@ -624,7 +624,7 @@ export const FastCostingPrintModal: React.FC<FastCostingPrintModalProps> = ({
                                                         {Math.round(calc.invoiceAmount).toLocaleString()}
                                                     </td>
                                                     <td style={{ padding: '4px 6px', border: '1px solid #5eead4', textAlign: 'right', fontWeight: 800, color: '#0f766e', backgroundColor: '#f0fdfa' }}>
-                                                        {Math.round(calc.cashInvoiceAmount ?? (calc.monthlySale + (calc.totalFoodAllowance ?? 0))).toLocaleString()}
+                                                        {Math.round(calc.cashInvoiceAmount ?? ((calc.baseMonthlySale ?? calc.monthlySale) + (calc.totalFoodAllowance ?? 0))).toLocaleString()}
                                                     </td>
                                                     <td style={{ padding: '4px 4px', border: '1px solid #e2e8f0', textAlign: 'right', fontWeight: 600, color: calc.difference >= 0 ? '#15803d' : '#b91c1c' }}>
                                                         {Math.round(calc.difference).toLocaleString()}

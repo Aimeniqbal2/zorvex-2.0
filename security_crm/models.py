@@ -265,8 +265,13 @@ class ProposalVersion(BaseModel):
 
     @property
     def total_monthly_sale(self):
-        """Col Y: Total Sale / Monthly Invoiced Base = SUM(client_rate * quantity)."""
-        return self.monthly_services_total
+        """Col Y: Monthly Sale = Base Total Sale + (Strength * Service Charges) + (Strength * Food Allowance)."""
+        from decimal import Decimal
+        return (
+            Decimal(str(self.monthly_services_total))
+            + self.multiplied_service_charges
+            + self.total_food_allowance
+        ).quantize(Decimal('0.01'))
 
     @property
     def total_monthly_salary(self):
@@ -306,7 +311,7 @@ class ProposalVersion(BaseModel):
             sc = Decimal(str(self.service_charges_per_guard or 0))
             sc_base = (strength * sc) if strength > 0 else sc
             return (sc_base * rate).quantize(Decimal('0.01'))
-        return (self.total_monthly_sale * rate).quantize(Decimal('0.01'))
+        return (Decimal(str(self.monthly_services_total)) * rate).quantize(Decimal('0.01'))
 
     @property
     def total_invoice_amount(self):
@@ -339,20 +344,18 @@ class ProposalVersion(BaseModel):
 
     @property
     def cheque_invoice_amount(self):
-        """Cheque / Sales Tax Invoice = Monthly Sale + (Strength * SC) + (Strength * Food Allowance) + Sales Tax."""
+        """Cheque / Sales Tax Invoice = Monthly Sale (Base + SC*Str + FA*Str) + Sales Tax."""
         from decimal import Decimal
         return (
             Decimal(str(self.total_monthly_sale))
-            + self.multiplied_service_charges
-            + self.total_food_allowance
             + Decimal(str(self.sales_tax_amount))
         ).quantize(Decimal('0.01'))
 
     @property
     def cash_invoice_amount(self):
-        """Cash Invoice = Monthly Sale + (Strength * Food Allowance if any). No service charges or sales tax."""
+        """Cash Invoice = Base Sale + (Strength * Food Allowance if any). No service charges or sales tax."""
         from decimal import Decimal
-        return (Decimal(str(self.total_monthly_sale)) + self.total_food_allowance).quantize(Decimal('0.01'))
+        return (Decimal(str(self.monthly_services_total)) + self.total_food_allowance).quantize(Decimal('0.01'))
 
     @property
     def withholding_tax_amount(self):

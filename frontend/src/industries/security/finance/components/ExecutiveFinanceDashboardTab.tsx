@@ -156,6 +156,14 @@ export const ExecutiveFinanceDashboardTab: React.FC<ExecutiveFinanceDashboardTab
           <div style={{ fontSize: '0.75rem', color: '#16a34a', marginTop: '4px' }}>
             Gross Margin: {Number(kpis?.gross_margin_percentage || 0).toFixed(1)}%
           </div>
+          {Number(kpis?.costing_monthly_sale || 0) > 0 && (
+            <div
+              style={{ fontSize: '0.73rem', color: '#0284c7', marginTop: '4px', fontWeight: 600 }}
+              title="Fast Costing Grid Formula: Total Sale + (Strength × Service Charges) + (Strength × Food Allowance)"
+            >
+              Monthly Sale (CRM): PKR {Number(kpis?.costing_monthly_sale || 0).toLocaleString()}
+            </div>
+          )}
         </div>
 
         <div className="card" style={{ padding: '18px', background: 'var(--color-surface)', borderRadius: '12px', border: '1px solid var(--color-border)', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>

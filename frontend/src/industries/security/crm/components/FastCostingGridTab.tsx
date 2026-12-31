@@ -196,7 +196,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
     // Compute live Sheet 1 metrics for a single row
     const computeRowTotals = (r: CostingGridRow) => {
         let totalStrength = 0;
-        let monthlySale = 0;
+        let baseMonthlySale = 0;
         let monthlySalary = 0;
 
         ROLE_COLUMNS.forEach(role => {
@@ -204,7 +204,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             const rate = Number(r[role.rateKey]) || 0;
             const sal = Number(r[role.salKey]) || 0;
             totalStrength += qty;
-            monthlySale += qty * rate;
+            baseMonthlySale += qty * rate;
             monthlySalary += qty * sal;
         });
 
@@ -213,6 +213,8 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
         const totalServiceCharges = totalStrength * serviceCharges;
         const foodAllowance = (r.food_allowance !== undefined && r.food_allowance !== null && r.food_allowance !== '') ? Number(r.food_allowance) : 0; // Per guard
         const totalFoodAllowance = totalStrength * foodAllowance;
+        // Monthly Sale = Total Sale + (Strength * Service Charges) + (Strength * Food Allowance)
+        const monthlySale = baseMonthlySale + totalServiceCharges + totalFoodAllowance;
         const taxWhtRate = (r.tax_wht_rate !== undefined && r.tax_wht_rate !== null && r.tax_wht_rate !== '') ? Number(r.tax_wht_rate) : 7;
         const salesTaxRate = (r.sales_tax_rate !== undefined && r.sales_tax_rate !== null && r.sales_tax_rate !== '') ? Number(r.sales_tax_rate) : 8;
 
@@ -232,10 +234,10 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
         const eobi = eobiEnabled ? Math.round(eobiRate * totalStrength) : 0;
         // SESSI Formula: minimum wage * percentage * total strength
         const sessi = sessiEnabled ? Math.round((sessiMinWage * (sessiPercentage / 100)) * totalStrength) : 0;
-        // Admin Charges Formula: monthly sale * percentage
-        const adminCharges = adminEnabled ? Math.round(monthlySale * (adminChargesRate / 100)) : 0;
-        // Insurance Formula: monthly sale * percentage
-        const insurance = insuranceEnabled ? Math.round(monthlySale * (insuranceRate / 100)) : 0;
+        // Admin Charges Formula: base monthly sale * percentage
+        const adminCharges = adminEnabled ? Math.round(baseMonthlySale * (adminChargesRate / 100)) : 0;
+        // Insurance Formula: base monthly sale * percentage
+        const insurance = insuranceEnabled ? Math.round(baseMonthlySale * (insuranceRate / 100)) : 0;
 
         const expense = totalStrength * overheadPerGuard; // Col AB
 
@@ -248,14 +250,14 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
         } else if (stBasis === 'SERVICE_CHARGES') {
             salesTax = totalServiceCharges * (salesTaxRate / 100);
         } else {
-            // TOTAL_SALE: standard service sales tax computed on billing base
-            salesTax = monthlySale * (salesTaxRate / 100);
+            // TOTAL_SALE: standard service sales tax computed on base billing sale
+            salesTax = baseMonthlySale * (salesTaxRate / 100);
         }
 
-        // Col AI: Cheque Invoiced Amount = Monthly Sale + (Service Charges * Strength) + (Food Allowance * Strength) + Sales Tax
-        const invoiceAmount = monthlySale + totalServiceCharges + totalFoodAllowance + salesTax;
-        // Cash Invoice Amount = Monthly Sale + (Food Allowance * Strength if any). No service charges, no sales tax.
-        const cashInvoiceAmount = monthlySale + totalFoodAllowance;
+        // Col AI: Cheque Invoiced Amount = Monthly Sale (Base + SC*Str + FA*Str) + Sales Tax
+        const invoiceAmount = monthlySale + salesTax;
+        // Cash Invoice Amount = Base Sale + (Food Allowance * Strength if any). No service charges, no sales tax.
+        const cashInvoiceAmount = baseMonthlySale + totalFoodAllowance;
 
         // Dynamic Withholding Tax Engine: Formula selection or manual PKR override
         const whtBasis = r.withholding_tax_basis || (r.withholding_tax_override !== undefined && r.withholding_tax_override !== null && r.withholding_tax_override !== '' ? 'MANUAL' : 'INVOICE_AMOUNT');
@@ -269,13 +271,14 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
             wht = invoiceAmount * (taxWhtRate / 100);
         }
 
-        const grossRevenue = monthlySale + totalServiceCharges + totalFoodAllowance;
+        const grossRevenue = monthlySale;
         const difference = grossRevenue - monthlySalary - wht - sessi - eobi - insurance; // Col AJ
         const diffPerHead = totalStrength > 0 ? (difference / totalStrength) : 0; // Col AK
         const profitLoss = grossRevenue - monthlySalary - expense - wht - sessi - eobi - insurance; // Col AD
 
         return {
             totalStrength,
+            baseMonthlySale,
             monthlySale,
             monthlySalary,
             expense,
@@ -1518,7 +1521,10 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                                         })}
 
                                         {/* Col Y: Total Monthly Sale */}
-                                        <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 800, fontSize: '13px', color: '#3b82f6', background: 'rgba(59, 130, 246, 0.04)' }}>
+                                        <td
+                                            style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 800, fontSize: '13px', color: '#3b82f6', background: 'rgba(59, 130, 246, 0.04)' }}
+                                            title={`Monthly Sale = Base Sale (PKR ${calc.baseMonthlySale.toLocaleString()}) + Service Charges (PKR ${calc.totalServiceCharges.toLocaleString()}) + Food Allowance (PKR ${calc.totalFoodAllowance.toLocaleString()})`}
+                                        >
                                             PKR {calc.monthlySale.toLocaleString()}
                                         </td>
 
@@ -1942,7 +1948,7 @@ export const FastCostingGridTab: React.FC<FastCostingGridTabProps> = ({ onBack }
                                             background: 'rgba(139, 92, 246, 0.06)',
                                             width: '140px',
                                             minWidth: '140px'
-                                        }} title="Cheque Invoice = Monthly Sale + (Strength × Service Charges) + (Strength × Food Allowance) + Sales Tax">
+                                        }} title="Cheque Invoice = Monthly Sale (Total Sale + Strength × Service Charges + Strength × Food Allowance) + Sales Tax">
                                             PKR {Math.round(calc.invoiceAmount).toLocaleString()}
                                         </td>
 

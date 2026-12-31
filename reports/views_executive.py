@@ -112,6 +112,23 @@ class ExecutiveCommandAPIView(APIView):
         revenue_growth_pct = float(((total_billed - prev_billed) / prev_billed * 100)) if prev_billed > 0 else 0.0
 
         # -------------------------------------------------------------
+        # 1b. Fast Costing Grid Contracted Monthly Sale (Single Source of Truth)
+        #     Formula: total_sale + (strength * service_charges) + (strength * food_allowance)
+        # -------------------------------------------------------------
+        try:
+            from security_crm.services.costing_totals import get_company_costing_monthly_sale_totals
+            costing_totals = get_company_costing_monthly_sale_totals(company)
+        except Exception:
+            costing_totals = {
+                'monthly_sale': 0.0,
+                'base_sale': 0.0,
+                'service_charges': 0.0,
+                'food_allowance': 0.0,
+                'strength': 0,
+                'locations_count': 0,
+            }
+
+        # -------------------------------------------------------------
         # 2. Operations & Workforce Intelligence
         # -------------------------------------------------------------
         active_sites_count = OperationalSite.objects.filter(company=company, is_active=True, is_deleted=False).count()
@@ -524,7 +541,12 @@ class ExecutiveCommandAPIView(APIView):
                 'overtime_ratio_pct': round(ot_ratio_pct, 1),
                 'incident_count': incident_count,
                 'pending_approvals_count': len(approvals_queue),
-                'revenue_per_guard': round(rpg, 0)
+                'revenue_per_guard': round(rpg, 0),
+                'costing_monthly_sale': costing_totals['monthly_sale'],
+                'costing_base_sale': costing_totals['base_sale'],
+                'costing_service_charges': costing_totals['service_charges'],
+                'costing_food_allowance': costing_totals['food_allowance'],
+                'costing_strength': costing_totals['strength'],
             },
             'growth_advisor': growth_recommendations,
             'contracts_profitability': contracts_list,

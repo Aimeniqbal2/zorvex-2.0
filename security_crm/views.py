@@ -2174,12 +2174,16 @@ class CostingGridView(APIView):
                 }
                 row.update(costing_rules)
 
+                loc_strength = 0
+                loc_base_sale = 0.0
                 for l in loc_info["lines"]:
                     st_name = (l.service_type.name if l.service_type else "").lower()
                     st_code = (l.service_type.code if l.service_type else "").upper()
                     q = l.quantity or 0
                     r = float(l.client_rate or 0)
                     s = float(l.guard_salary or 0)
+                    loc_strength += q
+                    loc_base_sale += q * r
                     if l.single_ot_rate or l.double_ot_rate:
                         row["ot_rate"] = float(l.single_ot_rate or l.double_ot_rate or 0)
 
@@ -2215,6 +2219,16 @@ class CostingGridView(APIView):
                         row["guard_ex_qty"] += q; row["guard_ex_rate"] = r; row["guard_ex_sal"] = s
                     else:
                         row["guard_civ_qty"] += q; row["guard_civ_rate"] = r; row["guard_civ_sal"] = s
+
+                sc_pg = float(row.get("service_charges_per_guard", 0) or 0)
+                fa_pg = float(row.get("food_allowance", 0) or 0)
+                loc_total_sc = loc_strength * sc_pg
+                loc_total_fa = loc_strength * fa_pg
+                row["total_strength"] = loc_strength
+                row["base_monthly_sale"] = round(loc_base_sale, 2)
+                row["total_service_charges"] = round(loc_total_sc, 2)
+                row["total_food_allowance"] = round(loc_total_fa, 2)
+                row["monthly_sale"] = round(loc_base_sale + loc_total_sc + loc_total_fa, 2)
 
                 data.append(row)
 
@@ -2289,6 +2303,11 @@ class CostingGridView(APIView):
                 "lady_cctv_qty": 0, "lady_cctv_rate": 0, "lady_cctv_sal": 0,
             }
             row.update(get_costing_rules_dict(cloc, ver))
+            row["total_strength"] = 0
+            row["base_monthly_sale"] = 0.0
+            row["total_service_charges"] = 0.0
+            row["total_food_allowance"] = 0.0
+            row["monthly_sale"] = 0.0
             data.append(row)
 
         # Also ensure active customers without any locations yet appear with default location row
@@ -2342,6 +2361,11 @@ class CostingGridView(APIView):
                     "lady_cctv_qty": 0, "lady_cctv_rate": 0, "lady_cctv_sal": 0,
                 }
                 row.update(get_costing_rules_dict(None, ver))
+                row["total_strength"] = 0
+                row["base_monthly_sale"] = 0.0
+                row["total_service_charges"] = 0.0
+                row["total_food_allowance"] = 0.0
+                row["monthly_sale"] = 0.0
                 data.append(row)
 
         return Response(data, status=status.HTTP_200_OK)

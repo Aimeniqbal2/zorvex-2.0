@@ -270,7 +270,7 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
     // Live calculation engine for Costing & Taxes matching Fast Costing Grid / Sheet 1 formulas
     const liveCosting = useMemo(() => {
         const totalStrength = Number(activeVersion?.total_guard_strength ?? 0);
-        const monthlySale = Number(activeVersion?.total_monthly_sale ?? 0);
+        const baseMonthlySale = Number(activeVersion?.monthly_services_total ?? activeVersion?.total_monthly_sale ?? 0);
         const monthlySalary = Number(activeVersion?.total_monthly_salary ?? 0);
 
         const overheadPerGuard = Number(termsState.overhead_per_guard !== '' && termsState.overhead_per_guard !== undefined ? termsState.overhead_per_guard : (activeVersion?.overhead_per_guard ?? 6000));
@@ -293,8 +293,11 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
             if (fa > 0 && totalStrength > 0) totalFoodAllowance = fa * totalStrength;
         }
 
+        // Monthly Sale = Base Total Sale + (Strength * Service Charges) + (Strength * Food Allowance)
+        const monthlySale = baseMonthlySale + totalServiceCharges + totalFoodAllowance;
+
         // Sales Tax Engine (Matching Sheet 1 / Fast Costing Grid)
-        // 1. TOTAL_SALE: Total Monthly Sale × %
+        // 1. TOTAL_SALE: Base Total Sale × %
         // 2. SERVICE_CHARGES: Total Count × Service Charges × %
         // 3. MANUAL: Sales Tax Override in PKR
         const stRate = Number(termsState.tax_rate !== '' && termsState.tax_rate !== undefined ? termsState.tax_rate : (activeVersion?.tax_rate ?? 8));
@@ -307,11 +310,11 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
             const count = totalStrength > 0 ? totalStrength : 1;
             salesTax = (count * serviceChargesPerGuard) * (stRate / 100);
         } else {
-            salesTax = monthlySale * (stRate / 100);
+            salesTax = baseMonthlySale * (stRate / 100);
         }
 
-        const invoiceAmount = monthlySale + totalServiceCharges + totalFoodAllowance + salesTax;
-        const cashInvoiceAmount = monthlySale + totalFoodAllowance;
+        const invoiceAmount = monthlySale + salesTax;
+        const cashInvoiceAmount = baseMonthlySale + totalFoodAllowance;
 
         // Withholding Tax Engine (Matching Sheet 1 / Fast Costing Grid)
         // 1. INVOICE_AMOUNT: Invoice Amount × %
@@ -339,18 +342,19 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
         const sessi = termsState.sessi_enabled ? (sessiRate * totalStrength) : 0;
 
         const adminPct = Number(termsState.admin_charges_percentage ?? activeVersion?.admin_charges_percentage ?? 5);
-        const adminCharges = termsState.admin_charges_enabled ? (monthlySale * (adminPct / 100)) : 0;
+        const adminCharges = termsState.admin_charges_enabled ? (baseMonthlySale * (adminPct / 100)) : 0;
 
         const insPct = Number(termsState.insurance_percentage ?? activeVersion?.insurance_percentage ?? 2);
-        const insurance = termsState.insurance_enabled ? (monthlySale * (insPct / 100)) : 0;
+        const insurance = termsState.insurance_enabled ? (baseMonthlySale * (insPct / 100)) : 0;
 
-        const grossRevenue = monthlySale + totalServiceCharges + totalFoodAllowance;
+        const grossRevenue = monthlySale;
         const difference = grossRevenue - monthlySalary - wht - sessi - eobi - adminCharges - insurance;
         const diffPerHead = totalStrength > 0 ? (difference / totalStrength) : 0;
         const profitLoss = grossRevenue - monthlySalary - totalExpense - wht - adminCharges - insurance;
 
         return {
             totalStrength,
+            baseMonthlySale,
             monthlySale,
             monthlySalary,
             overheadPerGuard,
@@ -1943,7 +1947,7 @@ export const FinalProposalTab: React.FC<FinalProposalTabProps> = ({
                             <div className="fp-summary-line">
                                 <span>Total Monthly Sale:</span>
                                 <span style={{ fontFamily: 'monospace', color: 'var(--color-text)' }}>
-                                    PKR {Number(activeVersion?.subtotal || 0).toLocaleString()}
+                                    PKR {Number(liveCosting.monthlySale || activeVersion?.total_monthly_sale || activeVersion?.subtotal || 0).toLocaleString()}
                                 </span>
                             </div>
                             {Number(activeVersion?.discount_amount || 0) > 0 && (

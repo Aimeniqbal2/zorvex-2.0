@@ -101,7 +101,38 @@ export const ExecutiveOverviewTab: React.FC<ExecutiveOverviewTabProps> = ({ data
             </div>
 
             {/* Core Executive KPI Cards (Grid) */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
+                {/* 0. Monthly Sale (Fast Costing Grid Formula) */}
+                <div style={{
+                    background: '#ffffff',
+                    borderRadius: '14px',
+                    padding: '20px',
+                    border: '1px solid #e2e8f0',
+                    boxShadow: '0 4px 6px -1px rgba(0,0,0,0.04)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    position: 'relative',
+                    overflow: 'hidden'
+                }}>
+                    <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '4px', background: 'linear-gradient(90deg, #0284c7, #38bdf8)' }} />
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+                        <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Monthly Sale (CRM)</span>
+                        <div style={{ width: '36px', height: '36px', borderRadius: '8px', background: '#e0f2fe', color: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.2rem' }}>
+                            <i className="bx bx-table"></i>
+                        </div>
+                    </div>
+                    <div>
+                        <div style={{ fontSize: '1.65rem', fontWeight: 900, color: '#0f172a' }}>
+                            ₨ {Number(kpis.costing_monthly_sale || 0).toLocaleString()}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.76rem', color: '#0284c7', marginTop: '6px', fontWeight: 700 }}>
+                            <i className="bx bx-calculator"></i>
+                            <span>Base + SC + Food ({kpis.costing_strength || 0} Guards)</span>
+                        </div>
+                    </div>
+                </div>
+
                 {/* 1. Monthly Revenue */}
                 <div style={{
                     background: '#ffffff',
