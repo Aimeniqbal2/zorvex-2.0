@@ -44,8 +44,123 @@ CITY_LABELS = {
     'QTA': 'Quetta (QTA)',
 }
 
-IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'}
+IMAGE_EXTS = {
+    '.jpg', '.jpeg', '.jfif', '.jpe', '.jif', '.pjpeg', '.pjp',
+    '.png', '.webp', '.gif', '.bmp', '.dib',
+    '.tif', '.tiff', '.ico', '.avif', '.heic', '.heif',
+}
 PDF_EXTS = {'.pdf'}
+
+MIME_BY_EXT = {
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.jfif': 'image/jpeg',
+    '.jpe': 'image/jpeg',
+    '.jif': 'image/jpeg',
+    '.pjpeg': 'image/jpeg',
+    '.pjp': 'image/jpeg',
+    '.png': 'image/png',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.bmp': 'image/bmp',
+    '.dib': 'image/bmp',
+    '.tif': 'image/tiff',
+    '.tiff': 'image/tiff',
+    '.ico': 'image/x-icon',
+    '.avif': 'image/avif',
+    '.heic': 'image/heic',
+    '.heif': 'image/heif',
+    '.svg': 'image/svg+xml',
+    '.pdf': 'application/pdf',
+}
+
+_HEIF_REGISTERED = False
+
+
+def _ensure_heif_support() -> None:
+    """Optionally register pillow-heif opener for HEIC/HEIF scans when installed."""
+    global _HEIF_REGISTERED
+    if _HEIF_REGISTERED:
+        return
+    _HEIF_REGISTERED = True
+    try:
+        import pillow_heif  # type: ignore
+        pillow_heif.register_heif_opener()
+    except Exception:
+        pass
+
+
+def _sniff_mime_from_header(file_path: str) -> Optional[str]:
+    """Detect image/PDF format from magic bytes when extension is missing or misleading."""
+    try:
+        with open(file_path, 'rb') as fh:
+            head = fh.read(32)
+    except Exception:
+        return None
+    if head.startswith(b'%PDF-'):
+        return 'application/pdf'
+    if head.startswith(b'\xff\xd8\xff'):
+        return 'image/jpeg'
+    if head.startswith(b'\x89PNG\r\n\x1a\n'):
+        return 'image/png'
+    if head.startswith((b'GIF87a', b'GIF89a')):
+        return 'image/gif'
+    if len(head) >= 12 and head[:4] == b'RIFF' and head[8:12] == b'WEBP':
+        return 'image/webp'
+    if head.startswith(b'BM'):
+        return 'image/bmp'
+    if head.startswith((b'II*\x00', b'MM\x00*')):
+        return 'image/tiff'
+    if head.startswith(b'\x00\x00\x01\x00'):
+        return 'image/x-icon'
+    if len(head) >= 12 and head[4:8] == b'ftyp':
+        brand = head[8:12].lower()
+        if brand in (b'avif', b'avis'):
+            return 'image/avif'
+        if brand in (b'heic', b'heix', b'hevc', b'hevx', b'mif1', b'msf1'):
+            return 'image/heic'
+    return None
+
+
+def _detect_file_kind(file_path: str) -> str:
+    """Classify an attachment strictly as 'pdf', 'image', or 'other' using ext + magic bytes."""
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext in PDF_EXTS:
+        return 'pdf'
+    if ext in IMAGE_EXTS:
+        return 'image'
+    sniffed = _sniff_mime_from_header(file_path)
+    if sniffed == 'application/pdf':
+        return 'pdf'
+    if sniffed and sniffed.startswith('image/'):
+        return 'image'
+    # Last-resort Pillow probe for unusual/missing extensions
+    try:
+        _ensure_heif_support()
+        from PIL import Image
+        with Image.open(file_path) as im:
+            if im.format:
+                return 'image'
+    except Exception:
+        pass
+    return 'other'
+
+
+def _can_decode_image(file_path: str) -> bool:
+    """Check whether Pillow (plus optional pillow-heif) can decode this image for PDF embedding."""
+    _ensure_heif_support()
+    try:
+        from PIL import Image
+        with Image.open(file_path) as im:
+            im.load()
+        return True
+    except Exception:
+        sniffed = _sniff_mime_from_header(file_path)
+        ext = os.path.splitext(file_path)[1].lower()
+        # Allow standard JPEG/PNG bytes through fallback data URI even if Pillow raised a minor warning
+        if ext in {'.jpg', '.jpeg', '.jfif', '.jpe', '.jif', '.pjpeg', '.pjp', '.png'} or sniffed in ('image/jpeg', 'image/png'):
+            return True
+        return False
 
 
 def _esc(val: Any) -> str:
@@ -131,6 +246,32 @@ def _safe_media_path(file_field) -> Optional[str]:
     return None
 
 
+def _normalize_image_mode(im, bg_color=(255, 255, 255)):
+    """Convert any PIL image mode (CMYK, RGBA, LA, P, 1, I;16, F, etc.) cleanly to RGB."""
+    from PIL import Image
+    if im.mode == 'RGB':
+        return im
+    if im.mode == 'RGBA':
+        bg = Image.new('RGB', im.size, bg_color)
+        bg.paste(im, mask=im.split()[3])
+        return bg
+    if im.mode == 'LA':
+        rgba = im.convert('RGBA')
+        bg = Image.new('RGB', rgba.size, bg_color)
+        bg.paste(rgba, mask=rgba.split()[3])
+        return bg
+    if im.mode == 'P':
+        if 'transparency' in im.info:
+            rgba = im.convert('RGBA')
+            bg = Image.new('RGB', rgba.size, bg_color)
+            bg.paste(rgba, mask=rgba.split()[3])
+            return bg
+        return im.convert('RGB')
+    if im.mode in ('I;16', 'I;16L', 'I;16B', 'I;16N'):
+        return im.point(lambda p: p * (1.0 / 256.0)).convert('L').convert('RGB')
+    return im.convert('RGB')
+
+
 def _image_to_data_uri(
     file_path: Optional[str],
     *,
@@ -139,28 +280,31 @@ def _image_to_data_uri(
     preserve_alpha: bool = False,
 ) -> Optional[str]:
     """
-    Convert a local image file to a base64 data URI safe for xhtml2pdf.
+    Convert a local image file (JPG, JPEG, JFIF, PNG, WEBP, GIF, BMP, TIFF, AVIF, ICO, HEIC*)
+    to a baseline RGB JPEG (or PNG when preserve_alpha=True) data URI safe for xhtml2pdf.
     - cover_size: center-upper-crops cleanly like CSS `object-fit: cover` (prevents squished photos).
     - max_size: preserves exact aspect ratio like CSS `object-fit: contain`.
     """
     if not file_path or not os.path.isfile(file_path):
         return None
     ext = os.path.splitext(file_path)[1].lower()
+    _ensure_heif_support()
     try:
         from PIL import Image, ImageOps
         with Image.open(file_path) as im:
-            im = ImageOps.exif_transpose(im)
+            try:
+                im = ImageOps.exif_transpose(im)
+            except Exception:
+                pass
+
             if cover_size:
                 if im.mode not in ('RGB', 'L'):
-                    bg = Image.new('RGB', im.size, (241, 245, 249))
-                    if im.mode == 'RGBA':
-                        bg.paste(im, mask=im.split()[3])
-                    else:
-                        bg.paste(im.convert('RGB'))
-                    im = bg
+                    im = _normalize_image_mode(im, bg_color=(241, 245, 249))
+                elif im.mode == 'L':
+                    im = im.convert('RGB')
                 im = ImageOps.fit(im, cover_size, method=Image.Resampling.LANCZOS, centering=(0.5, 0.22))
                 buf = io.BytesIO()
-                im.save(buf, format='JPEG', quality=92, optimize=True)
+                im.save(buf, format='JPEG', quality=92, optimize=True, progressive=False)
                 b64 = base64.b64encode(buf.getvalue()).decode('ascii')
                 return f"data:image/jpeg;base64,{b64}"
 
@@ -172,23 +316,19 @@ def _image_to_data_uri(
                 b64 = base64.b64encode(buf.getvalue()).decode('ascii')
                 return f"data:image/png;base64,{b64}"
 
-            if im.mode not in ('RGB', 'L'):
-                if im.mode == 'RGBA':
-                    bg = Image.new('RGB', im.size, (255, 255, 255))
-                    bg.paste(im, mask=im.split()[3])
-                    im = bg
-                else:
-                    im = im.convert('RGB')
+            im = _normalize_image_mode(im, bg_color=(255, 255, 255))
             im.thumbnail(max_size, Image.Resampling.LANCZOS)
             buf = io.BytesIO()
-            im.save(buf, format='JPEG', quality=88, optimize=True)
+            im.save(buf, format='JPEG', quality=88, optimize=True, progressive=False)
             b64 = base64.b64encode(buf.getvalue()).decode('ascii')
             return f"data:image/jpeg;base64,{b64}"
     except Exception as exc:
         logger.debug("Pillow normalization skipped for %s: %s", file_path, exc)
 
     try:
-        mime = 'image/png' if ext == '.png' else 'image/jpeg'
+        mime = MIME_BY_EXT.get(ext) or _sniff_mime_from_header(file_path) or 'image/jpeg'
+        if not mime.startswith('image/'):
+            mime = 'image/jpeg'
         with open(file_path, 'rb') as fh:
             b64 = base64.b64encode(fh.read()).decode('ascii')
         return f"data:{mime};base64,{b64}"
@@ -200,10 +340,14 @@ def _get_image_display_dims(file_path: Optional[str], max_w: float, max_h: float
     """Computes proportional display width/height (in any consistent unit, e.g. mm or pt) so xhtml2pdf never stretches logos or scans."""
     if not file_path or not os.path.isfile(file_path):
         return max_w, max_h
+    _ensure_heif_support()
     try:
         from PIL import Image, ImageOps
         with Image.open(file_path) as im:
-            im = ImageOps.exif_transpose(im)
+            try:
+                im = ImageOps.exif_transpose(im)
+            except Exception:
+                pass
             w, h = im.size
             if w <= 0 or h <= 0:
                 return max_w, max_h
@@ -529,6 +673,9 @@ def build_employee_profile_pdf(
         if not fpath:
             continue
         ext = os.path.splitext(fpath)[1].lower()
+        kind = _detect_file_kind(fpath)
+        is_pdf = kind == 'pdf'
+        is_image = kind == 'image' and _can_decode_image(fpath)
         doc_title = doc.get_document_type_display() if hasattr(doc, 'get_document_type_display') else str(doc.document_type).replace('_', ' ')
         v_by = ''
         if doc.verified_by:
@@ -545,9 +692,9 @@ def build_employee_profile_pdf(
             'file_path': fpath,
             'file_name': os.path.basename(fpath),
             'ext': ext,
-            'is_image': ext in IMAGE_EXTS,
-            'is_pdf': ext in PDF_EXTS,
-            'page_count': _get_pdf_page_count(fpath) if ext in PDF_EXTS else (1 if ext in IMAGE_EXTS else None),
+            'is_image': is_image,
+            'is_pdf': is_pdf,
+            'page_count': _get_pdf_page_count(fpath) if is_pdf else (1 if is_image else None),
         })
         annex_idx += 1
 
@@ -556,6 +703,9 @@ def build_employee_profile_pdf(
         if not fpath:
             continue
         ext = os.path.splitext(fpath)[1].lower()
+        kind = _detect_file_kind(fpath)
+        is_pdf = kind == 'pdf'
+        is_image = kind == 'image' and _can_decode_image(fpath)
         attachments.append({
             'key': f"tr-{tr.id}",
             'annex_label': _annex_label(annex_idx),
@@ -568,9 +718,9 @@ def build_employee_profile_pdf(
             'file_path': fpath,
             'file_name': os.path.basename(fpath),
             'ext': ext,
-            'is_image': ext in IMAGE_EXTS,
-            'is_pdf': ext in PDF_EXTS,
-            'page_count': _get_pdf_page_count(fpath) if ext in PDF_EXTS else (1 if ext in IMAGE_EXTS else None),
+            'is_image': is_image,
+            'is_pdf': is_pdf,
+            'page_count': _get_pdf_page_count(fpath) if is_pdf else (1 if is_image else None),
         })
         annex_idx += 1
 

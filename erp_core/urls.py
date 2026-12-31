@@ -48,13 +48,60 @@ urlpatterns = [
 
 from django.http import HttpResponseForbidden
 from django.views.decorators.clickjacking import xframe_options_sameorigin
+import mimetypes
+import os
+
+# Register common image/document MIME types missing from minimal Linux /etc/mime.types
+# (e.g. python:3.12-slim often lacks .jfif/.jif/.pjpeg/.webp/.avif/.heic/.heif, causing
+# Django static serve to return application/octet-stream so browsers hide or download scans).
+_EXTRA_MIME_TYPES = {
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.jfif': 'image/jpeg',
+    '.jpe': 'image/jpeg',
+    '.jif': 'image/jpeg',
+    '.pjpeg': 'image/jpeg',
+    '.pjp': 'image/jpeg',
+    '.png': 'image/png',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.bmp': 'image/bmp',
+    '.dib': 'image/bmp',
+    '.tif': 'image/tiff',
+    '.tiff': 'image/tiff',
+    '.avif': 'image/avif',
+    '.heic': 'image/heic',
+    '.heif': 'image/heif',
+    '.ico': 'image/x-icon',
+    '.svg': 'image/svg+xml',
+    '.svgz': 'image/svg+xml',
+    '.pdf': 'application/pdf',
+    '.doc': 'application/msword',
+    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    '.xls': 'application/vnd.ms-excel',
+    '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    '.csv': 'text/csv',
+    '.txt': 'text/plain',
+}
+for _ext, _mime in _EXTRA_MIME_TYPES.items():
+    mimetypes.add_type(_mime, _ext)
+
+
+def _hrm_media_serve_with_mime(request, path, document_root=None, show_indexes=False):
+    response = serve(request, path, document_root=document_root, show_indexes=show_indexes)
+    ext = os.path.splitext(path or '')[1].lower()
+    expected_mime = _EXTRA_MIME_TYPES.get(ext)
+    if expected_mime:
+        current_ct = (response.get('Content-Type') or '').split(';')[0].strip().lower()
+        if not current_ct or current_ct in ('application/octet-stream', 'binary/octet-stream'):
+            response['Content-Type'] = expected_mime
+    return response
+
 
 def block_sensitive_media(request, path):
     return HttpResponseForbidden("Direct access to sensitive attachments is forbidden. Please use the authenticated API endpoint.")
 
-hrm_media_serve = xframe_options_sameorigin(serve)
-
-import os
+hrm_media_serve = xframe_options_sameorigin(_hrm_media_serve_with_mime)
 
 urlpatterns += [
     # Employee profile photos for roster, identity badge & modal display (routed via both /media/ and /api/hrm/ for reverse proxy compatibility)

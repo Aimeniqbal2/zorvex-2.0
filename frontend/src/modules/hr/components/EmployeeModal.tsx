@@ -663,9 +663,18 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
         }
     };
 
+    const isCanvasCompressibleImage = (file: File) => {
+        const name = (file.name || '').toLowerCase();
+        const extMatch = /\.(jpg|jpeg|jfif|jpe|jif|pjpeg|pjp|png|webp)$/i.test(name);
+        if (file.type === 'image/gif' || file.type === 'image/svg+xml' || /\.(gif|svg|tif|tiff|heic|heif|ico|bmp|dib)$/i.test(name)) {
+            return false;
+        }
+        return file.type.startsWith('image/') || extMatch;
+    };
+
     const compressImage = (file: File, maxWidth = 800, maxHeight = 800, quality = 0.85): Promise<File> => {
         return new Promise((resolve) => {
-            if (!file.type.startsWith('image/') || file.type === 'image/gif' || file.type === 'image/svg+xml') {
+            if (!isCanvasCompressibleImage(file)) {
                 resolve(file);
                 return;
             }
@@ -1367,7 +1376,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                                             <input 
                                                 ref={photoFileInputRef}
                                                 type="file" 
-                                                accept="image/*" 
+                                                accept="image/*,.jpg,.jpeg,.jfif,.jpe,.jif,.pjpeg,.pjp,.png,.webp,.gif,.bmp,.dib,.tif,.tiff,.avif,.heic,.heif" 
                                                 onChange={handlePhotoChange} 
                                                 style={{ fontSize: '12.5px', padding: '6px 0' }} 
                                             />
@@ -1394,7 +1403,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                                             )}
                                         </div>
                                         <div style={{ fontSize: '11.5px', color: 'var(--color-text-muted)', marginTop: '6px' }}>
-                                            Used across workforce badges, security rosters, attendance records, and printable reports. Formats: JPG, PNG, WEBP.
+                                            Used across workforce badges, security rosters, attendance records, and printable reports. Formats: JPG, JPEG, JFIF, PNG, WEBP, GIF, BMP, TIFF, AVIF, HEIC.
                                         </div>
                                     </div>
                                 </div>
@@ -2355,7 +2364,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                                                 Register & Upload Scanned Document Record
                                             </div>
                                             <span style={{ fontSize: '11.5px', color: 'var(--color-text-muted)' }}>
-                                                Supported: PDF scans, JPG, PNG, DOC (Max 15MB)
+                                                Supported: PDF, JPG, JPEG, JFIF, PNG, WEBP, GIF, BMP, TIFF, AVIF, HEIC, DOC/DOCX, XLS/XLSX, CSV, TXT (Max 15MB)
                                             </span>
                                         </div>
 
@@ -2395,7 +2404,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                                                 type="file"
                                                 ref={docFileInputRef}
                                                 style={{ display: 'none' }}
-                                                accept=".pdf,image/*,.doc,.docx"
+                                                accept=".pdf,.jpg,.jpeg,.jfif,.jpe,.jif,.pjpeg,.pjp,.png,.webp,.gif,.bmp,.dib,.tif,.tiff,.avif,.heic,.heif,.ico,.svg,.doc,.docx,.xls,.xlsx,.csv,.txt,image/*"
                                                 onChange={e => {
                                                     if (e.target.files && e.target.files[0]) {
                                                         const file = e.target.files[0];
@@ -2443,7 +2452,13 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', flexWrap: 'wrap', gap: '10px' }}>
                                                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                                         <div style={{ width: '38px', height: '38px', borderRadius: '6px', background: 'rgba(16, 185, 129, 0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#059669', fontSize: '22px' }}>
-                                                            <i className={docFile.type.includes('pdf') ? 'bx bxs-file-pdf' : docFile.type.startsWith('image/') ? 'bx bx-image' : 'bx bx-file'}></i>
+                                                            <i className={
+                                                                docFile.type.includes('pdf') || /\.pdf$/i.test(docFile.name)
+                                                                    ? 'bx bxs-file-pdf'
+                                                                    : (docFile.type.startsWith('image/') || /\.(jpg|jpeg|jfif|jpe|jif|pjpeg|pjp|png|webp|gif|bmp|dib|tif|tiff|avif|heic|heif|ico|svg)$/i.test(docFile.name))
+                                                                        ? 'bx bx-image'
+                                                                        : 'bx bx-file'
+                                                            }></i>
                                                         </div>
                                                         <div>
                                                             <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--color-text)', maxWidth: '350px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -2598,7 +2613,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                                                 Log Completed Training & Certificate
                                             </div>
                                             <span style={{ fontSize: '11.5px', color: 'var(--color-text-muted)' }}>
-                                                Upload training certificate scan (PDF, Image)
+                                                Upload training certificate scan (PDF, JPG, JPEG, JFIF, PNG, WEBP, GIF, BMP, TIFF, AVIF, HEIC, DOC/DOCX)
                                             </span>
                                         </div>
 
@@ -2623,7 +2638,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                                                 type="file"
                                                 ref={trainingCertFileInputRef}
                                                 style={{ display: 'none' }}
-                                                accept=".pdf,image/*,.doc,.docx"
+                                                accept=".pdf,.jpg,.jpeg,.jfif,.jpe,.jif,.pjpeg,.pjp,.png,.webp,.gif,.bmp,.dib,.tif,.tiff,.avif,.heic,.heif,.ico,.svg,.doc,.docx,.xls,.xlsx,.csv,.txt,image/*"
                                                 onChange={e => {
                                                     if (e.target.files && e.target.files[0]) {
                                                         const file = e.target.files[0];

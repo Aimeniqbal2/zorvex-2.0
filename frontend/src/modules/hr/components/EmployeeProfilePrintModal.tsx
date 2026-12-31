@@ -118,9 +118,39 @@ const getFileName = (url: string): string => {
     }
 };
 
+const IMAGE_EXT_REGEX = /\.(jpg|jpeg|jfif|jpe|jif|pjpeg|pjp|png|webp|gif|bmp|dib|tif|tiff|avif|heic|heif|ico|svg)$/i;
+
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    jfif: 'image/jpeg',
+    jpe: 'image/jpeg',
+    jif: 'image/jpeg',
+    pjpeg: 'image/jpeg',
+    pjp: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    bmp: 'image/bmp',
+    dib: 'image/bmp',
+    tif: 'image/tiff',
+    tiff: 'image/tiff',
+    avif: 'image/avif',
+    heic: 'image/heic',
+    heif: 'image/heif',
+    ico: 'image/x-icon',
+    svg: 'image/svg+xml',
+};
+
+const getImageMimeFromUrl = (url: string): string => {
+    const clean = url.split('?')[0].split('#')[0].toLowerCase();
+    const match = clean.match(/\.([a-z0-9]+)$/);
+    return (match && IMAGE_MIME_BY_EXT[match[1]]) || 'image/jpeg';
+};
+
 const isImageUrl = (url: string): boolean => {
     const clean = url.split('?')[0].split('#')[0].toLowerCase();
-    return /\.(jpg|jpeg|png|webp|gif|bmp)$/i.test(clean) || url.startsWith('data:image/');
+    return IMAGE_EXT_REGEX.test(clean) || url.startsWith('data:image/');
 };
 
 const isPdfUrl = (url: string): boolean => {
@@ -185,32 +215,84 @@ const StatusPill: React.FC<{ value?: string | null; overrideLabel?: string }> = 
 };
 
 const AnnexImage: React.FC<{ url: string; alt: string }> = ({ url, alt }) => {
-    const [fallback, setFallback] = useState(false);
-    const [failed, setFailed] = useState(false);
-    const src = fallback && url.includes('/media/')
-        ? url.replace('/media/', '/api/hrm/')
-        : url;
+    const [mode, setMode] = useState<'direct' | 'alt_url' | 'blob' | 'failed'>('direct');
+    const [blobUrl, setBlobUrl] = useState<string | null>(null);
 
-    if (failed) {
+    const altUrl = useMemo(() => {
+        if (url.includes('/api/hrm/')) return url.replace('/api/hrm/', '/media/hrm/');
+        if (url.includes('/media/hrm/')) return url.replace('/media/hrm/', '/api/hrm/');
+        return url;
+    }, [url]);
+
+    useEffect(() => {
+        setMode('direct');
+        setBlobUrl(null);
+    }, [url]);
+
+    useEffect(() => {
+        if (mode !== 'blob') return;
+        let active = true;
+        let createdUrl: string | null = null;
+        const mime = getImageMimeFromUrl(url);
+
+        apiClient
+            .get(url, { responseType: 'blob' })
+            .then((res) => {
+                if (!active) return;
+                const serverType = String((res.data as Blob)?.type || '').toLowerCase();
+                const finalType = serverType && serverType.startsWith('image/') ? serverType : mime;
+                const typedBlob = new Blob([res.data], { type: finalType });
+                createdUrl = window.URL.createObjectURL(typedBlob);
+                setBlobUrl(createdUrl);
+            })
+            .catch(() => {
+                if (active) setMode('failed');
+            });
+
+        return () => {
+            active = false;
+            if (createdUrl) {
+                window.URL.revokeObjectURL(createdUrl);
+            }
+        };
+    }, [mode, url]);
+
+    if (mode === 'failed') {
+        const extLabel = (url.split('?')[0].split('#')[0].split('.').pop() || 'file').toUpperCase();
         return (
             <div style={{ padding: '32px', textAlign: 'center', color: '#64748b', fontSize: '12px', border: '1px dashed #cbd5e1', borderRadius: '6px' }}>
-                Unable to render preview image.{' '}
+                Preview not natively supported for <strong>.{extLabel.toLowerCase()}</strong> in this browser.{' '}
                 <a href={url} target="_blank" rel="noopener noreferrer" style={{ color: '#0f4c81', fontWeight: 600 }}>
                     Open Original File
                 </a>
+                <div style={{ marginTop: '6px', fontSize: '11px', color: '#94a3b8' }}>
+                    Click <strong>Download Full PDF</strong> above to embed server-supported image scans directly inside the PDF.
+                </div>
             </div>
         );
     }
+
+    if (mode === 'blob' && !blobUrl) {
+        return (
+            <div style={{ padding: '28px', textAlign: 'center', color: '#64748b', fontSize: '12px' }}>
+                Loading image scan...
+            </div>
+        );
+    }
+
+    const src = mode === 'blob' && blobUrl ? blobUrl : mode === 'alt_url' ? altUrl : url;
 
     return (
         <img
             src={src}
             alt={alt}
             onError={() => {
-                if (!fallback && url.includes('/media/hrm/')) {
-                    setFallback(true);
+                if (mode === 'direct' && altUrl !== url) {
+                    setMode('alt_url');
+                } else if (mode === 'direct' || mode === 'alt_url') {
+                    setMode('blob');
                 } else {
-                    setFailed(true);
+                    setMode('failed');
                 }
             }}
             style={{
