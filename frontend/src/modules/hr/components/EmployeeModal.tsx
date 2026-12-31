@@ -60,18 +60,26 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     const [photoRemoved, setPhotoRemoved] = useState(false);
     const photoFileInputRef = useRef<HTMLInputElement>(null);
 
+    const normalizeHrmMediaUrl = (rawUrl: string): string => {
+        // Production nginx marks /media/ as internal (404). Route HRM media through /api/hrm/ (proxied to Django).
+        return rawUrl
+            .replace('/media/hrm/employee_documents/', '/api/hrm/employee_documents/')
+            .replace('/media/hrm/training_certificates/', '/api/hrm/training_certificates/')
+            .replace('/media/hrm/employee_photos/', '/api/hrm/employee_photos/');
+    };
+
     const getPhotoUrl = (photo: string | null | undefined): string | null => {
         if (!photo || photo === 'null' || photo === 'undefined' || photo === 'None' || photo === '1') return null;
-        if (photo.startsWith('http://') || photo.startsWith('https://') || photo.startsWith('data:')) return photo;
-        if (photo.startsWith('/')) return photo;
-        return `/media/${photo}`;
+        if (photo.startsWith('http://') || photo.startsWith('https://') || photo.startsWith('data:')) return normalizeHrmMediaUrl(photo);
+        if (photo.startsWith('/')) return normalizeHrmMediaUrl(photo);
+        return normalizeHrmMediaUrl(`/media/${photo}`);
     };
 
     const getFileUrl = (filePath: string | null | undefined): string | null => {
         if (!filePath || filePath === 'null' || filePath === 'undefined' || filePath === 'None' || filePath === '1') return null;
-        if (filePath.startsWith('http://') || filePath.startsWith('https://') || filePath.startsWith('blob:') || filePath.startsWith('data:')) return filePath;
-        if (filePath.startsWith('/')) return filePath;
-        return `/media/${filePath}`;
+        if (filePath.startsWith('http://') || filePath.startsWith('https://') || filePath.startsWith('blob:') || filePath.startsWith('data:')) return normalizeHrmMediaUrl(filePath);
+        if (filePath.startsWith('/')) return normalizeHrmMediaUrl(filePath);
+        return normalizeHrmMediaUrl(`/media/${filePath}`);
     };
 
     // Form Data

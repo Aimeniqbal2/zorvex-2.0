@@ -86,6 +86,12 @@ const STATUS_STYLE_MAP: Record<string, { bg: string; color: string; border: stri
     INACTIVE: { bg: '#f1f5f9', color: '#475569', border: '#cbd5e1', label: 'INACTIVE' },
 };
 
+const normalizeHrmMediaUrl = (rawUrl: string): string =>
+    rawUrl
+        .replace('/media/hrm/employee_documents/', '/api/hrm/employee_documents/')
+        .replace('/media/hrm/training_certificates/', '/api/hrm/training_certificates/')
+        .replace('/media/hrm/employee_photos/', '/api/hrm/employee_photos/');
+
 const getFileUrl = (filePath: string | null | undefined): string | null => {
     if (!filePath || filePath === 'null' || filePath === 'undefined' || filePath === 'None' || filePath === '1') {
         return null;
@@ -96,10 +102,10 @@ const getFileUrl = (filePath: string | null | undefined): string | null => {
         filePath.startsWith('blob:') ||
         filePath.startsWith('data:')
     ) {
-        return filePath;
+        return normalizeHrmMediaUrl(filePath);
     }
-    if (filePath.startsWith('/')) return filePath;
-    return `/media/${filePath}`;
+    if (filePath.startsWith('/')) return normalizeHrmMediaUrl(filePath);
+    return normalizeHrmMediaUrl(`/media/${filePath}`);
 };
 
 const getFileName = (url: string): string => {
@@ -259,6 +265,7 @@ export const EmployeeProfilePrintModal: React.FC<EmployeeProfilePrintModalProps>
 
     const [photoFallback, setPhotoFallback] = useState(false);
     const [photoFailed, setPhotoFailed] = useState(false);
+    const [downloadingPdf, setDownloadingPdf] = useState(false);
 
     useEffect(() => {
         if (!isOpen) return;
@@ -402,6 +409,51 @@ export const EmployeeProfilePrintModal: React.FC<EmployeeProfilePrintModalProps>
 
     const handlePrint = () => {
         window.print();
+    };
+
+    const handleDownloadMergedPdf = async () => {
+        setDownloadingPdf(true);
+        try {
+            const res = await apiClient.get(`/api/hrm/employees/${employee.id}/profile-pdf/`, {
+                params: {
+                    client_safe: clientSafeMode ? '1' : '0',
+                    include_photo: includePhoto ? '1' : '0',
+                    include_deployments: includeDeployments ? '1' : '0',
+                    include_documents: includeDocuments ? '1' : '0',
+                    include_references: includeReferences ? '1' : '0',
+                    include_next_of_kin: includeNextOfKin ? '1' : '0',
+                    download: '1',
+                },
+                responseType: 'blob',
+                timeout: 120000,
+            });
+            const blob = new Blob([res.data], { type: 'application/pdf' });
+            const url = window.URL.createObjectURL(blob);
+            const cleanSlug = `${officialCode}_${fullName}`.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'employee';
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `Profile_${cleanSlug}.pdf`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => window.URL.revokeObjectURL(url), 10000);
+        } catch (err: any) {
+            let msg = 'Failed to generate complete merged PDF.';
+            if (err?.response?.data instanceof Blob) {
+                try {
+                    const txt = await err.response.data.text();
+                    const parsed = JSON.parse(txt);
+                    if (parsed?.error) msg = parsed.error;
+                } catch {
+                    // keep default
+                }
+            } else if (err?.response?.data?.error || err?.message) {
+                msg = err?.response?.data?.error || err.message;
+            }
+            alert(msg);
+        } finally {
+            setDownloadingPdf(false);
+        }
     };
 
     if (!isOpen) return null;
@@ -760,12 +812,35 @@ export const EmployeeProfilePrintModal: React.FC<EmployeeProfilePrintModalProps>
 
                         <button
                             type="button"
-                            onClick={handlePrint}
+                            disabled={downloadingPdf}
+                            onClick={handleDownloadMergedPdf}
+                            title="Download a single multi-page A4 PDF including the profile, photo, image scans, AND all pages of every uploaded PDF document"
                             style={{
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 gap: '6px',
                                 padding: '7px 14px',
+                                borderRadius: '6px',
+                                border: 'none',
+                                background: downloadingPdf ? '#64748b' : '#2563eb',
+                                color: '#ffffff',
+                                fontWeight: 700,
+                                fontSize: '12.5px',
+                                cursor: downloadingPdf ? 'wait' : 'pointer',
+                            }}
+                        >
+                            <i className={downloadingPdf ? 'bx bx-loader-alt bx-spin' : 'bx bxs-download'} style={{ fontSize: '16px' }}></i>
+                            {downloadingPdf ? 'Generating PDF...' : 'Download Full PDF'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handlePrint}
+                            title="Browser print preview (use Download Full PDF to merge multi-page uploaded PDF documents)"
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                padding: '7px 12px',
                                 borderRadius: '6px',
                                 border: 'none',
                                 background: '#16a34a',
@@ -776,7 +851,7 @@ export const EmployeeProfilePrintModal: React.FC<EmployeeProfilePrintModalProps>
                             }}
                         >
                             <i className="bx bx-printer" style={{ fontSize: '16px' }}></i>
-                            Print / Save as PDF
+                            Print
                         </button>
                         <button
                             type="button"
@@ -1205,13 +1280,13 @@ export const EmployeeProfilePrintModal: React.FC<EmployeeProfilePrintModalProps>
                             </div>
                         )}
 
-                        {/* Non-image (PDF/DOC) Attachments Index */}
+                        {/* Non-image (PDF/DOC) Attachments Preview & Index */}
                         {includeDocuments && nonImageAttachments.length > 0 && (
                             <div className="emp-profile-avoid-break" style={{ marginBottom: '13px' }}>
                                 <div style={sectionTitleStyle}>
-                                    <span>Attached PDF / Document Files (External Annex Index)</span>
-                                    <span style={{ fontWeight: 600, fontSize: '9px', color: '#64748b' }}>
-                                        {nonImageAttachments.length} File{nonImageAttachments.length === 1 ? '' : 's'}
+                                    <span>Attached PDF / Document Files ({nonImageAttachments.length})</span>
+                                    <span style={{ fontWeight: 600, fontSize: '9px', color: '#0f4c81' }}>
+                                        Merged into Full PDF Download
                                     </span>
                                 </div>
                                 <div style={{ border: '1px solid #cbd5e1', borderRadius: '4px', padding: '8px 10px', background: '#f8fafc', fontSize: '9.5px' }}>
@@ -1247,8 +1322,8 @@ export const EmployeeProfilePrintModal: React.FC<EmployeeProfilePrintModalProps>
                                             </div>
                                         </div>
                                     ))}
-                                    <div style={{ marginTop: '5px', fontSize: '9px', color: '#64748b', fontStyle: 'italic' }}>
-                                        Note: Uploaded image scans are printed directly on the following Annex pages. PDF/DOC files are indexed above and can be opened directly from the HR portal.
+                                    <div style={{ marginTop: '5px', fontSize: '9px', color: '#0f4c81', fontWeight: 600 }}>
+                                        Click <strong>Download Full PDF</strong> above to get a single multi-page PDF with ALL pages of every uploaded PDF document and image scan merged inside.
                                     </div>
                                 </div>
                             </div>
@@ -1289,6 +1364,61 @@ export const EmployeeProfilePrintModal: React.FC<EmployeeProfilePrintModalProps>
                             </div>
                         </div>
                     </div>
+
+                    {/* INLINE PDF ANNEX PREVIEW PAGES (Screen preview; full pages merged in Download Full PDF) */}
+                    {includeDocuments &&
+                        nonImageAttachments
+                            .filter((att) => att.isPdf)
+                            .map((att) => (
+                                <div key={`pdf-prev-${att.key}`} className="emp-profile-sheet emp-profile-annex-sheet emp-no-print">
+                                    {renderLetterhead(`${att.annexLabel} • ${att.title} (PDF Preview)`, true)}
+                                    <div
+                                        style={{
+                                            display: 'flex',
+                                            justifyContent: 'space-between',
+                                            alignItems: 'center',
+                                            flexWrap: 'wrap',
+                                            gap: '8px',
+                                            padding: '7px 10px',
+                                            marginBottom: '10px',
+                                            background: '#eff6ff',
+                                            border: '1px solid #bfdbfe',
+                                            borderRadius: '4px',
+                                            fontSize: '10px',
+                                        }}
+                                    >
+                                        <div>
+                                            <strong style={{ color: '#0f2a4a' }}>{att.title}</strong>
+                                            <span style={{ color: '#475569' }}> — {att.fileName}</span>
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                            <StatusPill value={att.status} />
+                                            <a
+                                                href={att.url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                style={{ color: '#1d4ed8', fontWeight: 700, textDecoration: 'none' }}
+                                            >
+                                                Open PDF ↗
+                                            </a>
+                                        </div>
+                                    </div>
+                                    <iframe
+                                        src={att.url}
+                                        title={`${att.annexLabel} - ${att.title}`}
+                                        style={{
+                                            width: '100%',
+                                            height: '235mm',
+                                            border: '1px solid #cbd5e1',
+                                            borderRadius: '4px',
+                                            background: '#f8fafc',
+                                        }}
+                                    />
+                                    <div style={{ marginTop: '6px', fontSize: '9px', color: '#475569', textAlign: 'center' }}>
+                                        Preview of uploaded PDF. Use <strong>Download Full PDF</strong> in the top toolbar to export a single PDF with <strong>all pages</strong> merged together.
+                                    </div>
+                                </div>
+                            ))}
 
                     {/* ANNEX PAGES: Full-Page Uploaded Image Documents & Training Certificates */}
                     {includeDocuments &&

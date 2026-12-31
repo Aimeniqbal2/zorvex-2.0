@@ -783,6 +783,47 @@ class EmployeeViewSet(TenantModelViewSet):
                 'strn': '',
             })
 
+    @action(detail=True, methods=['get'], url_path='profile-pdf')
+    def profile_pdf(self, request, pk=None):
+        """
+        Generates a complete, multi-page A4 Employee / Security Guard Profile PDF
+        with all uploaded image scans AND ALL pages of every uploaded PDF document
+        merged directly into a single downloadable PDF.
+        """
+        from django.http import HttpResponse
+        from hrm.services.employee_profile_pdf import build_employee_profile_pdf
+
+        employee = self.get_object()
+
+        def _flag(name: str, default: bool) -> bool:
+            raw = request.query_params.get(name)
+            if raw is None:
+                return default
+            return str(raw).strip().lower() not in ('0', 'false', 'no', 'off')
+
+        is_security = (str(getattr(employee.company, 'business_type', '') or '').lower() == 'security')
+        try:
+            pdf_bytes, filename = build_employee_profile_pdf(
+                employee,
+                client_safe=_flag('client_safe', True),
+                include_photo=_flag('include_photo', True),
+                include_deployments=_flag('include_deployments', is_security),
+                include_documents=_flag('include_documents', True),
+                include_references=_flag('include_references', False),
+                include_next_of_kin=_flag('include_next_of_kin', False),
+            )
+            disposition = 'attachment' if _flag('download', True) else 'inline'
+            resp = HttpResponse(pdf_bytes, content_type='application/pdf')
+            resp['Content-Disposition'] = f'{disposition}; filename="{filename}"'
+            resp['Cache-Control'] = 'no-store'
+            return resp
+        except Exception as exc:
+            logger.exception("Failed generating employee profile PDF for %s: %s", employee.id, exc)
+            return Response(
+                {'error': f'Failed to generate profile PDF: {exc}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
     @action(detail=True, methods=['post'], url_path='assign-deployment')
     def assign_deployment(self, request, pk=None):
         """
