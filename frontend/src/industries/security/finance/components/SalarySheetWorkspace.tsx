@@ -19,6 +19,7 @@ import {
   fetchSalarySheets,
   makeSalarySheet,
   paySalarySheetLines,
+  resolveLocationPayBreakdown,
   setSalaryCustomDateRange,
   toggleSalaryLineHold,
   updateSalaryDraftLine,
@@ -32,6 +33,68 @@ const fmtInt = (val: number | string | undefined | null) =>
 
 const fmtPkr = (val: number | string | undefined | null) =>
   `Rs ${Math.round(Number(val || 0)).toLocaleString('en-PK')}`;
+
+const renderLocationPayBreakdown = (
+  summary: SalarySheetLineItem['locations_summary'] | undefined | null,
+  proratedSalary: number | string | undefined | null,
+  overtimePayable: number | string | undefined | null
+) => {
+  const { items, otherOtAmount, isEstimated } = resolveLocationPayBreakdown(
+    summary,
+    proratedSalary,
+    overtimePayable
+  );
+  if (items.length === 0) {
+    return <span style={{ color: 'var(--color-text-muted)' }}>—</span>;
+  }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+      {items.map((loc, idx) => {
+        const parts: string[] = [];
+        if (loc.regular_shifts > 0 || loc.regular_amount > 0) {
+          parts.push(`${loc.regular_shifts}D: ${fmtInt(loc.regular_amount)}`);
+        }
+        if (loc.ot_shifts > 0 || loc.ot_amount > 0) {
+          parts.push(`${loc.ot_shifts}OT: ${fmtInt(loc.ot_amount)}`);
+        }
+        return (
+          <div
+            key={idx}
+            style={{
+              fontSize: '10.5px',
+              lineHeight: 1.3,
+              paddingBottom: idx < items.length - 1 ? '2px' : 0,
+              borderBottom: idx < items.length - 1 ? '1px dashed var(--color-border)' : 'none',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', alignItems: 'baseline' }}>
+              <strong style={{ fontWeight: 700, color: 'var(--color-text)' }}>{loc.site_name}</strong>
+              <strong style={{ color: '#0369a1', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                {fmtInt(loc.total_amount)}
+              </strong>
+            </div>
+            {parts.length > 0 && (
+              <div style={{ fontSize: '9.5px', color: 'var(--color-text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                {parts.join(' • ')}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {otherOtAmount > 0 && (
+        <div style={{ fontSize: '9.5px', color: '#7c3aed', display: 'flex', justifyContent: 'space-between', gap: '8px', paddingTop: '2px', borderTop: '1px dashed var(--color-border)' }}>
+          <span>Other OT / Add.</span>
+          <strong style={{ fontVariantNumeric: 'tabular-nums' }}>+{fmtInt(otherOtAmount)}</strong>
+        </div>
+      )}
+      {isEstimated && (
+        <div style={{ fontSize: '9px', color: '#b45309', fontStyle: 'italic' }}>
+          Shift-based est. (Sync sheet for exact)
+        </div>
+      )}
+    </div>
+  );
+};
 
 interface SalarySheetWorkspaceProps {
   onOpenGlMappings?: () => void;
@@ -1065,6 +1128,7 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                     <th rowSpan={2} style={thBase}>Net Salary Payable</th>
                     <th rowSpan={2} style={{ ...thBase, minWidth: '110px' }}>Mode Of Payment</th>
                     <th rowSpan={2} style={{ ...thBase, minWidth: '150px' }}>Location</th>
+                    <th rowSpan={2} style={{ ...thBase, minWidth: '215px', textAlign: 'left' }}>Location Pay Breakdown</th>
                     <th rowSpan={2} style={thBase}>Sign / Contact</th>
                     <th rowSpan={2} style={thBase}>CNIC #</th>
                     <th rowSpan={2} style={thBase}>Date of Issue</th>
@@ -1334,6 +1398,11 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                         )}
                       </td>
 
+                      {/* Informational Location-Wise Salary Breakdown */}
+                      <td style={{ ...tdBase, textAlign: 'left', whiteSpace: 'normal', minWidth: '215px', background: 'rgba(2, 132, 199, 0.03)' }}>
+                        {renderLocationPayBreakdown(row.locations_summary, row.prorated_salary, row.overtime_payable)}
+                      </td>
+
                       <td style={tdBase}>{row.contact_number || '—'}</td>
                       <td style={{ ...tdBase, fontFamily: 'monospace' }}>{row.cnic_number || '—'}</td>
                       <td style={tdBase}>{row.cnic_issue_date || '—'}</td>
@@ -1361,7 +1430,7 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                     <td style={tdBase}>{fmtInt(liveTotals.adv)}</td>
                     <td style={{ ...tdBase, color: '#dc2626' }}>{fmtInt(liveTotals.ded)}</td>
                     <td style={{ ...tdBase, color: '#059669' }}>{fmtInt(liveTotals.net)}</td>
-                    <td colSpan={5} style={tdBase}></td>
+                    <td colSpan={6} style={tdBase}></td>
                   </tr>
                 </tbody>
               </table>
@@ -1540,6 +1609,7 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                       <th rowSpan={2} style={thBase}>Net Payable</th>
                       <th rowSpan={2} style={thBase}>Mode</th>
                       <th rowSpan={2} style={{ ...thBase, minWidth: '140px' }}>Location</th>
+                      <th rowSpan={2} style={{ ...thBase, minWidth: '210px', textAlign: 'left' }}>Location Pay Breakdown</th>
                       <th rowSpan={2} style={thBase}>Contact / CNIC</th>
                       <th rowSpan={2} style={thBase}>Status / Action</th>
                     </tr>
@@ -1617,6 +1687,9 @@ export const SalarySheetWorkspace: React.FC<SalarySheetWorkspaceProps> = ({
                           </td>
                           <td style={tdBase}>{ln.mode_of_payment || '-'}</td>
                           <td style={{ ...tdBase, textAlign: 'left', whiteSpace: 'normal' }}>{ln.locations_text || '-'}</td>
+                          <td style={{ ...tdBase, textAlign: 'left', whiteSpace: 'normal', minWidth: '210px', background: 'rgba(2, 132, 199, 0.03)' }}>
+                            {renderLocationPayBreakdown(ln.locations_summary, ln.prorated_salary, ln.overtime_payable)}
+                          </td>
                           <td style={{ ...tdBase, fontSize: '10.5px' }}>
                             <div>{ln.contact_number || '-'}</div>
                             <div style={{ color: 'var(--color-text-muted)', fontFamily: 'monospace' }}>{ln.cnic_number || ''}</div>

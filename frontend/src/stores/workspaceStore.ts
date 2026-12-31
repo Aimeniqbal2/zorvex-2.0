@@ -10,9 +10,20 @@ export interface WorkspaceTab {
     icon: string;
 }
 
+export interface PendingModuleTarget {
+    moduleCode: string;
+    tab?: string;
+    subTab?: string;
+    filter?: string;
+    search?: string;
+    entityId?: string;
+    nonce: number;
+}
+
 export interface WorkspaceState {
     tabs: WorkspaceTab[];
     activeTabId: string | null;
+    pendingTarget: PendingModuleTarget | null;
     
     openTab: (module: ERPModule) => void;
     closeTab: (tabId: string) => void;
@@ -23,6 +34,8 @@ export interface WorkspaceState {
     resetWorkspace: () => void;
     updateTab: (tabId: string, updates: Partial<WorkspaceTab>) => void;
     pruneStaleIndustryTabs: (isSecurity: boolean) => void;
+    setPendingTarget: (target: Omit<PendingModuleTarget, 'nonce'>) => void;
+    consumePendingTarget: (moduleCode: string) => PendingModuleTarget | null;
 }
 
 export const useWorkspaceStore = create<WorkspaceState>()(
@@ -30,6 +43,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         (set, get) => ({
             tabs: [],
             activeTabId: null,
+            pendingTarget: null,
 
     openTab: (module: ERPModule) => {
         const { tabs, activeTabId } = get();
@@ -151,6 +165,34 @@ export const useWorkspaceStore = create<WorkspaceState>()(
             newActiveTabId = updatedTabs.length > 0 ? updatedTabs[0].id : null;
         }
         set({ tabs: updatedTabs, activeTabId: newActiveTabId });
+    },
+
+    setPendingTarget: (target) => {
+        set({ pendingTarget: { ...target, nonce: Date.now() + Math.random() } });
+    },
+
+    consumePendingTarget: (moduleCode: string) => {
+        const cur = get().pendingTarget;
+        if (!cur) return null;
+        const aliases: Record<string, string[]> = {
+            hr: ['hr', 'guards_staff', 'employee_info'],
+            guards_staff: ['hr', 'guards_staff'],
+            employee_info: ['employee_info'],
+            operations: ['operations', 'security_ops'],
+            security_ops: ['operations', 'security_ops'],
+            finance: ['finance', 'security_finance'],
+            security_finance: ['finance', 'security_finance'],
+            crm: ['crm', 'clients_contracts'],
+            clients_contracts: ['crm', 'clients_contracts'],
+            inventory: ['inventory', 'store_equipment'],
+            store_equipment: ['inventory', 'store_equipment'],
+            purchasing: ['purchasing', 'vendors_purchasing'],
+            vendors_purchasing: ['purchasing', 'vendors_purchasing'],
+        };
+        const matchList = aliases[moduleCode] || [moduleCode];
+        if (!matchList.includes(cur.moduleCode)) return null;
+        set({ pendingTarget: null });
+        return cur;
     }
         }),
         {

@@ -10,12 +10,12 @@ User = get_user_model()
 
 # Mapping between high-level notification modules and underlying engine/permission codes
 MODULE_CODE_MAP = {
-    'OPERATIONS': ['operations', 'security_ops', 'guards_staff'],
-    'HR': ['hr', 'payroll', 'guards_staff'],
-    'FINANCE': ['finance', 'billing', 'accounting', 'security_finance'],
+    'OPERATIONS': ['operations', 'security_ops', 'guards_staff', 'employee_info'],
+    'HR': ['hr', 'hrm', 'payroll', 'guards_staff', 'employee_info'],
+    'FINANCE': ['finance', 'security_finance', 'billing', 'accounting'],
     'INVENTORY': ['inventory', 'purchasing', 'store_equipment', 'vendors_purchasing'],
     'CRM': ['crm', 'sales', 'clients_contracts', 'fast_costing'],
-    'SYSTEM': ['core', 'settings', 'platform'],
+    'SYSTEM': ['core', 'settings', 'platform', 'executive_command'],
 }
 
 ROLE_MODULE_RESTRICTIONS = {
@@ -44,8 +44,21 @@ def user_has_module_access(user, module: str) -> bool:
         return False
 
     # Superusers and company admins have full executive access across all modules
-    if getattr(user, 'is_superuser', False) or (getattr(user, 'role', '') or '').lower() in ('super_admin', 'admin'):
+    if getattr(user, 'is_superuser', False) or (getattr(user, 'role', '') or '').lower() in ('super_admin', 'admin', 'company_admin', 'ceo', 'coo', 'owner'):
         return True
+
+    # Executive CompanyRole (CEO / COO / Owner / Admin) has full access across modules
+    company_role = getattr(user, 'company_role', None)
+    if company_role:
+        cr_code = str(getattr(company_role, 'code', '') or '').strip().lower()
+        cr_name = str(getattr(company_role, 'name', '') or '').strip().lower()
+        exec_roles = {
+            'ceo', 'coo', 'owner', 'admin', 'company_admin', 'company admin',
+            'super_admin', 'super admin', 'chief executive officer',
+            'chief operating officer', 'managing director',
+        }
+        if cr_code in exec_roles or cr_name in exec_roles:
+            return True
 
     mod_key = (module or '').upper()
     target_codes = MODULE_CODE_MAP.get(mod_key, [mod_key.lower()])
@@ -66,13 +79,12 @@ def user_has_module_access(user, module: str) -> bool:
         return mod_key in allowed
 
     # 3. CompanyRole check
-    company_role = getattr(user, 'company_role', None)
     if company_role and company_role.permissions:
         perms = [str(p).lower() for p in company_role.permissions]
         return any(any(code in p for code in target_codes) for p in perms)
 
-    # 4. Manager role: broad access to enabled company modules
-    if user_role == 'manager':
+    # 4. Full-company Manager / Staff role: allow enabled company modules
+    if user_role in ('manager', 'staff'):
         company_id = getattr(user, 'company_id', None)
         if company_id:
             try:
@@ -239,7 +251,7 @@ def sync_operational_alerts(company, user=None):
                 title=f"Temporary Service: {client_name}",
                 message=f"TSR [{ref}] for {client_name} - {tsr.site_name}{date_range} is {status_label}. Verify shift attendance in Temporary Services Muster.",
                 severity=severity,
-                action_url='/monthly-muster',
+                action_url='/crm?tab=temp_services',
                 metadata={'tsr_id': str(tsr.id), 'site_name': tsr.site_name},
                 source_id=f"op_tsr_{tsr.id}_{tsr.status}"
             )
@@ -262,19 +274,61 @@ def sync_operational_alerts(company, user=None):
 
     # 2. ── HR & WORKFORCE ALERTS ───────────────────────────────────────────
     try:
-        from hrm.models import Employee
+        from hrm.models import Employee, LeaveRequest
+        # Pending OSL requests (Critical alert for HR & Operations)
+        osl_guards = Employee.objects.filter(company=company, employment_status='OSL', is_deleted=False)
+        for emp in osl_guards:
+            full_name = f"{emp.first_name} {emp.last_name}".strip()
+            code = getattr(emp, 'display_code', None) or emp.employee_code or "EMP"
+            notify_module(
+                company=company,
+                module='HR',
+                title=f"OSL Pending Review: {full_name} ({code})",
+                message=f"Guard {full_name} ({code}) is marked OSL and awaiting HR confirmation or cancellation.",
+                severity='WARNING',
+                action_url=f"/team?tab=EMPLOYEES&filter=OSL&search={code}",
+                metadata={'employee_id': str(emp.id), 'code': code, 'event': 'OSL_PENDING'},
+                source_id=f"hr_osl_pending_{emp.id}"
+            )
+            notify_module(
+                company=company,
+                module='OPERATIONS',
+                title=f"OSL Pending Review: {full_name} ({code})",
+                message=f"Guard {full_name} ({code}) is marked OSL and pending HR review.",
+                severity='WARNING',
+                action_url=f"/employee-info?filter=OSL&search={code}",
+                metadata={'employee_id': str(emp.id), 'code': code, 'event': 'OSL_PENDING'},
+                source_id=f"op_osl_pending_{emp.id}"
+            )
+
+        # Pending Leave Requests
+        pending_leaves = LeaveRequest.objects.filter(company=company, status='PENDING', is_deleted=False).select_related('employee')[:10]
+        for lr in pending_leaves:
+            emp = lr.employee
+            emp_name = f"{emp.first_name} {emp.last_name}".strip() if emp else "Employee"
+            notify_module(
+                company=company,
+                module='HR',
+                title=f"Pending Leave Request: {emp_name}",
+                message=f"Leave request for {emp_name} ({lr.start_date} to {lr.end_date}) is awaiting review/approval.",
+                severity='WARNING',
+                action_url='/team?tab=LEAVE',
+                metadata={'leave_request_id': str(lr.id)},
+                source_id=f"hr_leave_pending_{lr.id}"
+            )
+
         # Restricted workforce deployments (Exclusive HR Control)
         restr_guards = Employee.objects.filter(company=company, is_restricted=True, is_deleted=False)
         for emp in restr_guards:
             full_name = f"{emp.first_name} {emp.last_name}".strip()
-            code = emp.employee_code or "EMP"
+            code = getattr(emp, 'display_code', None) or emp.employee_code or "EMP"
             notify_module(
                 company=company,
                 module='HR',
                 title=f"Restricted Workforce: {full_name} ({code})",
                 message=f"Employee {full_name} ({code}) is placed under Exclusive HR Control with restricted location deployment rules.",
                 severity='WARNING',
-                action_url='/team',
+                action_url=f"/team?tab=EMPLOYEES&search={code}",
                 metadata={'employee_id': str(emp.id), 'code': code},
                 source_id=f"hr_restricted_{emp.id}"
             )
@@ -288,7 +342,7 @@ def sync_operational_alerts(company, user=None):
                 title="Workforce Strength Summary",
                 message=f"Total active registered personnel: {active_emp_count} security guards & staff.",
                 severity='INFO',
-                action_url='/team',
+                action_url='/team?tab=EMPLOYEES',
                 metadata={'active_count': active_emp_count},
                 source_id=f"hr_workforce_summary_{company.id}"
             )
@@ -298,6 +352,7 @@ def sync_operational_alerts(company, user=None):
     # 3. ── FINANCE & BILLING ALERTS ────────────────────────────────────────
     try:
         from billing.models import ClientInvoice
+        from finance.models import AdvanceSheet
         invoices = ClientInvoice.objects.filter(company=company, is_deleted=False).order_by('-invoice_date')[:5]
         for inv in invoices:
             client_name = inv.client.name if inv.client else "Client"
@@ -312,9 +367,24 @@ def sync_operational_alerts(company, user=None):
                 title=f"Sales Tax Invoice: {inv_num}",
                 message=f"Invoice {inv_num} for {client_name} ({amount_formatted}) is {status_text}. Review or print sales tax document.",
                 severity=severity,
-                action_url='/accounting',
+                action_url='/accounting?tab=invoicing&sub=INVOICES',
                 metadata={'invoice_id': str(inv.id), 'amount': float(inv.grand_total or 0)},
                 source_id=f"fin_inv_{inv.id}_{inv.status}"
+            )
+
+        # Pending Advance Sheets awaiting Finance action
+        pending_advs = AdvanceSheet.objects.filter(company=company, status='SUBMITTED', is_deleted=False)[:5]
+        for sheet in pending_advs:
+            scope_label = 'Indirect Staff (HR)' if sheet.sheet_scope == 'INDIRECT' else 'Direct Staff (Operations)'
+            notify_module(
+                company=company,
+                module='FINANCE',
+                title=f"Pending Advance Sheet: {sheet.sheet_number or sheet.month}",
+                message=f"{scope_label} advance sheet for {sheet.month} ({sheet.total_employees} emp, PKR {sheet.total_requested_amount:,.0f}) is awaiting Finance approval.",
+                severity='WARNING',
+                action_url='/accounting?tab=advance_sheets',
+                metadata={'advance_sheet_id': str(sheet.id), 'scope': sheet.sheet_scope},
+                source_id=f"fin_advsheet_pending_{sheet.id}"
             )
     except Exception as e:
         logger.error("Error generating Finance alerts: %s", e)

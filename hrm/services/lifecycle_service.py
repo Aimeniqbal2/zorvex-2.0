@@ -1171,6 +1171,7 @@ class LifecycleService:
         with transaction.atomic():
             employee.employment_status = 'OSL'
             employee._skip_history_log = True
+            employee._skip_osl_notif = True
             employee.save(update_fields=['employment_status', 'updated_at'])
 
             # Create or update JumpRecord
@@ -1192,6 +1193,7 @@ class LifecycleService:
                 jump_rec.reported_by_department = reported_by_department
                 jump_rec.reported_by = user
                 jump_rec.reason = reason or f"Reported as OSL by {reported_by_department}"
+                jump_rec._skip_osl_notif = True
                 jump_rec.save(update_fields=['absent_since', 'reported_by_department', 'reported_by', 'reason', 'updated_at'])
 
             summary = notes or f"Employee reported as OSL by {reported_by_department}. Reason: {reason or 'Unexcused absence'}"
@@ -1212,6 +1214,38 @@ class LifecycleService:
                     'previous_status': old_status,
                 }
             )
+
+            def _send_osl_reported_notif():
+                try:
+                    from notifications.services import notify_module
+                    full_name = f"{employee.first_name} {employee.last_name}".strip()
+                    code = getattr(employee, 'display_code', None) or employee.employee_code or 'EMP'
+                    actor_name = (user.get_full_name() or user.username) if user else reported_by_department
+                    rsn = reason or 'Absent from assigned post without notice'
+                    notify_module(
+                        company=employee.company,
+                        module='HR',
+                        title=f"OSL Request from {reported_by_department}: {full_name} ({code})",
+                        message=f"{actor_name} ({reported_by_department}) reported {full_name} ({code}) as OSL effective {d}. Reason: {rsn}. Please review & Confirm or Cancel.",
+                        severity='WARNING',
+                        action_url=f"/team?tab=EMPLOYEES&filter=OSL&search={code}",
+                        metadata={'employee_id': str(employee.id), 'code': code, 'jump_record_id': str(jump_rec.id), 'event': 'OSL_REPORTED'},
+                        source_id=f"hr_osl_rep_{employee.id}_{jump_rec.id}_{d}",
+                    )
+                    notify_module(
+                        company=employee.company,
+                        module='OPERATIONS',
+                        title=f"OSL Reported: {full_name} ({code})",
+                        message=f"Guard {full_name} ({code}) marked OSL by {reported_by_department} effective {d}. Awaiting HR review.",
+                        severity='WARNING',
+                        action_url=f"/employee-info?filter=OSL&search={code}",
+                        metadata={'employee_id': str(employee.id), 'code': code, 'jump_record_id': str(jump_rec.id), 'event': 'OSL_REPORTED'},
+                        source_id=f"op_osl_rep_{employee.id}_{jump_rec.id}_{d}",
+                    )
+                except Exception:
+                    pass
+
+            transaction.on_commit(_send_osl_reported_notif)
             return jump_rec, history
 
     @classmethod
@@ -1254,6 +1288,7 @@ class LifecycleService:
                 employee.employment_status = 'ACTIVE'
                 employee.is_active = True
                 employee._skip_history_log = True
+                employee._skip_osl_notif = True
                 employee.save(update_fields=['employment_status', 'is_active', 'updated_at'])
 
             from hrm.models import JumpRecord, JumpRecordStatus
@@ -1268,6 +1303,7 @@ class LifecycleService:
                 j.resolved_at = timezone.now()
                 j.resolved_by = user
                 j.resolution_notes = reason or notes or 'OSL cancelled by HR: guard returned / reported in error'
+                j._skip_osl_notif = True
                 j.save(update_fields=['status', 'resolution_type', 'resolved_at', 'resolved_by', 'resolution_notes', 'updated_at'])
 
             summary = notes or f"OSL cancelled by HR. Guard restored to ACTIVE duty without penalty. Reason: {reason or 'Returned / mistake'}"
@@ -1286,6 +1322,26 @@ class LifecycleService:
                     'cancelled_by': user.get_full_name() if user else None,
                 }
             )
+
+            def _send_osl_cancelled_notif():
+                try:
+                    from notifications.services import notify_module
+                    full_name = f"{employee.first_name} {employee.last_name}".strip()
+                    code = getattr(employee, 'display_code', None) or employee.employee_code or 'EMP'
+                    for mod, url in (('HR', f"/team?tab=EMPLOYEES&search={code}"), ('OPERATIONS', f"/employee-info?search={code}")):
+                        notify_module(
+                            company=employee.company,
+                            module=mod,
+                            title=f"OSL Cancelled (Restored ACTIVE): {full_name} ({code})",
+                            message=f"HR cancelled OSL for {full_name} ({code}). Guard restored to ACTIVE duty. Reason: {reason or 'Returned / reported in error'}.",
+                            severity='SUCCESS',
+                            action_url=url,
+                            metadata={'employee_id': str(employee.id), 'code': code, 'event': 'OSL_CANCELLED'},
+                        )
+                except Exception:
+                    pass
+
+            transaction.on_commit(_send_osl_cancelled_notif)
             return employee, history
 
     @classmethod
@@ -1324,6 +1380,7 @@ class LifecycleService:
             employee.employment_status = 'OSL_CONFIRMED'
             employee.is_active = False
             employee._skip_history_log = True
+            employee._skip_osl_notif = True
             employee.save(update_fields=['employment_status', 'is_active', 'updated_at'])
 
             # 3. Automatically put remaining & OSL-confirmation month salaries on Hold in Finance
@@ -1349,6 +1406,7 @@ class LifecycleService:
                 j.resolved_at = timezone.now()
                 j.resolved_by = user
                 j.resolution_notes = reason or notes or 'OSL confirmed by HR: guard absconded'
+                j._skip_osl_notif = True
                 j.save(update_fields=['status', 'resolution_type', 'resolved_at', 'resolved_by', 'resolution_notes', 'updated_at'])
 
             summary = notes or f"OSL confirmed by HR. Employee marked inactive (absconded). Auto-undeployed ({undeployed_count} site(s)) and placed {len(held_records)} salary month(s) on Hold. Reason: {reason or 'Absconded'}"
@@ -1369,6 +1427,31 @@ class LifecycleService:
                     'held_months': [h.get('billing_month') for h in held_records],
                 }
             )
+
+            def _send_osl_confirmed_notif():
+                try:
+                    from notifications.services import notify_module
+                    full_name = f"{employee.first_name} {employee.last_name}".strip()
+                    code = getattr(employee, 'display_code', None) or employee.employee_code or 'EMP'
+                    msg = f"OSL confirmed for {full_name} ({code}). Auto-undeployed from {undeployed_count} site(s); {len(held_records)} salary month(s) placed on HOLD."
+                    for mod, url in (
+                        ('HR', f"/team?tab=EMPLOYEES&search={code}"),
+                        ('OPERATIONS', f"/employee-info?search={code}"),
+                        ('FINANCE', '/accounting?tab=payroll'),
+                    ):
+                        notify_module(
+                            company=employee.company,
+                            module=mod,
+                            title=f"OSL Confirmed: {full_name} ({code})",
+                            message=msg,
+                            severity='CRITICAL',
+                            action_url=url,
+                            metadata={'employee_id': str(employee.id), 'code': code, 'event': 'OSL_CONFIRMED'},
+                        )
+                except Exception:
+                    pass
+
+            transaction.on_commit(_send_osl_confirmed_notif)
             return employee, history
 
     @classmethod

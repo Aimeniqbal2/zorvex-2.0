@@ -34,6 +34,8 @@ interface EmployeeListProps {
     hideOslAction?: boolean;
     title?: string;
     subtitle?: string;
+    externalFilter?: { filter?: string; search?: string; nonce: number } | null;
+    onExternalFilterConsumed?: () => void;
 }
 
 const EmployeePhotoAvatar: React.FC<{ employee: Employee }> = ({ employee }) => {
@@ -109,7 +111,9 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
     isReadOnly = false,
     hideOslAction = false,
     title,
-    subtitle
+    subtitle,
+    externalFilter,
+    onExternalFilterConsumed,
 }) => {
     const { isSecurity: storeIsSecurity } = useIndustry();
     const isSecurity = propIsSecurity !== undefined ? propIsSecurity : storeIsSecurity;
@@ -201,24 +205,26 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
         });
     };
 
-    const fetchEmployees = async (page = currentPage, size = pageSize, silent = false) => {
+    const fetchEmployees = async (page = currentPage, size = pageSize, silent = false, overrides?: { filterTab?: string; searchQuery?: string }) => {
         const savedScroll = silent ? captureScrollPositions() : null;
         if (!silent) {
             setLoading(true);
         }
         try {
+            const effFilterTab = overrides?.filterTab ?? filterTab;
+            const effSearch = overrides?.searchQuery ?? searchQuery;
             const params = new URLSearchParams();
-            if (filterTab === 'DEPLOYED') params.append('deployment_status', 'DEPLOYED');
-            if (filterTab === 'UNDEPLOYED') params.append('deployment_status', 'UNDEPLOYED');
-            if (filterTab === 'DIRECT') params.append('classification', 'DIRECT');
-            if (filterTab === 'INDIRECT') params.append('classification', 'INDIRECT');
-            if (filterTab === 'OSL' || filterTab === 'JUMP') params.append('employment_status', 'OSL');
-            if (filterTab === 'ACTIVE') params.append('is_active', 'true');
-            if (filterTab === 'INACTIVE') params.append('is_active', 'false');
-            if (filterTab === 'CNIC_ALERTS') params.append('cnic_expiring', 'true');
+            if (effFilterTab === 'DEPLOYED') params.append('deployment_status', 'DEPLOYED');
+            if (effFilterTab === 'UNDEPLOYED') params.append('deployment_status', 'UNDEPLOYED');
+            if (effFilterTab === 'DIRECT') params.append('classification', 'DIRECT');
+            if (effFilterTab === 'INDIRECT') params.append('classification', 'INDIRECT');
+            if (effFilterTab === 'OSL' || effFilterTab === 'JUMP') params.append('employment_status', 'OSL');
+            if (effFilterTab === 'ACTIVE') params.append('is_active', 'true');
+            if (effFilterTab === 'INACTIVE') params.append('is_active', 'false');
+            if (effFilterTab === 'CNIC_ALERTS') params.append('cnic_expiring', 'true');
             if (selectedCity && selectedCity !== 'ALL') params.append('city', selectedCity);
-            if (searchQuery.trim()) {
-                params.append('search', searchQuery.trim());
+            if (effSearch.trim()) {
+                params.append('search', effSearch.trim());
                 if (searchField !== 'ALL') {
                     params.append('search_field', searchField);
                 }
@@ -300,6 +306,20 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
         setCurrentPage(1);
         fetchEmployees(1, pageSize);
     }, [filterTab, selectedCity, dateFrom, dateTo]);
+
+    useEffect(() => {
+        if (!externalFilter) return;
+        const nextTab = externalFilter.filter ? externalFilter.filter.toUpperCase() : filterTab;
+        const nextSearch = externalFilter.search !== undefined ? externalFilter.search : searchQuery;
+        if (externalFilter.filter) setFilterTab(nextTab);
+        if (externalFilter.search !== undefined) {
+            setSearchField('ALL');
+            setSearchQuery(nextSearch);
+        }
+        setCurrentPage(1);
+        fetchEmployees(1, pageSize, false, { filterTab: nextTab, searchQuery: nextSearch });
+        onExternalFilterConsumed?.();
+    }, [externalFilter?.nonce]);
 
     const handleSearchSubmit = (e: React.FormEvent) => {
         e.preventDefault();

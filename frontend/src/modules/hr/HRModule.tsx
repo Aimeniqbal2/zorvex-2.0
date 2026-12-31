@@ -61,16 +61,36 @@ export const HRModule: React.FC<HRModuleProps> = ({ isSecurity: propIsSecurity }
     const { isSecurity: storeIsSecurity } = useIndustry();
     const isSecurity = propIsSecurity !== undefined ? propIsSecurity : storeIsSecurity;
     const { company } = useAppStore();
-    const { openTab } = useWorkspaceStore();
+    const { openTab, pendingTarget, consumePendingTarget } = useWorkspaceStore();
 
     const [activeTab, setActiveTab] = useState<TabId>('EMPLOYEES');
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
     const [tabRefreshKeys, setTabRefreshKeys] = useState<Record<string, number>>({});
+    const [pendingEmployeeFilter, setPendingEmployeeFilter] = useState<{ filter?: string; search?: string; nonce: number } | null>(null);
+
+    React.useEffect(() => {
+        if (!pendingTarget) return;
+        const target = consumePendingTarget(isSecurity ? 'guards_staff' : 'hr');
+        if (!target) return;
+        if (target.tab) {
+            setActiveTab(target.tab.toUpperCase() as TabId);
+        }
+        if ((target.filter || target.search) && (!target.tab || target.tab.toUpperCase() === 'EMPLOYEES')) {
+            setPendingEmployeeFilter({ filter: target.filter, search: target.search, nonce: target.nonce });
+        }
+    }, [pendingTarget, consumePendingTarget, isSecurity]);
 
     const renderContent = () => {
         switch (activeTab) {
             case 'EMPLOYEES':
-                return <EmployeeList key={`${company?.id || 'emp'}-${isSecurity ? 'sec' : 'univ'}`} isSecurity={isSecurity} />;
+                return (
+                    <EmployeeList
+                        key={`${company?.id || 'emp'}-${isSecurity ? 'sec' : 'univ'}`}
+                        isSecurity={isSecurity}
+                        externalFilter={pendingEmployeeFilter}
+                        onExternalFilterConsumed={() => setPendingEmployeeFilter(null)}
+                    />
+                );
             case 'STAFF_ATTENDANCE':
                 return <StaffAttendanceTab />;
             case 'STAFF_SALARY_SHEET':

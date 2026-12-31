@@ -18,7 +18,7 @@ import { useWorkspaceStore } from '../../../stores/workspaceStore';
 import '../../../modules/crm/styles/crm.css';
 
 export const SecurityCRMModule: React.FC = () => {
-    const { openTab } = useWorkspaceStore();
+    const { openTab, pendingTarget, consumePendingTarget } = useWorkspaceStore();
 
     const handleOpenFastCosting = () => {
         openTab({
@@ -33,6 +33,16 @@ export const SecurityCRMModule: React.FC = () => {
     };
     // Persistent state
     const [activeTab, setActiveTab] = useState<'customers' | 'requirements' | 'costing_grid' | 'temp_services'>('customers');
+
+    useEffect(() => {
+        if (!pendingTarget) return;
+        const target = consumePendingTarget('clients_contracts');
+        if (!target || !target.tab) return;
+        const t = target.tab.toLowerCase();
+        if (['customers', 'requirements', 'costing_grid', 'temp_services'].includes(t)) {
+            setActiveTab(t as any);
+        }
+    }, [pendingTarget, consumePendingTarget]);
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);
     

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button } from '../../../../components/ui/Button';
 import type { SalarySheetItem } from '../api';
+import { resolveLocationPayBreakdown } from '../api';
 
 interface SalarySheetPrintModalProps {
   sheet: SalarySheetItem | null;
@@ -192,6 +193,7 @@ export const SalarySheetPrintModal: React.FC<SalarySheetPrintModalProps> = ({
                 <th rowSpan={2} style={{ border: '1px solid #000', padding: '3px', background: '#f8fafc' }}>Net Salary Payable</th>
                 <th rowSpan={2} style={{ border: '1px solid #000', padding: '3px', background: '#f8fafc' }}>Mode Of Payment</th>
                 <th rowSpan={2} style={{ border: '1px solid #000', padding: '3px', background: '#f8fafc', minWidth: '80px' }}>Location</th>
+                <th rowSpan={2} style={{ border: '1px solid #000', padding: '3px', background: '#f8fafc', minWidth: '115px' }}>Location Pay Breakdown</th>
                 <th rowSpan={2} style={{ border: '1px solid #000', padding: '3px', background: '#f8fafc' }}>Sign / Contact</th>
                 <th rowSpan={2} style={{ border: '1px solid #000', padding: '3px', background: '#f8fafc' }}>CNIC #</th>
                 <th rowSpan={2} style={{ border: '1px solid #000', padding: '3px', background: '#f8fafc' }}>Date of Issue</th>
@@ -255,6 +257,34 @@ export const SalarySheetPrintModal: React.FC<SalarySheetPrintModalProps> = ({
                         <span>{ln.locations_text || '-'}{isHold ? ' HOLD' : ''}</span>
                       )}
                     </td>
+                    <td style={{ ...cellStyle(), fontSize: '8px', textAlign: 'left' }}>
+                      {(() => {
+                        const { items, otherOtAmount, isEstimated } = resolveLocationPayBreakdown(
+                          ln.locations_summary,
+                          ln.prorated_salary,
+                          ln.overtime_payable
+                        );
+                        if (items.length === 0) return '-';
+                        return (
+                          <div>
+                            {items.map((loc, i) => (
+                              <div key={i} style={{ fontSize: '7.5px', lineHeight: 1.25 }}>
+                                <strong>{loc.site_name}</strong>: {fmtInt(loc.total_amount)}
+                                {loc.ot_amount > 0 && (
+                                  <span style={{ fontSize: '7px' }}>
+                                    {' '}({loc.regular_shifts}D:{fmtInt(loc.regular_amount)}, {loc.ot_shifts}OT:{fmtInt(loc.ot_amount)})
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                            {otherOtAmount > 0 && (
+                              <div style={{ fontSize: '7px' }}>Other OT/Add: +{fmtInt(otherOtAmount)}</div>
+                            )}
+                            {isEstimated && <div style={{ fontSize: '6.5px', fontStyle: 'italic' }}>est.</div>}
+                          </div>
+                        );
+                      })()}
+                    </td>
                     <td style={{ ...cellStyle(), fontSize: '8px' }}>{ln.contact_number || ''}</td>
                     <td style={{ ...cellStyle(), fontSize: '8px' }}>{ln.cnic_number || ''}</td>
                     <td style={{ ...cellStyle(), fontSize: '8px', whiteSpace: 'nowrap' }}>{ln.cnic_issue_date || ''}</td>
@@ -280,7 +310,7 @@ export const SalarySheetPrintModal: React.FC<SalarySheetPrintModalProps> = ({
                 <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center', background: '#ffff00' }}>{fmtInt(sheet.total_advance)}</td>
                 <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{fmtInt(sheet.total_deductions)}</td>
                 <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{fmtInt(sheet.total_net_payable)}</td>
-                <td colSpan={5} style={{ border: '1px solid #000', padding: '4px' }}></td>
+                <td colSpan={6} style={{ border: '1px solid #000', padding: '4px' }}></td>
               </tr>
             </tbody>
 

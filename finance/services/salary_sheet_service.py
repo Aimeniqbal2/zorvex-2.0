@@ -796,19 +796,24 @@ class SalarySheetService:
 
             reg_inc = Decimal('0')
             ot_inc = Decimal('0')
+            reg_amt_inc = Decimal('0.00')
+            ot_amt_inc = Decimal('0.00')
 
             if duty_type == DutyType.OVERTIME or att in cls.OT_STATUSES:
                 ot_inc = Decimal('1')
+                ot_amt_inc = amt
                 st['ot_shifts'] += Decimal('1')
                 st['raw_ot_earnings'] += amt
             elif att in cls.PRESENT_PLUS_OT_STATUSES:
                 reg_inc = Decimal('1')
                 ot_inc = Decimal('1')
+                reg_amt_inc = rate if rate > 0 else amt
+                ot_amt_inc = (amt - rate) if (rate > 0 and amt > rate) else Decimal('0.00')
                 st['paid_shifts'] += Decimal('1')
                 st['ot_shifts'] += Decimal('1')
-                st['raw_duty_earnings'] += rate if rate > 0 else amt
-                if rate > 0 and amt > rate:
-                    st['raw_ot_earnings'] += (amt - rate)
+                st['raw_duty_earnings'] += reg_amt_inc
+                if ot_amt_inc > 0:
+                    st['raw_ot_earnings'] += ot_amt_inc
                 _record_rate()
             elif att in cls.WORKED_WEEK_OFF_STATUSES:
                 reg_inc = Decimal('1')
@@ -816,15 +821,19 @@ class SalarySheetService:
                 st['paid_shifts'] += Decimal('1')
                 st['ot_shifts'] += Decimal('1')
                 if rate > 0 and amt > rate:
-                    st['raw_duty_earnings'] += rate
-                    st['raw_ot_earnings'] += (amt - rate)
+                    reg_amt_inc = rate
+                    ot_amt_inc = amt - rate
+                    st['raw_duty_earnings'] += reg_amt_inc
+                    st['raw_ot_earnings'] += ot_amt_inc
                 else:
-                    st['raw_duty_earnings'] += (amt if amt > Decimal('0') else (rate * Decimal('2.00')))
+                    reg_amt_inc = amt if amt > Decimal('0') else (rate * Decimal('2.00'))
+                    st['raw_duty_earnings'] += reg_amt_inc
                 _record_rate()
             elif att in cls.GAZETTED_G0_STATUSES:
                 reg_inc = Decimal('1')
+                reg_amt_inc = amt if amt > Decimal('0') else rate
                 st['paid_shifts'] += Decimal('1')
-                st['raw_duty_earnings'] += (amt if amt > Decimal('0') else rate)
+                st['raw_duty_earnings'] += reg_amt_inc
                 _record_rate()
             elif att in cls.GAZETTED_G1_STATUSES:
                 reg_inc = Decimal('1')
@@ -832,11 +841,13 @@ class SalarySheetService:
                 st['paid_shifts'] += Decimal('1')
                 st['ot_shifts'] += Decimal('1')
                 if rate > 0 and amt > rate:
-                    st['raw_duty_earnings'] += rate
-                    st['raw_ot_earnings'] += (amt - rate)
+                    reg_amt_inc = rate
+                    ot_amt_inc = amt - rate
                 else:
-                    st['raw_duty_earnings'] += rate
-                    st['raw_ot_earnings'] += rate
+                    reg_amt_inc = rate
+                    ot_amt_inc = rate
+                st['raw_duty_earnings'] += reg_amt_inc
+                st['raw_ot_earnings'] += ot_amt_inc
                 _record_rate()
             elif att in cls.GAZETTED_G2_STATUSES:
                 reg_inc = Decimal('1')
@@ -844,29 +855,34 @@ class SalarySheetService:
                 st['paid_shifts'] += Decimal('1')
                 st['ot_shifts'] += Decimal('2')
                 if rate > 0 and amt > rate:
-                    st['raw_duty_earnings'] += rate
-                    st['raw_ot_earnings'] += (amt - rate)
+                    reg_amt_inc = rate
+                    ot_amt_inc = amt - rate
                 else:
-                    st['raw_duty_earnings'] += rate
-                    st['raw_ot_earnings'] += (rate * Decimal('2.00'))
+                    reg_amt_inc = rate
+                    ot_amt_inc = rate * Decimal('2.00')
+                st['raw_duty_earnings'] += reg_amt_inc
+                st['raw_ot_earnings'] += ot_amt_inc
                 _record_rate()
             elif att in cls.WEEKLY_OFF_STATUSES:
                 reg_inc = Decimal('1')
+                reg_amt_inc = amt if amt > Decimal('0') else rate
                 st['paid_shifts'] += Decimal('1')
-                st['raw_duty_earnings'] += (amt if amt > Decimal('0') else rate)
+                st['raw_duty_earnings'] += reg_amt_inc
                 _record_rate()
             elif att in cls.HALF_DAY_STATUSES:
                 reg_inc = Decimal('0.5')
+                reg_amt_inc = amt
                 st['paid_shifts'] += Decimal('0.5')
-                st['raw_duty_earnings'] += amt
+                st['raw_duty_earnings'] += reg_amt_inc
                 _record_rate()
             elif att in cls.ABSENT_STATUSES:
                 # Absent / Unpaid leave: 0 paid shifts
                 pass
             else:
                 reg_inc = Decimal('1')
+                reg_amt_inc = amt
                 st['paid_shifts'] += Decimal('1')
-                st['raw_duty_earnings'] += amt
+                st['raw_duty_earnings'] += reg_amt_inc
                 _record_rate()
 
             if site_name and (reg_inc > 0 or ot_inc > 0):
@@ -879,10 +895,14 @@ class SalarySheetService:
                         'crm_entity_id': crm_eid,
                         'regular_shifts': Decimal('0'),
                         'ot_shifts': Decimal('0'),
+                        'raw_reg_amount': Decimal('0.00'),
+                        'raw_ot_amount': Decimal('0.00'),
                     }
                     emp_site_shifts[eid][s_key] = s_entry
                 s_entry['regular_shifts'] += reg_inc
                 s_entry['ot_shifts'] += ot_inc
+                s_entry['raw_reg_amount'] += reg_amt_inc
+                s_entry['raw_ot_amount'] += ot_amt_inc
 
             if reg_inc > 0 and (post_id_str or worked_desig_id or worked_desig_name or post_msal_dec > 0):
                 p_key = (site_id_str, post_id_str, worked_desig_id, worked_desig_name)
@@ -1239,6 +1259,8 @@ class SalarySheetService:
                     'crm_entity_id': ds['crm_entity_id'],
                     'regular_shifts': Decimal('0'),
                     'ot_shifts': Decimal('0'),
+                    'raw_reg_amount': Decimal('0.00'),
+                    'raw_ot_amount': Decimal('0.00'),
                 }]
 
             sorted_worked_sites = sorted(worked_sites, key=lambda x: x['regular_shifts'] + x['ot_shifts'], reverse=True)
@@ -1415,6 +1437,46 @@ class SalarySheetService:
 
             overtime_payable = _round_pkr(st['raw_ot_earnings'] + ot_record_amt + additions_by_emp.get(eid, Decimal('0')))
             gross_salary_payable = prorated_salary + overtime_payable
+
+            # Informational Location-Wise Salary Breakdown (does NOT alter any salary calculation)
+            if locations_summary:
+                reg_weights = [ws.get('raw_reg_amount', Decimal('0')) for ws in sorted_worked_sites]
+                if sum(reg_weights, Decimal('0')) <= Decimal('0'):
+                    reg_weights = [ws['regular_shifts'] for ws in sorted_worked_sites]
+                reg_total_w = sum(reg_weights, Decimal('0'))
+
+                ot_weights = [ws.get('raw_ot_amount', Decimal('0')) for ws in sorted_worked_sites]
+                if sum(ot_weights, Decimal('0')) <= Decimal('0'):
+                    ot_weights = [ws['ot_shifts'] for ws in sorted_worked_sites]
+                ot_total_w = sum(ot_weights, Decimal('0'))
+
+                def _allocate_pkr(target_val: Decimal, weights: List[Decimal], total_w: Decimal) -> List[Decimal]:
+                    n = len(weights)
+                    out = [Decimal('0') for _ in range(n)]
+                    target_int = _round_pkr(target_val)
+                    if n == 0 or target_int <= Decimal('0') or total_w <= Decimal('0'):
+                        return out
+                    max_idx = max(range(n), key=lambda i: weights[i])
+                    running = Decimal('0')
+                    for i, w in enumerate(weights):
+                        if w > Decimal('0'):
+                            share = _round_pkr((target_int * w) / total_w)
+                            out[i] = share
+                            running += share
+                    diff = target_int - running
+                    if diff != Decimal('0'):
+                        out[max_idx] = max(Decimal('0'), out[max_idx] + diff)
+                    return out
+
+                duty_ot_target = _round_pkr(st['raw_ot_earnings'])
+                reg_allocs = _allocate_pkr(prorated_salary, reg_weights, reg_total_w)
+                ot_allocs = _allocate_pkr(duty_ot_target, ot_weights, ot_total_w)
+                for s_idx, loc_entry in enumerate(locations_summary):
+                    r_amt = reg_allocs[s_idx]
+                    o_amt = ot_allocs[s_idx]
+                    loc_entry['regular_amount'] = float(r_amt)
+                    loc_entry['ot_amount'] = float(o_amt)
+                    loc_entry['total_amount'] = float(r_amt + o_amt)
 
             # Doc Charges (only deducted in employee.doc_charges_month == selected_month)
             if (

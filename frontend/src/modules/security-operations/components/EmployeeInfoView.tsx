@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { EmployeeList } from '../../hr/components/EmployeeList';
 import { useAuthStore } from '../../../auth/authStore';
 import { useAppStore } from '../../../stores/appStore';
+import { useWorkspaceStore } from '../../../stores/workspaceStore';
 
 interface EmployeeInfoViewProps {
     hideOslAction?: boolean;
@@ -10,6 +11,17 @@ interface EmployeeInfoViewProps {
 export const EmployeeInfoView: React.FC<EmployeeInfoViewProps> = ({ hideOslAction }) => {
     const { user } = useAuthStore();
     const { enabledModules } = useAppStore();
+    const { pendingTarget, consumePendingTarget } = useWorkspaceStore();
+    const [pendingFilter, setPendingFilter] = useState<{ filter?: string; search?: string; nonce: number } | null>(null);
+
+    useEffect(() => {
+        if (!pendingTarget) return;
+        const target = consumePendingTarget('employee_info');
+        if (!target) return;
+        if (target.filter || target.search) {
+            setPendingFilter({ filter: target.filter, search: target.search, nonce: target.nonce });
+        }
+    }, [pendingTarget, consumePendingTarget]);
 
     const canReportOsl = Boolean(
         user?.is_superuser ||
@@ -30,6 +42,8 @@ export const EmployeeInfoView: React.FC<EmployeeInfoViewProps> = ({ hideOslActio
                 hideOslAction={effectiveHideOsl}
                 title="Workforce & Guard Information"
                 subtitle="Employee Directory • Read-only view for site deployments, credentials, and CNIC status"
+                externalFilter={pendingFilter}
+                onExternalFilterConsumed={() => setPendingFilter(null)}
             />
         </div>
     );

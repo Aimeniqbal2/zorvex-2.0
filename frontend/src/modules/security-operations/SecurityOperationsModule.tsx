@@ -42,7 +42,7 @@ const TABS: { id: Tab, label: string, icon: string }[] = [
 ];
 
 export const SecurityOperationsModule: React.FC = () => {
-    const { openTab } = useWorkspaceStore();
+    const { openTab, pendingTarget, consumePendingTarget } = useWorkspaceStore();
     const [activeTab, setActiveTab] = useState<Tab>('overview');
     const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
     const [selectedSiteId, setSelectedSiteId] = useState<string | undefined>(undefined);
@@ -87,6 +87,13 @@ export const SecurityOperationsModule: React.FC = () => {
         }
         setActiveTab(tabId);
     };
+
+    React.useEffect(() => {
+        if (!pendingTarget) return;
+        const target = consumePendingTarget('operations');
+        if (!target || !target.tab) return;
+        handleNavigate(target.tab.toLowerCase() as Tab);
+    }, [pendingTarget, consumePendingTarget]);
 
     const renderContent = () => {
         switch (activeTab) {

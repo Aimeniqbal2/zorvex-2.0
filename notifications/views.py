@@ -106,16 +106,13 @@ class NotificationViewSet(TenantModelViewSet):
     def unread_summary(self, request):
         """
         Lightweight endpoint for live header polling.
-        Returns total unread count and count per module.
+        Returns total unread count and count per module in one grouped query.
         """
+        from django.db.models import Count
         qs = self.get_queryset().filter(is_read=False)
-        total_unread = qs.count()
-
-        # Count per module
-        module_counts = {}
-        for row in qs.values('module').distinct():
-            mod = row['module']
-            module_counts[mod] = qs.filter(module=mod).count()
+        grouped = qs.values('module').annotate(cnt=Count('id'))
+        module_counts = {row['module']: row['cnt'] for row in grouped}
+        total_unread = sum(module_counts.values())
 
         return Response({
             'total_unread': total_unread,

@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { apiClient } from '../../api/client';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
+import { useAuthStore } from '../../auth/authStore';
+import { useAppStore } from '../../stores/appStore';
+import { isModuleAuthorized } from '../../auth/moduleAuth';
 import { SECURITY_NAVIGATION } from '../../industries/security/navigation';
 import { MODULE_REGISTRY } from '../../config/modules';
 
@@ -141,9 +144,11 @@ export const NotificationDropdown: React.FC<Props> = ({ isOpen, onClose, onUnrea
         if (e) e.stopPropagation();
         try {
             await apiClient.post(`/api/notifications/notifications/${id}/mark-read/`);
-            setNotifications(prev => prev.map(n => n.id === id ? { ...n, is_read: true } : n));
-            const newUnread = notifications.filter(n => n.id !== id && !n.is_read).length;
-            if (onUnreadCountChange) onUnreadCountChange(newUnread);
+            setNotifications(prev => {
+                const next = prev.map(n => n.id === id ? { ...n, is_read: true } : n);
+                if (onUnreadCountChange) onUnreadCountChange(next.filter(n => !n.is_read).length);
+                return next;
+            });
         } catch (err) {
             console.error('Failed to mark notification as read:', err);
         }
@@ -153,17 +158,11 @@ export const NotificationDropdown: React.FC<Props> = ({ isOpen, onClose, onUnrea
         try {
             const payload = selectedModule !== 'ALL' ? { module: selectedModule } : {};
             await apiClient.post('/api/notifications/notifications/mark-all-read/', payload);
-            setNotifications(prev => prev.map(n => {
-                if (selectedModule === 'ALL' || n.module === selectedModule) {
-                    return { ...n, is_read: true };
-                }
-                return n;
-            }));
-            const remainingUnread = notifications.filter(n => {
-                if (selectedModule === 'ALL' || n.module === selectedModule) return false;
-                return !n.is_read;
-            }).length;
-            if (onUnreadCountChange) onUnreadCountChange(remainingUnread);
+            setNotifications(prev => {
+                const next = prev.map(n => (selectedModule === 'ALL' || n.module === selectedModule) ? { ...n, is_read: true } : n);
+                if (onUnreadCountChange) onUnreadCountChange(next.filter(n => !n.is_read).length);
+                return next;
+            });
         } catch (err) {
             console.error('Failed to mark all as read:', err);
         }
@@ -176,13 +175,43 @@ export const NotificationDropdown: React.FC<Props> = ({ isOpen, onClose, onUnrea
 
         if (item.action_url) {
             const allModules = [...SECURITY_NAVIGATION, ...MODULE_REGISTRY];
-            // Normalize path (strip query params or hash if needed)
-            const cleanPath = item.action_url.split('?')[0].split('#')[0];
-            const matchingMod = allModules.find(m => m.route === cleanPath) ||
-                                allModules.find(m => cleanPath.startsWith(m.route) && m.route !== '/');
+            const [pathPart, queryPart = ''] = item.action_url.split('#')[0].split('?');
+            const cleanPath = (pathPart || '/').trim() || '/';
+            const params = new URLSearchParams(queryPart);
+            const { user } = useAuthStore.getState();
+            const { enabledModules } = useAppStore.getState();
+
+            let matchingMod = allModules.find(m => m.route === cleanPath) ||
+                allModules.find(m => cleanPath.startsWith(m.route) && m.route !== '/');
+
+            // Authorization-aware fallback (e.g., Operations user clicking HR OSL link -> Employee Info)
+            if (matchingMod && !isModuleAuthorized(matchingMod, user, enabledModules)) {
+                if (cleanPath === '/team' && (params.get('filter') === 'OSL' || !params.get('tab') || params.get('tab') === 'EMPLOYEES')) {
+                    const empInfoMod = allModules.find(m => m.code === 'employee_info');
+                    if (empInfoMod && isModuleAuthorized(empInfoMod, user, enabledModules)) {
+                        matchingMod = empInfoMod;
+                    }
+                }
+            }
 
             if (matchingMod) {
-                useWorkspaceStore.getState().openTab(matchingMod);
+                const ws = useWorkspaceStore.getState();
+                ws.openTab(matchingMod);
+                const tab = params.get('tab') || undefined;
+                const subTab = params.get('sub') || params.get('subTab') || undefined;
+                const filter = params.get('filter') || undefined;
+                const search = params.get('search') || undefined;
+                const entityId = params.get('id') || undefined;
+                if (tab || subTab || filter || search || entityId) {
+                    ws.setPendingTarget({
+                        moduleCode: matchingMod.code,
+                        tab,
+                        subTab,
+                        filter,
+                        search,
+                        entityId,
+                    });
+                }
             } else {
                 window.location.hash = item.action_url;
             }
@@ -594,7 +623,10 @@ export const NotificationDropdown: React.FC<Props> = ({ isOpen, onClose, onUnrea
                                             fontWeight: 600,
                                             color: 'var(--color-primary, #3b82f6)'
                                         }}>
-                                            <span>Open in ERP</span>
+                                            <span>
+                                                Open {modCfg.label}
+                                                {item.action_url.includes('filter=OSL') ? ' → OSL Queue' : ''}
+                                            </span>
                                             <i className='bx bx-right-arrow-alt'></i>
                                         </div>
                                     )}

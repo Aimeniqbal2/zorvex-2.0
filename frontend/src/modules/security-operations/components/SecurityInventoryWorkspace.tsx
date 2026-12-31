@@ -26,6 +26,7 @@ import {
     getActivePersonnel
 } from '../api';
 import { useToastStore } from '../../../stores/toastStore';
+import { useWorkspaceStore } from '../../../stores/workspaceStore';
 import type {
     SecurityInventoryOverview,
     SecurityStoreProfile,
@@ -56,8 +57,22 @@ const SECURITY_CATEGORIES = [
 ];
 
 export const SecurityInventoryWorkspace: React.FC = () => {
+    const { pendingTarget, consumePendingTarget } = useWorkspaceStore();
     const [activeTab, setActiveTab] = useState<MainTab>('stock');
     const [transferSubTab, setTransferSubTab] = useState<TransferSubTab>('transfers');
+
+    useEffect(() => {
+        if (!pendingTarget) return;
+        const target = consumePendingTarget('store_equipment');
+        if (!target || !target.tab) return;
+        const t = target.tab.toLowerCase();
+        if (['stock', 'custody', 'transfers_incidents'].includes(t)) {
+            setActiveTab(t as MainTab);
+        }
+        if (target.subTab && ['transfers', 'incidents', 'serialized'].includes(target.subTab.toLowerCase())) {
+            setTransferSubTab(target.subTab.toLowerCase() as TransferSubTab);
+        }
+    }, [pendingTarget, consumePendingTarget]);
     const [overview, setOverview] = useState<SecurityInventoryOverview | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [loading, setLoading] = useState<boolean>(true);

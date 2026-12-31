@@ -4017,6 +4017,97 @@ export interface SalarySheetLocationSummary {
   regular_shifts: number;
   ot_shifts: number;
   label: string;
+  regular_amount?: number;
+  ot_amount?: number;
+  total_amount?: number;
+}
+
+export interface ResolvedLocationPayItem {
+  site_name: string;
+  regular_shifts: number;
+  ot_shifts: number;
+  regular_amount: number;
+  ot_amount: number;
+  total_amount: number;
+  is_estimated: boolean;
+}
+
+/**
+ * Resolves informational per-location salary breakdown for display on Salary Sheets.
+ * Uses persisted backend amounts when available; falls back to shift-weighted allocation
+ * for legacy sheets generated before per-location amounts were stored.
+ */
+export function resolveLocationPayBreakdown(
+  summary: SalarySheetLocationSummary[] | undefined | null,
+  proratedSalary: number | string | undefined | null,
+  overtimePayable: number | string | undefined | null
+): { items: ResolvedLocationPayItem[]; otherOtAmount: number; isEstimated: boolean } {
+  const list = Array.isArray(summary) ? summary : [];
+  if (list.length === 0) {
+    return { items: [], otherOtAmount: 0, isEstimated: false };
+  }
+
+  const hasExactAmounts = list.every(
+    (loc) => loc.regular_amount !== undefined || loc.ot_amount !== undefined || loc.total_amount !== undefined
+  );
+
+  const targetReg = Math.round(Number(proratedSalary || 0));
+  const targetOt = Math.round(Number(overtimePayable || 0));
+
+  if (hasExactAmounts) {
+    const items: ResolvedLocationPayItem[] = list.map((loc) => {
+      const regAmt = Math.round(Number(loc.regular_amount || 0));
+      const otAmt = Math.round(Number(loc.ot_amount || 0));
+      const totAmt = loc.total_amount !== undefined ? Math.round(Number(loc.total_amount || 0)) : regAmt + otAmt;
+      return {
+        site_name: loc.site_name,
+        regular_shifts: Number(loc.regular_shifts || 0),
+        ot_shifts: Number(loc.ot_shifts || 0),
+        regular_amount: regAmt,
+        ot_amount: otAmt,
+        total_amount: totAmt,
+        is_estimated: false,
+      };
+    });
+    const sumOt = items.reduce((s, x) => s + x.ot_amount, 0);
+    const otherOtAmount = Math.max(0, targetOt - sumOt);
+    return { items, otherOtAmount, isEstimated: false };
+  }
+
+  const allocate = (target: number, weights: number[]): number[] => {
+    const out = weights.map(() => 0);
+    const totalW = weights.reduce((s, w) => s + w, 0);
+    if (target <= 0 || totalW <= 0) return out;
+    let maxIdx = 0;
+    for (let i = 1; i < weights.length; i++) {
+      if (weights[i] > weights[maxIdx]) maxIdx = i;
+    }
+    let running = 0;
+    weights.forEach((w, i) => {
+      if (w > 0) {
+        const share = Math.round((target * w) / totalW);
+        out[i] = share;
+        running += share;
+      }
+    });
+    const diff = target - running;
+    if (diff !== 0) out[maxIdx] = Math.max(0, out[maxIdx] + diff);
+    return out;
+  };
+
+  const regAllocs = allocate(targetReg, list.map((l) => Number(l.regular_shifts || 0)));
+  const otAllocs = allocate(targetOt, list.map((l) => Number(l.ot_shifts || 0)));
+  const items: ResolvedLocationPayItem[] = list.map((loc, i) => ({
+    site_name: loc.site_name,
+    regular_shifts: Number(loc.regular_shifts || 0),
+    ot_shifts: Number(loc.ot_shifts || 0),
+    regular_amount: regAllocs[i],
+    ot_amount: otAllocs[i],
+    total_amount: regAllocs[i] + otAllocs[i],
+    is_estimated: true,
+  }));
+  const sumOt = items.reduce((s, x) => s + x.ot_amount, 0);
+  return { items, otherOtAmount: Math.max(0, targetOt - sumOt), isEstimated: true };
 }
 
 export interface LiveSalarySheetRow {

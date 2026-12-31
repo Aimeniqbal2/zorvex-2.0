@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useWorkspaceStore } from '../../../stores/workspaceStore';
 import { ExecutiveFinanceDashboardTab } from './components/ExecutiveFinanceDashboardTab';
 import { FinancialControlsTab } from './components/FinancialControlsTab';
 import { FinancialStatementsTab } from './components/FinancialStatementsTab';
@@ -76,6 +77,28 @@ export const SecurityFinanceModule: React.FC = () => {
   const [visitedVouchersSubs, setVisitedVouchersSubs] = useState<Record<string, boolean>>({ TREASURY: true });
   const [visitedProfitSubs, setVisitedProfitSubs] = useState<Record<string, boolean>>({ PROFITABILITY: true });
   const [visitedAcctSubs, setVisitedAcctSubs] = useState<Record<string, boolean>>({ GL: true });
+
+  const { pendingTarget, consumePendingTarget } = useWorkspaceStore();
+
+  React.useEffect(() => {
+    if (!pendingTarget) return;
+    const target = consumePendingTarget('finance');
+    if (!target || !target.tab) return;
+    const t = target.tab.toLowerCase();
+    setActiveTab(t);
+    if (target.subTab) {
+      const sub = target.subTab.toUpperCase();
+      if (t === 'invoicing' && ['INVOICES', 'GENERATE', 'CONFIG', 'BILLING_SHEETS'].includes(sub)) {
+        setInvoicingSubTab(sub as any);
+      } else if (t === 'vouchers_treasury' && ['TREASURY', 'VOUCHERS'].includes(sub)) {
+        setVouchersSubTab(sub as any);
+      } else if (t === 'profitability' && ['PROFITABILITY', 'EXPENSES'].includes(sub)) {
+        setProfitabilitySubTab(sub as any);
+      } else if (t === 'accounting_reports' && ['GL', 'STATEMENTS', 'CONTROLS', 'SETUP'].includes(sub)) {
+        setAccountingSubTab(sub as any);
+      }
+    }
+  }, [pendingTarget, consumePendingTarget]);
 
   React.useEffect(() => {
     setVisitedTabs((prev) => (prev[activeTab] ? prev : { ...prev, [activeTab]: true }));
