@@ -1,17 +1,21 @@
 """
 hrm/services/employee_profile_pdf.py
 
-Generates a complete, multi-page, client-ready A4 Employee / Security Guard Profile PDF:
-  - Page 1+: Executive Profile Dossier (tenant letterhead, portrait photo, essential
-    client-facing info, deployment record, verification checklist, training history,
-    optional references & next of kin, signature block).
-  - Annex Pages (Images): Every uploaded image document / training certificate rendered
-    on its own full-page A4 sheet.
-  - Annex Pages (PDFs): Every uploaded PDF document gets a clean Annex Cover Sheet
-    followed by ALL pages of the original PDF merged directly into the output PDF.
+Generates a complete, multi-page, client-ready A4 Employee / Security Guard Profile PDF
+matching the EmployeeProfilePrintModal preview design:
+  - Page 1+: Executive Profile Dossier (tenant letterhead, aspect-fitted portrait photo,
+    soft hero identity card with pastel status tags, clean 2-column summary grid,
+    deployment record, verification checklist, training history, optional references &
+    next of kin, bottom sign-off block & footer).
+  - Annex Pages (Images): Compact letterhead + Annex bar + full uploaded image scan
+    on a single A4 page (no wasted blank cover sheet).
+  - Annex Pages (PDFs): Every page of every uploaded PDF document is scaled cleanly
+    and placed directly beneath the compact letterhead + Annex bar on the SAME A4 page
+    (no wasted empty cover sheet page!).
 
-Uses xhtml2pdf + pypdf (both already installed in requirements.txt).
+Uses xhtml2pdf + pypdf (with PyPDF2 fallback).
 """
+import base64
 import html as html_lib
 import io
 import logging
@@ -23,6 +27,11 @@ from typing import Any, Dict, List, Optional, Tuple
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
+
+# Standard A4 Portrait dimensions in PDF points (1 mm = 72 / 25.4 pt)
+MM_TO_PT = 72.0 / 25.4
+A4_W = 210.0 * MM_TO_PT   # ~595.28 pt
+A4_H = 297.0 * MM_TO_PT   # ~841.89 pt
 
 CITY_LABELS = {
     'KHI': 'Karachi (KHI)',
@@ -96,6 +105,9 @@ def _safe_media_path(file_field) -> Optional[str]:
     """Resolve a Django FileField to an absolute path strictly inside MEDIA_ROOT."""
     if not file_field or not getattr(file_field, 'name', ''):
         return None
+    raw_name = str(file_field.name).strip()
+    if not raw_name or raw_name.lower() in ('none', 'null', 'undefined', '1'):
+        return None
     try:
         media_root = os.path.realpath(str(settings.MEDIA_ROOT))
         raw_path = file_field.path
@@ -108,35 +120,73 @@ def _safe_media_path(file_field) -> Optional[str]:
         pass
     try:
         media_root = os.path.realpath(str(settings.MEDIA_ROOT))
-        candidate = os.path.realpath(os.path.join(media_root, str(file_field.name).lstrip('/\\')))
-        if (candidate.startswith(media_root + os.sep)) and os.path.isfile(candidate):
+        cleaned = raw_name.lstrip('/\\')
+        if cleaned.startswith('media/') or cleaned.startswith('media\\'):
+            cleaned = cleaned[6:]
+        candidate = os.path.realpath(os.path.join(media_root, cleaned))
+        if candidate.startswith(media_root + os.sep) and os.path.isfile(candidate):
             return candidate
     except Exception:
         pass
     return None
 
 
-def _image_to_data_uri(file_path: Optional[str]) -> Optional[str]:
-    """Convert a local image file to a base64 PNG/JPEG data URI safe for xhtml2pdf."""
+def _image_to_data_uri(
+    file_path: Optional[str],
+    *,
+    cover_size: Optional[Tuple[int, int]] = None,
+    max_size: Tuple[int, int] = (1600, 2200),
+    preserve_alpha: bool = False,
+) -> Optional[str]:
+    """
+    Convert a local image file to a base64 data URI safe for xhtml2pdf.
+    - cover_size: center-upper-crops cleanly like CSS `object-fit: cover` (prevents squished photos).
+    - max_size: preserves exact aspect ratio like CSS `object-fit: contain`.
+    """
     if not file_path or not os.path.isfile(file_path):
         return None
-    import base64
     ext = os.path.splitext(file_path)[1].lower()
-    # Convert WEBP/GIF/BMP or normalize orientation using Pillow if available
     try:
         from PIL import Image, ImageOps
         with Image.open(file_path) as im:
             im = ImageOps.exif_transpose(im)
+            if cover_size:
+                if im.mode not in ('RGB', 'L'):
+                    bg = Image.new('RGB', im.size, (241, 245, 249))
+                    if im.mode == 'RGBA':
+                        bg.paste(im, mask=im.split()[3])
+                    else:
+                        bg.paste(im.convert('RGB'))
+                    im = bg
+                im = ImageOps.fit(im, cover_size, method=Image.Resampling.LANCZOS, centering=(0.5, 0.22))
+                buf = io.BytesIO()
+                im.save(buf, format='JPEG', quality=92, optimize=True)
+                b64 = base64.b64encode(buf.getvalue()).decode('ascii')
+                return f"data:image/jpeg;base64,{b64}"
+
+            if preserve_alpha and im.mode in ('RGBA', 'LA', 'P'):
+                im = im.convert('RGBA')
+                im.thumbnail(max_size, Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                im.save(buf, format='PNG', optimize=True)
+                b64 = base64.b64encode(buf.getvalue()).decode('ascii')
+                return f"data:image/png;base64,{b64}"
+
             if im.mode not in ('RGB', 'L'):
-                im = im.convert('RGB')
-            # Keep crisp print quality while preventing huge multi-MB memory spikes
-            im.thumbnail((1600, 2200), Image.Resampling.LANCZOS)
+                if im.mode == 'RGBA':
+                    bg = Image.new('RGB', im.size, (255, 255, 255))
+                    bg.paste(im, mask=im.split()[3])
+                    im = bg
+                else:
+                    im = im.convert('RGB')
+            im.thumbnail(max_size, Image.Resampling.LANCZOS)
             buf = io.BytesIO()
             im.save(buf, format='JPEG', quality=88, optimize=True)
             b64 = base64.b64encode(buf.getvalue()).decode('ascii')
             return f"data:image/jpeg;base64,{b64}"
     except Exception as exc:
         logger.debug("Pillow normalization skipped for %s: %s", file_path, exc)
+
     try:
         mime = 'image/png' if ext == '.png' else 'image/jpeg'
         with open(file_path, 'rb') as fh:
@@ -146,11 +196,32 @@ def _image_to_data_uri(file_path: Optional[str]) -> Optional[str]:
         return None
 
 
+def _get_image_display_dims(file_path: Optional[str], max_w: float, max_h: float) -> Tuple[float, float]:
+    """Computes proportional display width/height (in any consistent unit, e.g. mm or pt) so xhtml2pdf never stretches logos or scans."""
+    if not file_path or not os.path.isfile(file_path):
+        return max_w, max_h
+    try:
+        from PIL import Image, ImageOps
+        with Image.open(file_path) as im:
+            im = ImageOps.exif_transpose(im)
+            w, h = im.size
+            if w <= 0 or h <= 0:
+                return max_w, max_h
+            scale = min(max_w / float(w), max_h / float(h))
+            return round(w * scale, 1), round(h * scale, 1)
+    except Exception:
+        return max_w, max_h
+
+
 def _resolve_branding(company) -> Dict[str, Any]:
     branding = {
         'company_name': company.name if company else 'Security Services',
         'logo_path': None,
         'logo_data_uri': None,
+        'logo_w': 48,
+        'logo_h': 48,
+        'logo_sm_w': 32,
+        'logo_sm_h': 32,
         'address': getattr(company, 'address', '') or '',
         'phone': getattr(company, 'phone', '') or '',
         'email': '',
@@ -171,7 +242,13 @@ def _resolve_branding(company) -> Dict[str, Any]:
     logo_path = _safe_media_path(getattr(company, 'logo', None))
     if logo_path:
         branding['logo_path'] = logo_path
-        branding['logo_data_uri'] = _image_to_data_uri(logo_path)
+        branding['logo_data_uri'] = _image_to_data_uri(
+            logo_path,
+            max_size=(480, 240),
+            preserve_alpha=True,
+        )
+        branding['logo_w'], branding['logo_h'] = _get_image_display_dims(logo_path, 28.0, 14.5)
+        branding['logo_sm_w'], branding['logo_sm_h'] = _get_image_display_dims(logo_path, 22.0, 10.5)
     return branding
 
 
@@ -195,6 +272,11 @@ def _get_pdf_page_count(file_path: str) -> Optional[int]:
         except ImportError:
             from PyPDF2 import PdfReader
         reader = PdfReader(file_path)
+        if getattr(reader, 'is_encrypted', False):
+            try:
+                reader.decrypt('')
+            except Exception:
+                pass
         return len(reader.pages)
     except Exception:
         return None
@@ -203,69 +285,179 @@ def _get_pdf_page_count(file_path: str) -> Optional[int]:
 def _badge_html(label: str, status_key: str = 'ACTIVE') -> str:
     bg, color, border = _status_colors(status_key)
     return (
-        f'<span style="background-color:{bg}; color:{color}; border:1px solid {border}; '
-        f'padding:2px 6px; font-size:7.5px; font-weight:bold;">{_esc(label)}</span>'
+        f'<span style="background-color:{bg}; color:{color}; border:0.6pt solid {border}; '
+        f'padding:1.4pt 5.5pt; font-size:6.3pt; font-weight:bold;">{_esc(str(label).upper())}</span>'
     )
 
 
-def _letterhead_html(branding: Dict[str, Any], title: str, official_code: str, gen_date: str, compact: bool = False) -> str:
+def _letterhead_html(
+    branding: Dict[str, Any],
+    title: str,
+    official_code: str,
+    gen_date: str,
+    compact: bool = False,
+) -> str:
     if branding.get('logo_data_uri'):
-        h = '34px' if compact else '48px'
-        logo_cell = f'<img src="{branding["logo_data_uri"]}" style="max-height:{h}; max-width:110px;" />'
+        lw = branding['logo_sm_w'] if compact else branding['logo_w']
+        lh = branding['logo_sm_h'] if compact else branding['logo_h']
+        logo_cell = f'<img src="{branding["logo_data_uri"]}" style="width:{lw}mm; height:{lh}mm;" />'
+        logo_td_w = f"{max(lw + 3.0, 13.0 if compact else 18.0):.1f}mm"
     else:
         initials = ''.join(w[0].upper() for w in (branding['company_name'] or 'SC').split()[:2] if w) or 'SS'
-        sz = '32px' if compact else '42px'
-        fs = '12px' if compact else '15px'
+        sz = 10.5 if compact else 14.0
+        fs = 10 if compact else 14
         logo_cell = (
-            f'<table cellpadding="0" cellspacing="0" style="width:{sz}; height:{sz}; background-color:#0f2a4a; color:#ffffff;">'
-            f'<tr><td align="center" valign="middle" style="font-size:{fs}; font-weight:bold; color:#ffffff;">{_esc(initials)}</td></tr>'
+            f'<table cellpadding="0" cellspacing="0" style="width:{sz}mm; height:{sz}mm; background-color:#0f2a4a;">'
+            f'<tr><td align="center" valign="middle" style="font-size:{fs}pt; font-weight:bold; color:#ffffff;">{_esc(initials)}</td></tr>'
             f'</table>'
         )
+        logo_td_w = f"{sz + 2.5:.1f}mm"
 
-    contact_parts = [p for p in [
-        f"Tel: {branding['phone']}" if branding.get('phone') else '',
-        branding.get('email') or '',
-        branding.get('website') or '',
-    ] if p]
-    sub_lines = ''
+    border_pt = '1.2pt' if compact else '1.8pt'
+    pad_bottom = '3pt' if compact else '5.5pt'
+    margin_bottom = '3pt' if compact else '7pt'
+    name_fs = '10.8pt' if compact else '13.5pt'
+    badge_fs = '6.6pt' if compact else '7.2pt'
+    badge_pad = '2pt 6.5pt' if compact else '2.8pt 8.5pt'
+    right_td_w = '66mm' if compact else '58mm'
+
+    # Keep all lines inside ONE <p> using <br/> — xhtml2pdf adds huge default vertical margins between <div>s inside table cells
+    info_html = f'<span style="font-size:{name_fs}; font-weight:bold; color:#0f2a4a;">{_esc(branding["company_name"])}</span>'
     if not compact:
+        contact_parts = [p for p in [
+            f"Tel: {branding['phone']}" if branding.get('phone') else '',
+            branding.get('email') or '',
+            branding.get('website') or '',
+        ] if p]
         if branding.get('address'):
-            sub_lines += f'<div style="font-size:8px; color:#475569; margin-top:2px;">{_esc(branding["address"])}</div>'
+            info_html += f'<br/><span style="font-size:7pt; color:#475569;">{_esc(branding["address"])}</span>'
         if contact_parts:
-            sub_lines += f'<div style="font-size:8px; color:#475569;">{_esc("  |  ".join(contact_parts))}</div>'
+            info_html += f'<br/><span style="font-size:7pt; color:#475569;">{_esc("  •  ".join(contact_parts))}</span>'
 
-    border_px = '1.5px' if compact else '2.5px'
-    name_fs = '12px' if compact else '15px'
+    badge_line = (
+        f'<span style="background-color:#0f2a4a; color:#ffffff; padding:{badge_pad}; '
+        f'font-size:{badge_fs}; font-weight:bold;">{_esc(title.upper())}</span>'
+    )
+    meta_line = (
+        f'<span style="font-size:6.8pt; color:#475569;">'
+        f'Code: <strong style="color:#0f172a;">{_esc(official_code)}</strong> &nbsp;|&nbsp; '
+        f'Date: <strong style="color:#0f172a;">{_esc(gen_date)}</strong></span>'
+    )
+
     return f"""
-    <table width="100%" cellpadding="0" cellspacing="0" style="border-bottom:{border_px} solid #0f2a4a; padding-bottom:6px; margin-bottom:10px;">
+    <table width="100%" cellpadding="0" cellspacing="0" style="border:none; margin:0; padding:0;">
         <tr>
-            <td width="52" valign="middle">{logo_cell}</td>
-            <td valign="middle" style="padding-left:8px;">
-                <div style="font-size:{name_fs}; font-weight:bold; color:#0f2a4a;">{_esc(branding['company_name'])}</div>
-                {sub_lines}
+            <td width="{logo_td_w}" valign="middle" style="border:none; padding:0 0 {pad_bottom} 0;">{logo_cell}</td>
+            <td valign="middle" style="border:none; padding:0 6pt {pad_bottom} 4pt;">
+                <p style="margin:0; padding:0; line-height:1.28;">{info_html}</p>
             </td>
-            <td width="215" align="right" valign="middle">
-                <div style="background-color:#0f2a4a; color:#ffffff; padding:4px 8px; font-size:8.5px; font-weight:bold; text-align:center;">
-                    {_esc(title.upper())}
-                </div>
-                <div style="font-size:7.5px; color:#475569; margin-top:3px;">
-                    Code: <strong style="color:#0f172a;">{_esc(official_code)}</strong> | Date: <strong style="color:#0f172a;">{_esc(gen_date)}</strong>
-                </div>
+            <td width="{right_td_w}" align="right" valign="middle" style="border:none; padding:0 0 {pad_bottom} 0;">
+                <p style="margin:0; padding:0; text-align:right; line-height:1.65;">{badge_line}<br/>{meta_line}</p>
             </td>
         </tr>
+    </table>
+    <table width="100%" cellpadding="0" cellspacing="0" style="border:none; margin:0 0 {margin_bottom} 0; padding:0;">
+        <tr><td style="border:none; border-top:{border_pt} solid #0f2a4a; height:0.5pt; font-size:0.5pt; line-height:0.5pt;">&nbsp;</td></tr>
     </table>
     """
 
 
 def _section_bar(title: str, right_note: str = '') -> str:
+    # NOTE: Put border-left strictly on the FIRST <td>, NEVER on <table> — xhtml2pdf inherits table border-left onto every cell!
     return f"""
-    <table width="100%" cellpadding="0" cellspacing="0" style="margin-top:8px; margin-bottom:4px; background-color:#f1f5f9; border-left:3.5px solid #0f2a4a; border-top:0.5px solid #cbd5e1; border-right:0.5px solid #cbd5e1; border-bottom:0.5px solid #94a3b8;">
+    <table width="100%" cellpadding="0" cellspacing="0" style="margin-top:7pt; margin-bottom:3pt; border:none;">
         <tr>
-            <td style="padding:4px 8px; font-size:8.5px; font-weight:bold; color:#0f2a4a;">{_esc(title.upper())}</td>
-            <td align="right" style="padding:4px 8px; font-size:7.5px; font-weight:bold; color:#64748b;">{_esc(right_note)}</td>
+            <td width="72%" valign="middle" style="background-color:#f1f5f9; border-left:3pt solid #0f2a4a; border-top:0.5pt solid #e2e8f0; border-bottom:0.8pt solid #cbd5e1; border-right:none; padding:3.5pt 7pt; font-size:7.6pt; font-weight:bold; color:#0f2a4a;">{_esc(title.upper())}</td>
+            <td width="28%" align="right" valign="middle" style="background-color:#f1f5f9; border-top:0.5pt solid #e2e8f0; border-bottom:0.8pt solid #cbd5e1; border-right:0.5pt solid #e2e8f0; border-left:none; padding:3.5pt 7pt; font-size:6.6pt; font-weight:bold; color:#64748b;">{_esc(right_note)}</td>
         </tr>
     </table>
     """
+
+
+def _annex_header_bar(title: str, meta_bits: str, status_key: str, page_info: str = '') -> str:
+    right_bits = _badge_html(status_key, status_key)
+    if page_info:
+        right_bits = f'<span style="font-size:6.6pt; color:#475569; font-weight:bold; padding-right:5pt;">{_esc(page_info)}</span> {right_bits}'
+    # Border applied on outer cells only so no stray vertical divider cuts between title and badge
+    return f"""
+    <table width="100%" cellpadding="0" cellspacing="0" style="border:none; margin-bottom:4pt;">
+        <tr>
+            <td valign="middle" style="background-color:#f8fafc; border-left:0.6pt solid #cbd5e1; border-top:0.6pt solid #cbd5e1; border-bottom:0.6pt solid #cbd5e1; border-right:none; padding:3.5pt 7pt; font-size:7.4pt; color:#0f172a;">
+                <strong style="color:#0f2a4a;">{_esc(title)}</strong>
+                {f'<span style="color:#475569;"> — {_esc(meta_bits)}</span>' if meta_bits else ''}
+            </td>
+            <td width="46mm" align="right" valign="middle" style="background-color:#f8fafc; border-top:0.6pt solid #cbd5e1; border-bottom:0.6pt solid #cbd5e1; border-right:0.6pt solid #cbd5e1; border-left:none; padding:3.5pt 7pt;">{right_bits}</td>
+        </tr>
+    </table>
+    """
+
+
+def _render_annex_overlay_pdf(
+    branding: Dict[str, Any],
+    header_badge_title: str,
+    official_code: str,
+    gen_date: str,
+    att_title: str,
+    meta_bits: str,
+    status_key: str,
+    page_info_label: str,
+    footer_left: str,
+    footer_right: str,
+) -> bytes:
+    """
+    Creates a transparent A4 overlay PDF holding ONLY the compact top Annex heading bar
+    and bottom footer line, so an uploaded PDF document page merges directly beneath
+    the heading on the SAME single A4 page (no blank cover page!).
+    """
+    overlay_html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="utf-8" />
+        <style>
+            @page {{
+                size: a4 portrait;
+                @frame header_frame {{
+                    -pdf-frame-content: annex_hdr;
+                    left: 10mm;
+                    right: 10mm;
+                    top: 6mm;
+                    height: 23mm;
+                }}
+                @frame footer_frame {{
+                    -pdf-frame-content: annex_ftr;
+                    left: 10mm;
+                    right: 10mm;
+                    bottom: 3mm;
+                    height: 6mm;
+                }}
+            }}
+            body {{
+                font-family: Helvetica, Arial, sans-serif;
+                color: #0f172a;
+                margin: 0;
+                padding: 0;
+            }}
+        </style>
+    </head>
+    <body>
+        <div id="annex_hdr">
+            {_letterhead_html(branding, header_badge_title, official_code, gen_date, compact=True)}
+            {_annex_header_bar(att_title, meta_bits, status_key, page_info=page_info_label)}
+        </div>
+        <div id="annex_ftr" style="border-top:0.5pt solid #cbd5e1; padding-top:2.5pt; font-size:6.8pt; color:#64748b;">
+            <table width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                    <td>{_esc(footer_left)}</td>
+                    <td align="right" style="color:#334155; font-weight:bold;">{_esc(footer_right)}</td>
+                </tr>
+            </table>
+        </div>
+        <p style="font-size:1pt;">&nbsp;</p>
+    </body>
+    </html>
+    """
+    return _html_to_pdf_bytes(overlay_html)
 
 
 def build_employee_profile_pdf(
@@ -279,9 +471,9 @@ def build_employee_profile_pdf(
     include_next_of_kin: bool = False,
 ) -> Tuple[bytes, str]:
     """
-    Build a complete multi-page PDF bytes buffer + clean download filename.
-    Merges ALL pages of EVERY uploaded PDF document and renders EVERY uploaded
-    image scan on its own A4 Annex sheet.
+    Build a complete multi-page A4 PDF matching EmployeeProfilePrintModal's clean layout.
+    Every attached PDF page and image scan sits directly beneath its compact Annex heading
+    on the SAME A4 page — zero wasted blank cover sheets.
     """
     company = employee.company
     is_security = (str(getattr(company, 'business_type', '') or '').lower() == 'security')
@@ -297,7 +489,7 @@ def build_employee_profile_pdf(
     age_label = _compute_age(employee.date_of_birth)
     gen_date = date.today().strftime('%d %b %Y')
 
-    # CNIC status
+    # CNIC status badge
     cnic_badge = ''
     if employee.cnic_expiry_date:
         days_left = (employee.cnic_expiry_date - date.today()).days
@@ -329,7 +521,7 @@ def build_employee_profile_pdf(
         except Exception:
             pass
 
-    # Build ordered attachment annexes (documents + training certificates)
+    # Build ordered attachment annexes
     attachments: List[Dict[str, Any]] = []
     annex_idx = 0
     for doc in documents:
@@ -384,33 +576,38 @@ def build_employee_profile_pdf(
 
     att_by_key = {a['key']: a for a in attachments}
 
-    # Photo
+    # Estimate total annex pages so Page 1..N numbering matches cleanly
+    embeddable_attachments = [a for a in attachments if a['is_image'] or a['is_pdf']] if include_documents else []
+    total_annex_pages = sum((a.get('page_count') or 1) for a in embeddable_attachments)
+    total_pages_est = 1 + total_annex_pages
+
+    # Portrait photo — properly cropped (cover fit) so it NEVER stretches/squishes
     photo_uri = None
     if include_photo:
         photo_path = _safe_media_path(getattr(employee, 'photograph', None))
         if photo_path:
-            photo_uri = _image_to_data_uri(photo_path)
+            photo_uri = _image_to_data_uri(photo_path, cover_size=(340, 415))
 
     if include_photo:
         if photo_uri:
             photo_box = (
-                f'<td width="102" valign="top" style="padding-right:10px;">'
-                f'<table cellpadding="0" cellspacing="0" style="width:94px; height:112px; border:2px solid #0f2a4a; background-color:#e2e8f0;">'
-                f'<tr><td align="center" valign="middle" style="padding:0;">'
-                f'<img src="{photo_uri}" style="width:90px; height:108px;" />'
+                f'<td width="30mm" valign="top" style="border:none; padding-right:3.5mm;">'
+                f'<table cellpadding="0" cellspacing="0" style="border:1.5pt solid #0f2a4a; background-color:#e2e8f0;">'
+                f'<tr><td align="center" valign="middle" style="border:none; padding:0;">'
+                f'<img src="{photo_uri}" style="width:26mm; height:31.5mm;" />'
                 f'</td></tr></table></td>'
             )
         else:
             photo_box = (
-                '<td width="102" valign="top" style="padding-right:10px;">'
-                '<table cellpadding="0" cellspacing="0" style="width:94px; height:112px; border:1.5px solid #94a3b8; background-color:#f1f5f9;">'
-                '<tr><td align="center" valign="middle" style="font-size:8px; font-weight:bold; color:#64748b;">NO PHOTO</td></tr>'
+                '<td width="30mm" valign="top" style="border:none; padding-right:3.5mm;">'
+                '<table cellpadding="0" cellspacing="0" style="width:26mm; height:31.5mm; border:1pt solid #94a3b8; background-color:#f1f5f9;">'
+                '<tr><td align="center" valign="middle" style="border:none; font-size:7pt; font-weight:bold; color:#64748b;">NO PHOTO</td></tr>'
                 '</table></td>'
             )
     else:
         photo_box = ''
 
-    # Hero badges
+    # Hero compliance badges (matching EmployeeProfilePrintModal order & labels)
     badges = [_badge_html(employee.employment_status or 'ACTIVE', employee.employment_status or 'ACTIVE')]
     if cnic_badge:
         badges.append(cnic_badge)
@@ -427,16 +624,13 @@ def build_employee_profile_pdf(
         badges.append(_badge_html(f"{completed_tr_count} TRAINING{'S' if completed_tr_count > 1 else ''}", 'UPLOADED'))
 
     current_dep = active_deps[0] if active_deps else None
-    cur_dep_line = ''
+    cur_dep_text = ''
     if current_dep:
         c_site = current_dep.site.name if current_dep.site else '—'
         c_client = f" ({current_dep.crm_entity.name})" if current_dep.crm_entity else ''
         c_post = f" — {current_dep.post.post_name}" if current_dep.post else ''
-        c_dt = f" | Since {_fmt_date(current_dep.start_date)}" if current_dep.start_date else ''
-        cur_dep_line = (
-            f'<div style="margin-top:6px; padding-top:4px; border-top:0.5px dashed #94a3b8; font-size:8.5px; color:#334155;">'
-            f'<strong>Current Assignment:</strong> {_esc(c_site)}{_esc(c_client)}{_esc(c_post)}{_esc(c_dt)}</div>'
-        )
+        c_dt = f" • Since {_fmt_date(current_dep.start_date)}" if current_dep.start_date else ''
+        cur_dep_text = f"{c_site}{c_client}{c_post}{c_dt}"
 
     # Section 1 profile pairs
     pairs: List[Tuple[str, str]] = [
@@ -447,7 +641,7 @@ def build_employee_profile_pdf(
         ('CNIC Number', employee.cnic_number or '—'),
         ('CNIC Validity', f"{_fmt_date(employee.cnic_issue_date)} to {_fmt_date(employee.cnic_expiry_date)}" if (employee.cnic_issue_date or employee.cnic_expiry_date) else '—'),
         ('Date of Birth', f"{_fmt_date(employee.date_of_birth)}{f' ({age_label})' if age_label else ''}" if employee.date_of_birth else '—'),
-        ('Gender / Marital', f"{employee.gender or 'MALE'} / {employee.marital_status or 'SINGLE'}"),
+        ('Gender / Marital Status', f"{employee.gender or 'MALE'} • {employee.marital_status or 'SINGLE'}"),
         ('Contact Number', employee.phone or employee.telephone_number or '—'),
         ('Date of Joining', _fmt_date(employee.hire_date)),
         ('Station / City', city_label),
@@ -463,7 +657,7 @@ def build_employee_profile_pdf(
         pairs.extend([
             ('Internal System ID', employee.employee_code or '—'),
             ('Department', dept_name),
-            ('Email', employee.email or '—'),
+            ('Email Address', employee.email or '—'),
             ('Secondary Phone', employee.telephone_number or '—'),
         ])
         if employee.caste:
@@ -483,31 +677,31 @@ def build_employee_profile_pdf(
         l2, v2 = pairs[i + 1] if i + 1 < len(pairs) else ('', '')
         profile_table_rows += (
             f'<tr>'
-            f'<td width="19%" style="background-color:#f8fafc; color:#475569; font-weight:bold; font-size:8px; padding:4px 6px; border:0.5px solid #cbd5e1;">{_esc(l1)}</td>'
-            f'<td width="31%" style="color:#0f172a; font-weight:bold; font-size:8.5px; padding:4px 6px; border:0.5px solid #cbd5e1;">{_esc(v1)}</td>'
-            f'<td width="19%" style="background-color:#f8fafc; color:#475569; font-weight:bold; font-size:8px; padding:4px 6px; border:0.5px solid #cbd5e1;">{_esc(l2)}</td>'
-            f'<td width="31%" style="color:#0f172a; font-weight:bold; font-size:8.5px; padding:4px 6px; border:0.5px solid #cbd5e1;">{_esc(v2)}</td>'
+            f'<td width="20%" style="background-color:#f8fafc; color:#475569; font-weight:bold; font-size:7pt; padding:3pt 6pt; border:0.5pt solid #e2e8f0;">{_esc(l1)}</td>'
+            f'<td width="30%" style="color:#0f172a; font-weight:bold; font-size:7.3pt; padding:3pt 6pt; border:0.5pt solid #e2e8f0;">{_esc(v1)}</td>'
+            f'<td width="20%" style="background-color:#f8fafc; color:#475569; font-weight:bold; font-size:7pt; padding:3pt 6pt; border:0.5pt solid #e2e8f0;">{_esc(l2)}</td>'
+            f'<td width="30%" style="color:#0f172a; font-weight:bold; font-size:7.3pt; padding:3pt 6pt; border:0.5pt solid #e2e8f0;">{_esc(v2)}</td>'
             f'</tr>'
         )
     if employee.current_address:
         profile_table_rows += (
             f'<tr>'
-            f'<td style="background-color:#f8fafc; color:#475569; font-weight:bold; font-size:8px; padding:4px 6px; border:0.5px solid #cbd5e1;">Current Address</td>'
-            f'<td colspan="3" style="color:#0f172a; font-weight:bold; font-size:8.5px; padding:4px 6px; border:0.5px solid #cbd5e1;">{_esc(employee.current_address)}</td>'
+            f'<td style="background-color:#f8fafc; color:#475569; font-weight:bold; font-size:7pt; padding:3pt 6pt; border:0.5pt solid #e2e8f0;">Current Address</td>'
+            f'<td colspan="3" style="color:#0f172a; font-weight:bold; font-size:7.3pt; padding:3pt 6pt; border:0.5pt solid #e2e8f0;">{_esc(employee.current_address)}</td>'
             f'</tr>'
         )
     if employee.permanent_address and employee.permanent_address != employee.current_address:
         profile_table_rows += (
             f'<tr>'
-            f'<td style="background-color:#f8fafc; color:#475569; font-weight:bold; font-size:8px; padding:4px 6px; border:0.5px solid #cbd5e1;">Permanent Address</td>'
-            f'<td colspan="3" style="color:#0f172a; font-weight:bold; font-size:8.5px; padding:4px 6px; border:0.5px solid #cbd5e1;">{_esc(employee.permanent_address)}</td>'
+            f'<td style="background-color:#f8fafc; color:#475569; font-weight:bold; font-size:7pt; padding:3pt 6pt; border:0.5pt solid #e2e8f0;">Permanent Address</td>'
+            f'<td colspan="3" style="color:#0f172a; font-weight:bold; font-size:7.3pt; padding:3pt 6pt; border:0.5pt solid #e2e8f0;">{_esc(employee.permanent_address)}</td>'
             f'</tr>'
         )
 
     sec_num = 1
     body_sections = f"""
     {_section_bar(f'{sec_num}. Personal & Identification Summary', 'Client Share Profile' if client_safe else 'Internal HR Dossier')}
-    <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+    <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; border:0.8pt solid #cbd5e1;">
         {profile_table_rows}
     </table>
     """
@@ -520,26 +714,26 @@ def build_employee_profile_pdf(
             c_name = d.crm_entity.name if d.crm_entity else '—'
             s_name = d.site.name if d.site else '—'
             p_name = (d.post.post_name if d.post else '') or (d.designation.name if d.designation else '—')
-            period = f"{_fmt_date(d.start_date)} to {_fmt_date(d.end_date) if d.end_date else 'Present'}"
+            period = f"{_fmt_date(d.start_date)} → {_fmt_date(d.end_date) if d.end_date else 'Present'}"
             dep_rows += (
                 f'<tr>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px; font-weight:bold;">{_esc(c_name)}</td>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px;">{_esc(s_name)}</td>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px;">{_esc(p_name)}</td>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:7.5px;">{_esc(period)}</td>'
-                f'<td align="center" style="padding:4px 6px; border:0.5px solid #cbd5e1;">{_badge_html(d.status, d.status)}</td>'
+                f'<td style="padding:3pt 6pt; border:0.5pt solid #e2e8f0; font-size:7.2pt; font-weight:bold; color:#0f172a;">{_esc(c_name)}</td>'
+                f'<td style="padding:3pt 6pt; border:0.5pt solid #e2e8f0; font-size:7.2pt; color:#0f172a;">{_esc(s_name)}</td>'
+                f'<td style="padding:3pt 6pt; border:0.5pt solid #e2e8f0; font-size:7.2pt; color:#0f172a;">{_esc(p_name)}</td>'
+                f'<td style="padding:3pt 6pt; border:0.5pt solid #e2e8f0; font-size:6.8pt; color:#334155;">{_esc(period)}</td>'
+                f'<td align="center" style="padding:3pt 4pt; border:0.5pt solid #e2e8f0;">{_badge_html(d.status, d.status)}</td>'
                 f'</tr>'
             )
         body_sections += f"""
         {_section_bar(f'{sec_num}. Deployment & Duty Assignment Record', f'{len(active_deps)} Active')}
-        <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+        <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; border:0.7pt solid #cbd5e1;">
             <thead>
                 <tr style="background-color:#f8fafc;">
-                    <th width="27%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">CLIENT</th>
-                    <th width="25%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">SITE / LOCATION</th>
-                    <th width="20%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">POST / POSITION</th>
-                    <th width="17%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">PERIOD</th>
-                    <th width="11%" align="center" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">STATUS</th>
+                    <th width="25%" align="left" style="padding:3.5pt 6pt; border:0.5pt solid #cbd5e1; font-size:6.8pt; color:#334155;">CLIENT</th>
+                    <th width="24%" align="left" style="padding:3.5pt 6pt; border:0.5pt solid #cbd5e1; font-size:6.8pt; color:#334155;">SITE / LOCATION</th>
+                    <th width="21%" align="left" style="padding:3.5pt 6pt; border:0.5pt solid #cbd5e1; font-size:6.8pt; color:#334155;">POST / POSITION</th>
+                    <th width="19%" align="left" style="padding:3.5pt 6pt; border:0.5pt solid #cbd5e1; font-size:6.8pt; color:#334155;">PERIOD</th>
+                    <th width="11%" align="center" style="padding:3.5pt 4pt; border:0.5pt solid #cbd5e1; font-size:6.8pt; color:#334155;">STATUS</th>
                 </tr>
             </thead>
             <tbody>{dep_rows}</tbody>
@@ -562,23 +756,23 @@ def build_employee_profile_pdf(
                 att_str = '<span style="color:#94a3b8;">Not attached</span>'
             doc_rows += (
                 f'<tr>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px; font-weight:bold;">{_esc(dt_label)}</td>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px;">{_esc(doc.document_number or "—")}</td>'
-                f'<td align="center" style="padding:4px 6px; border:0.5px solid #cbd5e1;">{_badge_html(doc.verification_status, doc.verification_status)}</td>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px;">{_esc(v_by)}</td>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px;">{att_str}</td>'
+                f'<td style="padding:3pt 6pt; border:0.5pt solid #e2e8f0; font-size:7.2pt; font-weight:bold; color:#0f172a;">{_esc(dt_label)}</td>'
+                f'<td style="padding:3pt 6pt; border:0.5pt solid #e2e8f0; font-size:7.2pt; color:#0f172a;">{_esc(doc.document_number or "—")}</td>'
+                f'<td align="center" style="padding:3pt 4pt; border:0.5pt solid #e2e8f0;">{_badge_html(doc.verification_status, doc.verification_status)}</td>'
+                f'<td style="padding:3pt 6pt; border:0.5pt solid #e2e8f0; font-size:7.2pt; color:#0f172a;">{_esc(v_by)}</td>'
+                f'<td style="padding:3pt 6pt; border:0.5pt solid #e2e8f0; font-size:7.2pt;">{att_str}</td>'
                 f'</tr>'
             )
         body_sections += f"""
         {_section_bar(f'{sec_num}. Verification & Credentials Checklist', f'{len(documents)} Record(s)')}
-        <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+        <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; border:0.7pt solid #cbd5e1;">
             <thead>
                 <tr style="background-color:#f8fafc;">
-                    <th width="30%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">DOCUMENT TYPE</th>
-                    <th width="18%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">REF / NUMBER</th>
-                    <th width="14%" align="center" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">STATUS</th>
-                    <th width="18%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">VERIFIED BY</th>
-                    <th width="20%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">INCLUDED ANNEX</th>
+                    <th width="30%" align="left" style="padding:3.5pt 6pt; border:0.5pt solid #cbd5e1; font-size:6.8pt; color:#334155;">DOCUMENT TYPE</th>
+                    <th width="18%" align="left" style="padding:3.5pt 6pt; border:0.5pt solid #cbd5e1; font-size:6.8pt; color:#334155;">REF / NUMBER</th>
+                    <th width="14%" align="center" style="padding:3.5pt 4pt; border:0.5pt solid #cbd5e1; font-size:6.8pt; color:#334155;">STATUS</th>
+                    <th width="18%" align="left" style="padding:3.5pt 6pt; border:0.5pt solid #cbd5e1; font-size:6.8pt; color:#334155;">VERIFIED BY</th>
+                    <th width="20%" align="left" style="padding:3.5pt 6pt; border:0.5pt solid #cbd5e1; font-size:6.8pt; color:#334155;">ATTACHMENT</th>
                 </tr>
             </thead>
             <tbody>{doc_rows}</tbody>
@@ -587,7 +781,7 @@ def build_employee_profile_pdf(
     else:
         body_sections += f"""
         {_section_bar(f'{sec_num}. Verification & Credentials Checklist', '0 Records')}
-        <div style="border:0.5px dashed #cbd5e1; padding:6px 8px; font-size:8px; color:#64748b;">No verification documents uploaded yet.</div>
+        <div style="border:0.6pt dashed #cbd5e1; padding:7pt 9pt; font-size:7.8pt; color:#64748b;">No verification documents uploaded yet.</div>
         """
 
     # Section 4: Training History
@@ -599,23 +793,23 @@ def build_employee_profile_pdf(
             att_str = f"<strong style='color:#0f4c81;'>{_esc(att['annex_label'])}</strong>" if att else '—'
             tr_rows += (
                 f'<tr>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px; font-weight:bold;">{_esc(tr.training_type)}</td>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px;">{_esc(_fmt_date(tr.training_date))}</td>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px;">{_esc(tr.institute_or_trainer or "—")}</td>'
-                f'<td align="center" style="padding:4px 6px; border:0.5px solid #cbd5e1;">{_badge_html(tr.status, tr.status)}</td>'
-                f'<td align="center" style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px;">{att_str}</td>'
+                f'<td style="padding:4.5pt 7pt; border:0.5pt solid #e2e8f0; font-size:7.8pt; font-weight:bold;">{_esc(tr.training_type)}</td>'
+                f'<td style="padding:4.5pt 7pt; border:0.5pt solid #e2e8f0; font-size:7.8pt;">{_esc(_fmt_date(tr.training_date))}</td>'
+                f'<td style="padding:4.5pt 7pt; border:0.5pt solid #e2e8f0; font-size:7.8pt;">{_esc(tr.institute_or_trainer or "—")}</td>'
+                f'<td align="center" style="padding:4.5pt 5pt; border:0.5pt solid #e2e8f0;">{_badge_html(tr.status, tr.status)}</td>'
+                f'<td align="center" style="padding:4.5pt 5pt; border:0.5pt solid #e2e8f0; font-size:7.8pt;">{att_str}</td>'
                 f'</tr>'
             )
         body_sections += f"""
         {_section_bar(f'{sec_num}. Training & Certifications', f'{len(trainings)} Record(s)')}
-        <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+        <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; border:0.8pt solid #cbd5e1;">
             <thead>
                 <tr style="background-color:#f8fafc;">
-                    <th width="36%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">COURSE / TRAINING</th>
-                    <th width="16%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">DATE</th>
-                    <th width="24%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">INSTITUTE / TRAINER</th>
-                    <th width="12%" align="center" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">STATUS</th>
-                    <th width="12%" align="center" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">CERT.</th>
+                    <th width="36%" align="left" style="padding:5pt 7pt; border:0.6pt solid #cbd5e1; font-size:7.3pt; color:#334155;">COURSE / TRAINING</th>
+                    <th width="16%" align="left" style="padding:5pt 7pt; border:0.6pt solid #cbd5e1; font-size:7.3pt; color:#334155;">DATE</th>
+                    <th width="24%" align="left" style="padding:5pt 7pt; border:0.6pt solid #cbd5e1; font-size:7.3pt; color:#334155;">INSTITUTE / TRAINER</th>
+                    <th width="12%" align="center" style="padding:5pt 5pt; border:0.6pt solid #cbd5e1; font-size:7.3pt; color:#334155;">STATUS</th>
+                    <th width="12%" align="center" style="padding:5pt 5pt; border:0.6pt solid #cbd5e1; font-size:7.3pt; color:#334155;">CERT.</th>
                 </tr>
             </thead>
             <tbody>{tr_rows}</tbody>
@@ -627,26 +821,26 @@ def build_employee_profile_pdf(
         sec_num += 1
         r_rows = ''
         for r in references:
-            addr_rem = ' | '.join(x for x in [r.address, r.remarks] if x) or '—'
+            addr_rem = ' • '.join(x for x in [r.address, r.remarks] if x) or '—'
             r_rows += (
                 f'<tr>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px; font-weight:bold;">{_esc(r.name)}</td>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px;">{_esc(r.relationship or "—")}</td>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px;">{_esc(r.contact_number or "—")}</td>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:7.5px;">{_esc(addr_rem)}</td>'
-                f'<td align="center" style="padding:4px 6px; border:0.5px solid #cbd5e1;">{_badge_html("VERIFIED" if r.is_verified else "PENDING", "VERIFIED" if r.is_verified else "PENDING")}</td>'
+                f'<td style="padding:4.5pt 7pt; border:0.5pt solid #e2e8f0; font-size:7.8pt; font-weight:bold;">{_esc(r.name)}</td>'
+                f'<td style="padding:4.5pt 7pt; border:0.5pt solid #e2e8f0; font-size:7.8pt;">{_esc(r.relationship or "—")}</td>'
+                f'<td style="padding:4.5pt 7pt; border:0.5pt solid #e2e8f0; font-size:7.8pt;">{_esc(r.contact_number or "—")}</td>'
+                f'<td style="padding:4.5pt 7pt; border:0.5pt solid #e2e8f0; font-size:7.4pt;">{_esc(addr_rem)}</td>'
+                f'<td align="center" style="padding:4.5pt 5pt; border:0.5pt solid #e2e8f0;">{_badge_html("VERIFIED" if r.is_verified else "PENDING", "VERIFIED" if r.is_verified else "PENDING")}</td>'
                 f'</tr>'
             )
         body_sections += f"""
         {_section_bar(f'{sec_num}. Personal References & Vetting', f'{len(references)}')}
-        <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+        <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; border:0.8pt solid #cbd5e1;">
             <thead>
                 <tr style="background-color:#f8fafc;">
-                    <th width="24%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">NAME</th>
-                    <th width="16%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">RELATION</th>
-                    <th width="16%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">CONTACT</th>
-                    <th width="32%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">ADDRESS / REMARKS</th>
-                    <th width="12%" align="center" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">STATUS</th>
+                    <th width="24%" align="left" style="padding:5pt 7pt; border:0.6pt solid #cbd5e1; font-size:7.3pt; color:#334155;">NAME</th>
+                    <th width="16%" align="left" style="padding:5pt 7pt; border:0.6pt solid #cbd5e1; font-size:7.3pt; color:#334155;">RELATION</th>
+                    <th width="16%" align="left" style="padding:5pt 7pt; border:0.6pt solid #cbd5e1; font-size:7.3pt; color:#334155;">CONTACT</th>
+                    <th width="32%" align="left" style="padding:5pt 7pt; border:0.6pt solid #cbd5e1; font-size:7.3pt; color:#334155;">ADDRESS / REMARKS</th>
+                    <th width="12%" align="center" style="padding:5pt 5pt; border:0.6pt solid #cbd5e1; font-size:7.3pt; color:#334155;">STATUS</th>
                 </tr>
             </thead>
             <tbody>{r_rows}</tbody>
@@ -660,40 +854,163 @@ def build_employee_profile_pdf(
         for k in next_of_kin:
             k_rows += (
                 f'<tr>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px; font-weight:bold;">{_esc(k.name)}</td>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px;">{_esc(k.relationship or "—")}</td>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px;">{_esc(k.contact_number or "—")}</td>'
-                f'<td style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px;">{_esc(k.cnic_number or "—")}</td>'
-                f'<td align="center" style="padding:4px 6px; border:0.5px solid #cbd5e1; font-size:8px;">{_badge_html("PRIMARY", "VERIFIED") if k.is_primary else "Secondary"}</td>'
+                f'<td style="padding:4.5pt 7pt; border:0.5pt solid #e2e8f0; font-size:7.8pt; font-weight:bold;">{_esc(k.name)}</td>'
+                f'<td style="padding:4.5pt 7pt; border:0.5pt solid #e2e8f0; font-size:7.8pt;">{_esc(k.relationship or "—")}</td>'
+                f'<td style="padding:4.5pt 7pt; border:0.5pt solid #e2e8f0; font-size:7.8pt;">{_esc(k.contact_number or "—")}</td>'
+                f'<td style="padding:4.5pt 7pt; border:0.5pt solid #e2e8f0; font-size:7.8pt;">{_esc(k.cnic_number or "—")}</td>'
+                f'<td align="center" style="padding:4.5pt 5pt; border:0.5pt solid #e2e8f0; font-size:7.8pt;">{_badge_html("PRIMARY", "VERIFIED") if k.is_primary else "Secondary"}</td>'
                 f'</tr>'
             )
         body_sections += f"""
         {_section_bar(f'{sec_num}. Next of Kin / Emergency Contact', f'{len(next_of_kin)}')}
-        <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+        <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; border:0.8pt solid #cbd5e1;">
             <thead>
                 <tr style="background-color:#f8fafc;">
-                    <th width="28%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">NAME</th>
-                    <th width="18%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">RELATION</th>
-                    <th width="20%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">CONTACT</th>
-                    <th width="22%" align="left" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">CNIC</th>
-                    <th width="12%" align="center" style="padding:4px 6px; border:0.5px solid #94a3b8; font-size:7.5px; color:#334155;">PRIORITY</th>
+                    <th width="28%" align="left" style="padding:5pt 7pt; border:0.6pt solid #cbd5e1; font-size:7.3pt; color:#334155;">NAME</th>
+                    <th width="18%" align="left" style="padding:5pt 7pt; border:0.6pt solid #cbd5e1; font-size:7.3pt; color:#334155;">RELATION</th>
+                    <th width="20%" align="left" style="padding:5pt 7pt; border:0.6pt solid #cbd5e1; font-size:7.3pt; color:#334155;">CONTACT</th>
+                    <th width="22%" align="left" style="padding:5pt 7pt; border:0.6pt solid #cbd5e1; font-size:7.3pt; color:#334155;">CNIC</th>
+                    <th width="12%" align="center" style="padding:5pt 5pt; border:0.6pt solid #cbd5e1; font-size:7.3pt; color:#334155;">PRIORITY</th>
                 </tr>
             </thead>
             <tbody>{k_rows}</tbody>
         </table>
         """
 
-    # Note any non-image non-PDF files (e.g. .docx)
+    # Note non-image/non-PDF files (e.g. .docx)
     other_files = [a for a in attachments if not a['is_image'] and not a['is_pdf']]
     if include_documents and other_files:
         o_items = ''.join(
-            f'<div style="font-size:8px; padding:2px 0;"><strong>{_esc(a["annex_label"])}:</strong> {_esc(a["title"])} — {_esc(a["file_name"])} (Word/External file)</div>'
+            f'<div style="font-size:7.8pt; padding:2pt 0;"><strong>{_esc(a["annex_label"])}:</strong> {_esc(a["title"])} — {_esc(a["file_name"])} (External file)</div>'
             for a in other_files
         )
         body_sections += f"""
         {_section_bar('Other Attached Files (Non-PDF/Image)', f'{len(other_files)}')}
-        <div style="border:0.5px solid #cbd5e1; background-color:#f8fafc; padding:6px 8px;">{o_items}</div>
+        <div style="border:0.6pt solid #cbd5e1; background-color:#f8fafc; padding:6pt 8pt;">{o_items}</div>
         """
+
+    # Push signature block neatly near bottom when profile fits easily on 1 page
+    has_many_sections = (
+        len(dep_history) > 5
+        or len(documents) > 6
+        or len(trainings) > 4
+        or len(references) > 4
+        or len(next_of_kin) > 4
+    )
+    sig_html = """
+        <table width="100%" cellpadding="0" cellspacing="0" style="border:none; margin-top:4pt;">
+            <tr>
+                <td width="30%" align="center" style="border:none;">
+                    <div style="height:20pt; border-bottom:0.9pt solid #0f2a4a;">&nbsp;</div>
+                    <div style="font-size:6.8pt; font-weight:bold; color:#334155; padding-top:2.5pt;">PREPARED BY (HR DEPT)</div>
+                </td>
+                <td width="5%" style="border:none;">&nbsp;</td>
+                <td width="30%" align="center" style="border:none;">
+                    <div style="height:20pt; border-bottom:0.9pt solid #0f2a4a;">&nbsp;</div>
+                    <div style="font-size:6.8pt; font-weight:bold; color:#334155; padding-top:2.5pt;">VERIFIED BY (OPERATIONS)</div>
+                </td>
+                <td width="5%" style="border:none;">&nbsp;</td>
+                <td width="30%" align="center" style="border:none;">
+                    <div style="height:20pt; border-bottom:0.9pt solid #0f2a4a;">&nbsp;</div>
+                    <div style="font-size:6.8pt; font-weight:bold; color:#334155; padding-top:2.5pt;">AUTHORIZED SIGNATORY</div>
+                </td>
+            </tr>
+        </table>
+    """
+    footer_bar_html = f"""
+        <div style="border-top:0.5pt solid #cbd5e1; padding-top:3pt; margin-top:4pt; font-size:6.4pt; color:#64748b;">
+            <table width="100%" cellpadding="0" cellspacing="0" style="border:none;">
+                <tr>
+                    <td style="border:none;">CONFIDENTIAL — Official Personnel Profile issued by {_esc(branding['company_name'])}. Valid solely for authorized client verification.</td>
+                    <td width="28mm" align="right" style="border:none; color:#334155; font-weight:bold;">Page 1{f' of {total_pages_est}' if total_pages_est > 1 else ''}</td>
+                </tr>
+            </table>
+        </div>
+    """
+
+    if has_many_sections:
+        page1_extra_css = "margin: 8mm 10mm 11mm 10mm;"
+        page1_footer_frame = """
+                @frame footer_frame {
+                    -pdf-frame-content: footer_content;
+                    left: 10mm; right: 10mm; bottom: 3.5mm; height: 7mm;
+                }"""
+        page1_body_sig = f'<div style="margin-top:16pt;">{sig_html}</div>'
+        page1_footer_div = f'<div id="footer_content">{footer_bar_html}</div>'
+    else:
+        # Anchor signature + confidential line cleanly at the exact bottom of Page 1 just like the preview modal
+        page1_extra_css = "margin: 8mm 10mm 23mm 10mm;"
+        page1_footer_frame = """
+                @frame footer_frame {
+                    -pdf-frame-content: footer_content;
+                    left: 10mm; right: 10mm; bottom: 4mm; height: 17.5mm;
+                }"""
+        page1_body_sig = ''
+        page1_footer_div = f'<div id="footer_content">{sig_html}{footer_bar_html}</div>'
+
+    # Build flattened Hero Identity Card HTML (single <p>+<br/> so xhtml2pdf adds ZERO extra div margins)
+    hero_info = f'<span style="font-size:13.5pt; font-weight:bold; color:#0f2a4a;">{_esc(full_name)}</span>'
+    if employee.father_name:
+        hero_info += f'<br/><span style="font-size:7.6pt; color:#475569;">S/O {_esc(employee.father_name)}</span>'
+    meta_sub = _esc(desig_name)
+    if is_security:
+        meta_sub += f' <span style="color:#64748b; font-weight:normal;">&nbsp;•&nbsp; {_esc(bg_label)}</span>'
+    if city_label != '—':
+        meta_sub += f' <span style="color:#64748b; font-weight:normal;">&nbsp;•&nbsp; {_esc(city_label)}</span>'
+    hero_info += f'<br/><span style="font-size:8.4pt; font-weight:bold; color:#1e3a8a;">{meta_sub}</span>'
+    hero_info += f'<br/><span style="font-size:3pt;">&nbsp;</span><br/>{" &nbsp; ".join(badges)}'
+
+    id_label = 'GUARD ID / CODE' if is_security else 'EMPLOYEE ID'
+    hero_row_span = ' rowspan="2"' if cur_dep_text else ''
+    hero_bottom_border = '' if cur_dep_text else ' border-bottom:0.8pt solid #cbd5e1;'
+
+    if include_photo:
+        if photo_uri:
+            hero_photo_td = (
+                f'<td{hero_row_span} width="29mm" valign="middle" '
+                f'style="background-color:#f3f7fc; border-left:0.8pt solid #cbd5e1; border-top:0.8pt solid #cbd5e1; border-bottom:0.8pt solid #cbd5e1; border-right:none; padding:6pt 0 6pt 7pt;">'
+                f'<img src="{photo_uri}" style="width:25.5mm; height:31mm; border:1.4pt solid #0f2a4a;" />'
+                f'</td>'
+            )
+        else:
+            hero_photo_td = (
+                f'<td{hero_row_span} width="29mm" valign="middle" '
+                f'style="background-color:#f3f7fc; border-left:0.8pt solid #cbd5e1; border-top:0.8pt solid #cbd5e1; border-bottom:0.8pt solid #cbd5e1; border-right:none; padding:6pt 0 6pt 7pt;">'
+                f'<table cellpadding="0" cellspacing="0" style="width:25.5mm; height:31mm; border:1pt solid #94a3b8; background-color:#f1f5f9;">'
+                f'<tr><td align="center" valign="middle" style="border:none; font-size:7pt; font-weight:bold; color:#64748b;">NO PHOTO</td></tr>'
+                f'</table></td>'
+            )
+        hero_info_left_border = 'border-left:none;'
+    else:
+        hero_photo_td = ''
+        hero_info_left_border = 'border-left:0.8pt solid #cbd5e1;'
+
+    hero_assign_row = ''
+    if cur_dep_text:
+        hero_assign_row = (
+            f'<tr><td colspan="2" valign="middle" '
+            f'style="background-color:#f3f7fc; {hero_info_left_border} border-right:0.8pt solid #cbd5e1; border-bottom:0.8pt solid #cbd5e1; border-top:0.5pt dashed #cbd5e1; padding:3.5pt 8pt 5pt 5pt; font-size:7pt; color:#334155;">'
+            f'<p style="margin:0; padding:0; line-height:1.25;"><strong>Current Assignment:</strong> {_esc(cur_dep_text)}</p>'
+            f'</td></tr>'
+        )
+
+    hero_card_html = f"""
+        <table width="100%" cellpadding="0" cellspacing="0" style="border:none; margin-bottom:7pt;">
+            <tr>
+                {hero_photo_td}
+                <td valign="middle" style="background-color:#f3f7fc; {hero_info_left_border} border-top:0.8pt solid #cbd5e1; border-right:none;{hero_bottom_border} padding:6pt 4pt 4pt 5pt;">
+                    <p style="margin:0; padding:0; line-height:1.42;">{hero_info}</p>
+                </td>
+                <td width="32mm" align="right" valign="top" style="background-color:#f3f7fc; border-left:none; border-top:0.8pt solid #cbd5e1; border-right:0.8pt solid #cbd5e1;{hero_bottom_border} padding:7pt 8pt 4pt 4pt;">
+                    <p style="margin:0; padding:0; text-align:right; line-height:1.3;">
+                        <span style="font-size:6pt; color:#64748b; font-weight:bold;">{id_label}</span><br/>
+                        <span style="font-size:11.5pt; font-weight:bold; color:#0f2a4a;">{_esc(official_code)}</span>
+                    </p>
+                </td>
+            </tr>
+            {hero_assign_row}
+        </table>
+    """
 
     profile_html = f"""
     <!DOCTYPE html>
@@ -703,132 +1020,112 @@ def build_employee_profile_pdf(
         <style>
             @page {{
                 size: a4 portrait;
-                margin: 10mm 11mm 12mm 11mm;
-                @frame footer_frame {{
-                    -pdf-frame-content: footer_content;
-                    left: 11mm; right: 11mm; bottom: 4mm; height: 8mm;
-                }}
+                {page1_extra_css}
+                {page1_footer_frame}
             }}
             body {{
                 font-family: Helvetica, Arial, sans-serif;
                 color: #0f172a;
-                font-size: 9px;
-                line-height: 1.35;
+                font-size: 7.5pt;
+                line-height: 1.3;
             }}
         </style>
     </head>
     <body>
-        <div id="footer_content" style="border-top:0.5px solid #cbd5e1; padding-top:3px; font-size:7px; color:#64748b;">
-            <table width="100%" cellpadding="0" cellspacing="0">
-                <tr>
-                    <td>CONFIDENTIAL — Official Personnel Profile issued by {_esc(branding['company_name'])}. Valid solely for authorized client verification.</td>
-                    <td align="right" style="color:#334155; font-weight:bold;">{_esc(full_name)} ({_esc(official_code)})</td>
-                </tr>
-            </table>
-        </div>
+        {page1_footer_div}
 
         {_letterhead_html(branding, 'Security Personnel Profile' if is_security else 'Employee Profile', official_code, gen_date, compact=False)}
 
-        <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f8fafc; border:1px solid #cbd5e1; padding:10px; margin-bottom:10px;">
-            <tr>
-                {photo_box}
-                <td valign="top">
-                    <table width="100%" cellpadding="0" cellspacing="0">
-                        <tr>
-                            <td valign="top">
-                                <div style="font-size:15px; font-weight:bold; color:#0f2a4a;">{_esc(full_name)}</div>
-                                {f'<div style="font-size:9px; color:#475569; margin-top:1px;">S/O {_esc(employee.father_name)}</div>' if employee.father_name else ''}
-                                <div style="font-size:10px; font-weight:bold; color:#1e3a8a; margin-top:4px;">
-                                    {_esc(desig_name)} {' | ' + _esc(bg_label) if is_security else ''}{' | ' + _esc(city_label) if city_label != '—' else ''}
-                                </div>
-                            </td>
-                            <td width="110" align="right" valign="top">
-                                <div style="font-size:7px; color:#64748b; font-weight:bold;">{'GUARD / OSS CODE' if is_security else 'EMPLOYEE CODE'}</div>
-                                <div style="font-size:13px; font-weight:bold; color:#0f2a4a;">{_esc(official_code)}</div>
-                            </td>
-                        </tr>
-                    </table>
-                    <div style="margin-top:8px;">{' &nbsp; '.join(badges)}</div>
-                    {cur_dep_line}
-                </td>
-            </tr>
-        </table>
+        <!-- Hero Identity Card matching EmployeeProfilePrintModal -->
+        {hero_card_html}
 
         {body_sections}
 
-        <table width="100%" cellpadding="0" cellspacing="0" style="margin-top:26px;">
-            <tr>
-                <td width="30%" align="center">
-                    <div style="height:28px; border-bottom:1px solid #0f2a4a;">&nbsp;</div>
-                    <div style="font-size:8px; font-weight:bold; color:#334155; padding-top:3px;">PREPARED BY (HR DEPT)</div>
-                </td>
-                <td width="5%">&nbsp;</td>
-                <td width="30%" align="center">
-                    <div style="height:28px; border-bottom:1px solid #0f2a4a;">&nbsp;</div>
-                    <div style="font-size:8px; font-weight:bold; color:#334155; padding-top:3px;">VERIFIED BY (OPERATIONS)</div>
-                </td>
-                <td width="5%">&nbsp;</td>
-                <td width="30%" align="center">
-                    <div style="height:28px; border-bottom:1px solid #0f2a4a;">&nbsp;</div>
-                    <div style="font-size:8px; font-weight:bold; color:#334155; padding-top:3px;">AUTHORIZED SIGNATORY</div>
-                </td>
-            </tr>
-        </table>
+        {page1_body_sig}
     </body>
     </html>
     """
 
-    # Render base Profile PDF
     base_pdf_bytes = _html_to_pdf_bytes(profile_html)
+    safe_name = re.sub(r'[^A-Za-z0-9_-]+', '_', f"{official_code}_{full_name}").strip('_') or 'employee'
 
-    if not include_documents or not attachments:
-        safe_name = re.sub(r'[^A-Za-z0-9_-]+', '_', f"{official_code}_{full_name}").strip('_') or 'employee'
+    if not embeddable_attachments:
         return base_pdf_bytes, f"Profile_{safe_name}.pdf"
 
-    # Merge base profile + every image annex page + ALL pages of EVERY uploaded PDF document
+    # Merge base profile + image annexes + PDF annexes (heading + document on SAME A4 page!)
     try:
-        from pypdf import PdfReader, PdfWriter
+        from pypdf import PageObject, PdfReader, PdfWriter, Transformation
     except ImportError:
-        from PyPDF2 import PdfReader, PdfWriter
+        from PyPDF2 import PageObject, PdfReader, PdfWriter, Transformation  # type: ignore
 
     writer = PdfWriter()
     try:
         base_reader = PdfReader(io.BytesIO(base_pdf_bytes))
+        base_page_count = len(base_reader.pages)
         for page in base_reader.pages:
             writer.add_page(page)
     except Exception as exc:
         logger.exception("Failed reading generated base profile PDF: %s", exc)
-        safe_name = re.sub(r'[^A-Za-z0-9_-]+', '_', f"{official_code}_{full_name}").strip('_') or 'employee'
         return base_pdf_bytes, f"Profile_{safe_name}.pdf"
 
-    for att in attachments:
+    # Compute exact total pages now that we know actual base_page_count
+    total_final_pages = base_page_count + total_annex_pages
+    running_page_num = base_page_count
+    footer_left = f"{branding['company_name']} — {full_name} ({official_code})"
+
+    for att in embeddable_attachments:
+        meta_bits = ' • '.join(x for x in [
+            f"{full_name} ({official_code})",
+            f"Ref: {att['ref']}" if att['ref'] else '',
+            att['date_label'],
+            f"Verified by: {att['verified_by']}" if att['verified_by'] else '',
+        ] if x)
+
         if att['is_image']:
-            img_uri = _image_to_data_uri(att['file_path'])
+            running_page_num += 1
+            img_uri = _image_to_data_uri(att['file_path'], max_size=(1650, 2300))
             if not img_uri:
+                running_page_num -= 1
                 continue
-            meta_bits = ' | '.join(x for x in [
-                f"{full_name} ({official_code})",
-                f"Ref: {att['ref']}" if att['ref'] else '',
-                att['date_label'],
-                f"Verified by: {att['verified_by']}" if att['verified_by'] else '',
-            ] if x)
+            img_w, img_h = _get_image_display_dims(att['file_path'], 182.0, 232.0)
             annex_html = f"""
             <!DOCTYPE html>
-            <html><head><meta charset="utf-8" />
-            <style>@page {{ size: a4 portrait; margin: 10mm 11mm; }} body {{ font-family: Helvetica, Arial, sans-serif; color:#0f172a; }}</style>
-            </head><body>
-                {_letterhead_html(branding, f"{att['annex_label']} - {att['title']}", official_code, gen_date, compact=True)}
-                <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f8fafc; border:0.5px solid #cbd5e1; margin-bottom:8px;">
+            <html>
+            <head>
+                <meta charset="utf-8" />
+                <style>
+                    @page {{
+                        size: a4 portrait;
+                        margin: 6mm 10mm 11mm 10mm;
+                        @frame footer_frame {{
+                            -pdf-frame-content: img_ftr;
+                            left: 10mm; right: 10mm; bottom: 3mm; height: 6mm;
+                        }}
+                    }}
+                    body {{ font-family: Helvetica, Arial, sans-serif; color:#0f172a; margin:0; padding:0; }}
+                </style>
+            </head>
+            <body>
+                <div id="img_ftr" style="border-top:0.5pt solid #cbd5e1; padding-top:2.5pt; font-size:6.8pt; color:#64748b;">
+                    <table width="100%" cellpadding="0" cellspacing="0">
+                        <tr>
+                            <td>{_esc(footer_left)}</td>
+                            <td align="right" style="color:#334155; font-weight:bold;">Page {running_page_num} of {total_final_pages}</td>
+                        </tr>
+                    </table>
+                </div>
+                {_letterhead_html(branding, f"{att['annex_label']} • {att['title']}", official_code, gen_date, compact=True)}
+                {_annex_header_bar(att['title'], meta_bits, att['status'])}
+                <table width="100%" cellpadding="0" cellspacing="0" style="border:0.7pt solid #cbd5e1; background-color:#ffffff;">
                     <tr>
-                        <td style="padding:5px 8px; font-size:8.5px;"><strong>{_esc(att['title'])}</strong> — {_esc(meta_bits)}</td>
-                        <td width="90" align="right" style="padding:5px 8px;">{_badge_html(att['status'], att['status'])}</td>
+                        <td align="center" valign="middle" style="border:none; height:234mm; padding:3mm;">
+                            <img src="{img_uri}" style="width:{img_w}mm; height:{img_h}mm;" />
+                        </td>
                     </tr>
                 </table>
-                <div style="border:0.5px solid #cbd5e1; padding:6px; text-align:center;">
-                    <img src="{img_uri}" style="max-width:184mm; max-height:230mm;" />
-                </div>
-                {f'<div style="margin-top:6px; font-size:8px; color:#475569;"><strong>Remarks:</strong> {_esc(att["notes"])}</div>' if att.get('notes') else ''}
-            </body></html>
+                {f'<div style="margin-top:5pt; font-size:7.4pt; color:#475569;"><strong>Remarks:</strong> {_esc(att["notes"])}</div>' if att.get('notes') else ''}
+            </body>
+            </html>
             """
             try:
                 annex_bytes = _html_to_pdf_bytes(annex_html)
@@ -839,43 +1136,6 @@ def build_employee_profile_pdf(
                 logger.warning("Failed rendering image annex %s: %s", att['file_name'], exc)
 
         elif att['is_pdf']:
-            pc = att.get('page_count')
-            pc_text = f"{pc} Page{'s' if pc != 1 else ''}" if pc else 'Attached PDF'
-            meta_bits = ' | '.join(x for x in [
-                f"{full_name} ({official_code})",
-                f"Ref: {att['ref']}" if att['ref'] else '',
-                att['date_label'],
-                f"Verified by: {att['verified_by']}" if att['verified_by'] else '',
-            ] if x)
-            # Clean cover sheet introducing the full multi-page PDF document right after it
-            cover_html = f"""
-            <!DOCTYPE html>
-            <html><head><meta charset="utf-8" />
-            <style>@page {{ size: a4 portrait; margin: 12mm; }} body {{ font-family: Helvetica, Arial, sans-serif; color:#0f172a; }}</style>
-            </head><body>
-                {_letterhead_html(branding, f"{att['annex_label']} - Attached Document", official_code, gen_date, compact=True)}
-                <table width="100%" cellpadding="0" cellspacing="0" style="margin-top:70mm; border:2px solid #0f2a4a; background-color:#f8fafc;">
-                    <tr>
-                        <td align="center" style="padding:26px 20px;">
-                            <div style="font-size:11px; font-weight:bold; color:#1e3a8a; letter-spacing:1px;">{_esc(att['annex_label'])}</div>
-                            <div style="font-size:20px; font-weight:bold; color:#0f2a4a; margin-top:8px;">{_esc(att['title'])}</div>
-                            <div style="font-size:10px; color:#475569; margin-top:10px;">{_esc(meta_bits)}</div>
-                            <div style="margin-top:14px;">{_badge_html(att['status'], att['status'])} &nbsp; {_badge_html(pc_text, 'UPLOADED')}</div>
-                            <div style="font-size:8.5px; color:#64748b; margin-top:16px;">File: {_esc(att['file_name'])}<br/>Full document pages follow immediately after this cover sheet.</div>
-                        </td>
-                    </tr>
-                </table>
-            </body></html>
-            """
-            try:
-                cover_bytes = _html_to_pdf_bytes(cover_html)
-                c_reader = PdfReader(io.BytesIO(cover_bytes))
-                for p in c_reader.pages:
-                    writer.add_page(p)
-            except Exception as exc:
-                logger.warning("Failed rendering PDF annex cover for %s: %s", att['file_name'], exc)
-
-            # Append EVERY single page of the uploaded PDF document
             try:
                 doc_reader = PdfReader(att['file_path'])
                 if getattr(doc_reader, 'is_encrypted', False):
@@ -883,8 +1143,76 @@ def build_employee_profile_pdf(
                         doc_reader.decrypt('')
                     except Exception:
                         pass
-                for p in doc_reader.pages:
-                    writer.add_page(p)
+                doc_pages = list(doc_reader.pages)
+                doc_total = len(doc_pages)
+
+                # Available placement box strictly below compact header strip and above footer line
+                left_m = 10.0 * MM_TO_PT
+                right_m = 10.0 * MM_TO_PT
+                top_hdr_h = 31.0 * MM_TO_PT
+                bot_ftr_h = 10.0 * MM_TO_PT
+                box_x = left_m
+                box_y = bot_ftr_h
+                box_w = A4_W - left_m - right_m
+                box_h = A4_H - top_hdr_h - bot_ftr_h
+                pad = 3.0
+
+                for p_idx, src_page in enumerate(doc_pages, start=1):
+                    running_page_num += 1
+                    p_info = f"Doc Page {p_idx}/{doc_total}" if doc_total > 1 else "1 Page"
+                    hdr_title = f"{att['annex_label']} • {att['title']}"
+                    overlay_bytes = _render_annex_overlay_pdf(
+                        branding=branding,
+                        header_badge_title=hdr_title,
+                        official_code=official_code,
+                        gen_date=gen_date,
+                        att_title=att['title'],
+                        meta_bits=meta_bits,
+                        status_key=att['status'],
+                        page_info_label=p_info,
+                        footer_left=footer_left,
+                        footer_right=f"Page {running_page_num} of {total_final_pages}",
+                    )
+
+                    try:
+                        if hasattr(src_page, 'transfer_rotation_to_content'):
+                            try:
+                                src_page.transfer_rotation_to_content()
+                            except Exception:
+                                pass
+
+                        mb = src_page.mediabox
+                        x0 = float(mb.left)
+                        y0 = float(mb.bottom)
+                        src_w = float(mb.width)
+                        src_h = float(mb.height)
+
+                        if src_w > 0 and src_h > 0:
+                            inner_w = max(10.0, box_w - 2.0 * pad)
+                            inner_h = max(10.0, box_h - 2.0 * pad)
+                            scale = min(inner_w / src_w, inner_h / src_h)
+                            draw_w = src_w * scale
+                            draw_h = src_h * scale
+                            tx = box_x + pad + (inner_w - draw_w) / 2.0
+                            ty = box_y + pad + (inner_h - draw_h) / 2.0
+
+                            canvas_page = PageObject.create_blank_page(width=A4_W, height=A4_H)
+                            overlay_reader = PdfReader(io.BytesIO(overlay_bytes))
+                            if len(overlay_reader.pages) > 0:
+                                canvas_page.merge_page(overlay_reader.pages[0])
+
+                            tf = Transformation().translate(-x0, -y0).scale(scale, scale).translate(tx, ty)
+                            canvas_page.merge_transformed_page(src_page, tf)
+                            writer.add_page(canvas_page)
+                        else:
+                            writer.add_page(src_page)
+                    except Exception as page_exc:
+                        logger.warning(
+                            "Could not overlay Annex heading on %s page %s (%s); appending raw page.",
+                            att['file_name'], p_idx, page_exc,
+                        )
+                        writer.add_page(src_page)
+
             except Exception as exc:
                 logger.warning("Failed merging uploaded PDF %s: %s", att['file_path'], exc)
                 err_html = f"""
@@ -905,5 +1233,4 @@ def build_employee_profile_pdf(
 
     merged_out = io.BytesIO()
     writer.write(merged_out)
-    safe_name = re.sub(r'[^A-Za-z0-9_-]+', '_', f"{official_code}_{full_name}").strip('_') or 'employee'
     return merged_out.getvalue(), f"Profile_{safe_name}.pdf"

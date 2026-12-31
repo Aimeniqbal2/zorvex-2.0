@@ -227,6 +227,76 @@ const AnnexImage: React.FC<{ url: string; alt: string }> = ({ url, alt }) => {
     );
 };
 
+const InlinePdfFrame: React.FC<{ url: string; title: string }> = ({ url, title }) => {
+    const [blobUrl, setBlobUrl] = useState<string | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [failed, setFailed] = useState(false);
+
+    useEffect(() => {
+        let active = true;
+        let createdUrl: string | null = null;
+        setLoading(true);
+        setFailed(false);
+
+        apiClient
+            .get(url, { responseType: 'blob' })
+            .then((res) => {
+                if (!active) return;
+                const pdfBlob = new Blob([res.data], { type: 'application/pdf' });
+                createdUrl = window.URL.createObjectURL(pdfBlob);
+                setBlobUrl(createdUrl);
+            })
+            .catch(() => {
+                if (!active) return;
+                setBlobUrl(null);
+                setFailed(true);
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+
+        return () => {
+            active = false;
+            if (createdUrl) {
+                window.URL.revokeObjectURL(createdUrl);
+            }
+        };
+    }, [url]);
+
+    if (loading) {
+        return (
+            <div style={{ height: '235mm', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #cbd5e1', borderRadius: '4px', background: '#f8fafc', color: '#475569', fontSize: '12px' }}>
+                Loading PDF preview...
+            </div>
+        );
+    }
+
+    if (failed && !blobUrl) {
+        return (
+            <div style={{ padding: '32px', textAlign: 'center', color: '#64748b', fontSize: '12px', border: '1px dashed #cbd5e1', borderRadius: '4px', background: '#f8fafc' }}>
+                Unable to render inline PDF preview.{' '}
+                <a href={url} target="_blank" rel="noopener noreferrer" style={{ color: '#0f4c81', fontWeight: 700 }}>
+                    Open PDF ↗
+                </a>
+            </div>
+        );
+    }
+
+    return (
+        <iframe
+            src={blobUrl || url}
+            title={title}
+            style={{
+                width: '100%',
+                height: '235mm',
+                border: '1px solid #cbd5e1',
+                borderRadius: '4px',
+                background: '#f8fafc',
+            }}
+        />
+    );
+};
+
 export const EmployeeProfilePrintModal: React.FC<EmployeeProfilePrintModalProps> = ({
     isOpen,
     onClose,
@@ -1014,7 +1084,7 @@ export const EmployeeProfilePrintModal: React.FC<EmployeeProfilePrintModalProps>
                                     <div style={{ marginTop: '8px', paddingTop: '6px', borderTop: '1px dashed #cbd5e1', fontSize: '10px', color: '#334155' }}>
                                         <strong>Current Assignment:</strong>{' '}
                                         {currentDep.site_name || '—'}
-                                        {currentDep.client_name ? ` (${currentDep.client_name})` : ''}
+                                        {(currentDep.client_name || currentDep.crm_entity_name) ? ` (${currentDep.client_name || currentDep.crm_entity_name})` : ''}
                                         {currentDep.post_name ? ` — ${currentDep.post_name}` : ''}
                                         {currentDep.start_date ? ` • Since ${formatDisplayDate(currentDep.start_date)}` : ''}
                                     </div>
@@ -1092,7 +1162,7 @@ export const EmployeeProfilePrintModal: React.FC<EmployeeProfilePrintModalProps>
                                     <tbody>
                                         {(recentHistory.length > 0 ? recentHistory : activeDeployments).map((dep: any, idx: number) => (
                                             <tr key={dep.id || idx}>
-                                                <td style={{ fontWeight: 600 }}>{dep.client_name || '—'}</td>
+                                                <td style={{ fontWeight: 600 }}>{dep.client_name || dep.crm_entity_name || '—'}</td>
                                                 <td>{dep.site_name || '—'}</td>
                                                 <td>{dep.post_name || dep.designation_name || '—'}</td>
                                                 <td style={{ fontSize: '9.5px' }}>
@@ -1403,17 +1473,7 @@ export const EmployeeProfilePrintModal: React.FC<EmployeeProfilePrintModalProps>
                                             </a>
                                         </div>
                                     </div>
-                                    <iframe
-                                        src={att.url}
-                                        title={`${att.annexLabel} - ${att.title}`}
-                                        style={{
-                                            width: '100%',
-                                            height: '235mm',
-                                            border: '1px solid #cbd5e1',
-                                            borderRadius: '4px',
-                                            background: '#f8fafc',
-                                        }}
-                                    />
+                                    <InlinePdfFrame url={att.url} title={`${att.annexLabel} - ${att.title}`} />
                                     <div style={{ marginTop: '6px', fontSize: '9px', color: '#475569', textAlign: 'center' }}>
                                         Preview of uploaded PDF. Use <strong>Download Full PDF</strong> in the top toolbar to export a single PDF with <strong>all pages</strong> merged together.
                                     </div>
